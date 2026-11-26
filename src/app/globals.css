@@ -42,3 +42,50 @@ html {
   background: var(--color-lime);
   color: var(--color-ink);
 }
+
+/* Hero entrance: pure CSS so the headline paints before hydration. */
+@keyframes hero-rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+}
+
+@keyframes hero-word {
+  from {
+    transform: translateY(105%);
+  }
+}
+
+@keyframes hero-mark {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.hero-rise {
+  animation: hero-rise 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.hero-word {
+  animation: hero-word 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.hero-mark {
+  transform-origin: left center;
+  animation: hero-mark 0.7s cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+
+.hero-grid {
+  background-image: radial-gradient(circle at 1px 1px, rgb(20 19 26 / 0.09) 1px, transparent 0);
+  background-size: 26px 26px;
+  mask-image: radial-gradient(ellipse 70% 60% at 60% 35%, black, transparent 75%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-rise,
+  .hero-word,
+  .hero-mark {
+    animation: none;
+  }
+}

@@ -1,208 +1,138 @@
 "use client";
 
-import { useState } from "react";
-import { CELLS, QUESTION, type CellId, type OptionId } from "./content";
+import { AnimatePresence, motion } from "motion/react";
+import { useRef, useState } from "react";
+import { QUESTIONS, cellFor, type OptionId } from "./content";
+import Matrix from "./demo/Matrix";
+import QuestionStep from "./demo/QuestionStep";
+import ResultPanel from "./demo/ResultPanel";
+import { EMPTY_DRAFT, type Draft } from "./demo/shared";
+import Stepper from "./demo/Stepper";
+import Summary from "./demo/Summary";
+import { EASE_OUT } from "./motion/Reveal";
 import SampleTag from "./SampleTag";
-import SectionIntro, { BUTTON_PRIMARY, FOCUS_RING, SECTION_CLASS } from "./SectionIntro";
+import SectionIntro, { SECTION_CLASS } from "./SectionIntro";
 
-// Literal class names so Tailwind can see them; never build these by interpolation.
-const TONE_CLASSES: Record<CellId, { soft: string; text: string; ring: string }> = {
-  mastery: { soft: "bg-mastery-soft", text: "text-mastery", ring: "ring-mastery" },
-  lucky: { soft: "bg-lucky-soft", text: "text-lucky", ring: "ring-lucky" },
-  miscon: { soft: "bg-miscon-soft", text: "text-miscon", ring: "ring-miscon" },
-  notyet: { soft: "bg-notyet-soft", text: "text-notyet", ring: "ring-notyet" },
+const SLIDE = {
+  enter: (dir: number) => ({ opacity: 0, x: 48 * dir }),
+  center: { opacity: 1, x: 0 },
+  exit: (dir: number) => ({ opacity: 0, x: -48 * dir }),
 };
 
-const MATRIX_ROWS: { label: string; cells: [CellId, CellId] }[] = [
-  { label: "Correct", cells: ["mastery", "lucky"] },
-  { label: "Wrong", cells: ["miscon", "notyet"] },
-];
-
-const CHOICE_LABEL =
-  "flex cursor-pointer items-center gap-3 rounded-2xl border-2 border-line bg-surface px-4 py-3 transition-colors hover:border-ink/40 has-[:checked]:border-brand has-[:checked]:bg-brand-soft has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-brand";
-
-/** Feedback copy marks code with backticks; render those spans as inline code. */
-function withInlineCode(text: string) {
-  return text.split("`").map((part, i) =>
-    i % 2 === 1 ? (
-      <code key={i} className="rounded bg-line/70 px-1.5 py-0.5 font-mono text-[0.9em]">
-        {part}
-      </code>
-    ) : (
-      part
-    ),
-  );
-}
+/** Never mutated: `update` always maps to new objects. */
+const FRESH_DRAFTS: readonly Draft[] = QUESTIONS.map(() => EMPTY_DRAFT);
 
 export default function Demo() {
-  const [choice, setChoice] = useState<OptionId | null>(null);
-  const [sure, setSure] = useState<boolean | null>(null);
-  const [checked, setChecked] = useState(false);
+  const [drafts, setDrafts] = useState<readonly Draft[]>(FRESH_DRAFTS);
+  const [step, setStep] = useState({ index: 0, dir: 1 });
+  /** Counts checks so each one remounts the confetti. */
+  const [checks, setChecks] = useState(0);
+  const heading = useRef<HTMLHeadingElement | null>(null);
+  /** Step whose heading should take focus when it mounts (after Next / jump / restart). */
+  const focusStep = useRef<number | null>(null);
 
-  const option = QUESTION.options.find((o) => o.id === choice) ?? null;
-  const cell: CellId | null =
-    checked && option && sure !== null
-      ? option.correct
-        ? sure
-          ? "mastery"
-          : "lucky"
-        : sure
-          ? "miscon"
-          : "notyet"
-      : null;
+  const cells = drafts.map((d, i) => {
+    const option = QUESTIONS[i].options.find((o) => o.id === d.choice);
+    return d.checked && option && d.sure !== null ? cellFor(option.correct, d.sure) : null;
+  });
+  const summary = step.index >= QUESTIONS.length;
+  const question = summary ? null : QUESTIONS[step.index];
+  const draft = summary ? null : drafts[step.index];
+  const cell = summary ? null : cells[step.index];
+  const option = question?.options.find((o) => o.id === draft?.choice) ?? null;
 
-  function pickAnswer(id: OptionId) {
-    setChoice(id);
-    setChecked(false);
+  function update(i: number, patch: Partial<Draft>) {
+    setDrafts((prev) => prev.map((d, j) => (j === i ? { ...d, ...patch } : d)));
   }
 
-  function pickSure(value: boolean) {
-    setSure(value);
-    setChecked(false);
+  function goTo(index: number) {
+    if (index === step.index) return;
+    focusStep.current = index;
+    setStep({ index, dir: index > step.index ? 1 : -1 });
   }
 
-  function reset() {
-    setChoice(null);
-    setSure(null);
-    setChecked(false);
+  function restart() {
+    setDrafts(FRESH_DRAFTS);
+    focusStep.current = 0;
+    setStep({ index: 0, dir: -1 });
+  }
+
+  function headingRef(el: HTMLHeadingElement | null) {
+    heading.current = el;
+    if (el && focusStep.current === Number(el.dataset.step)) {
+      focusStep.current = null;
+      el.focus();
+    }
   }
 
   return (
-    <section id="demo" className={SECTION_CLASS}>
+    <section id="demo" className={`${SECTION_CLASS} overflow-x-clip`}>
       <SectionIntro eyebrow="Try it" title="Answer like a student would.">
         Pick an answer, then tell us how sure you are.
       </SectionIntro>
 
-      <div className="mt-12 grid gap-6 lg:grid-cols-[1.2fr_1fr]">
-        <form
-          className="min-w-0 rounded-3xl border border-line bg-bg p-5 md:p-7"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (choice && sure !== null) setChecked(true);
-          }}
-        >
-          <div className="relative">
-            <span className="absolute right-3 top-3 rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-medium text-white">
-              {QUESTION.language}
-            </span>
-            <pre className="overflow-x-auto rounded-2xl bg-ink p-5 pr-20 font-mono text-sm text-white md:text-base">
-              <code>{QUESTION.code}</code>
-            </pre>
+      <div className="mt-12 grid gap-6 lg:grid-cols-[1.2fr_1fr] lg:items-start">
+        <div className="flex min-w-0 flex-col gap-6">
+          <div className="min-w-0 rounded-3xl border border-line bg-bg p-5 md:p-7">
+            <Stepper cells={cells} current={step.index} onJump={goTo} />
+            <div className="mt-6">
+              <AnimatePresence mode="wait" initial={false} custom={step.dir}>
+                <motion.div
+                  key={step.index}
+                  custom={step.dir}
+                  variants={SLIDE}
+                  initial="enter"
+                  animate="center"
+                  exit="exit"
+                  transition={{ duration: 0.3, ease: EASE_OUT }}
+                >
+                  {question && draft ? (
+                    <QuestionStep
+                      question={question}
+                      index={step.index}
+                      draft={draft}
+                      headingRef={headingRef}
+                      onAnswer={(id: OptionId) => update(step.index, { choice: id, checked: false })}
+                      onSure={(sure) => update(step.index, { sure, checked: false })}
+                      onCheck={() => {
+                        update(step.index, { checked: true });
+                        setChecks((n) => n + 1);
+                      }}
+                    />
+                  ) : (
+                    <Summary
+                      drafts={drafts}
+                      cells={cells}
+                      headingRef={headingRef}
+                      onRestart={restart}
+                    />
+                  )}
+                </motion.div>
+              </AnimatePresence>
+            </div>
           </div>
-          <p className="mt-5 text-lg font-semibold text-ink">{QUESTION.prompt}</p>
 
-          <fieldset className="mt-3">
-            <legend className="sr-only">Answer</legend>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {QUESTION.options.map((o) => (
-                <label key={o.id} className={`${CHOICE_LABEL} font-mono`}>
-                  <input
-                    type="radio"
-                    name="answer"
-                    value={o.id}
-                    checked={choice === o.id}
-                    onChange={() => pickAnswer(o.id)}
-                    className="peer sr-only"
-                  />
-                  <span className="grid size-6 shrink-0 place-items-center rounded-full border border-line bg-surface font-sans text-xs font-semibold uppercase text-muted">
-                    {o.id}
-                  </span>
-                  {o.label}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-
-          <fieldset className="mt-6">
-            <legend className="font-semibold text-ink">How sure are you?</legend>
-            <div className="mt-3 flex flex-wrap gap-3">
-              {[
-                { value: true, label: "I'm sure" },
-                { value: false, label: "Just guessing" },
-              ].map((c) => (
-                <label key={c.label} className={`${CHOICE_LABEL} rounded-full py-2 text-sm font-medium`}>
-                  <input
-                    type="radio"
-                    name="confidence"
-                    value={String(c.value)}
-                    checked={sure === c.value}
-                    onChange={() => pickSure(c.value)}
-                    className="peer sr-only"
-                  />
-                  {c.label}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-
-          <button
-            type="submit"
-            disabled={!choice || sure === null}
-            className={`${BUTTON_PRIMARY} mt-7 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-ink`}
-          >
-            Check my answer
-          </button>
-        </form>
-
-        <div className="min-w-0 rounded-3xl border border-line bg-bg p-4 md:p-7">
-          <div className="grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)] gap-2 sm:gap-3">
-            <span />
-            <span className="text-center text-sm font-semibold text-muted">Sure</span>
-            <span className="text-center text-sm font-semibold text-muted">Unsure</span>
-            {MATRIX_ROWS.map((row) => (
-              <div key={row.label} className="contents">
-                <span className="self-center text-sm font-semibold text-muted [writing-mode:vertical-rl] rotate-180 sm:[writing-mode:horizontal-tb] sm:rotate-0">
-                  {row.label}
-                </span>
-                {row.cells.map((id) => {
-                  const tone = TONE_CLASSES[CELLS[id].tone];
-                  const active = cell === id;
-                  const dimmed = cell !== null && !active;
-                  return (
-                    <div
-                      key={id}
-                      data-cell={id}
-                      className={`rounded-2xl p-3 sm:p-4 transition duration-300 motion-reduce:transition-none ${tone.soft} ${
-                        active ? `scale-[1.03] shadow-lg ring-2 ${tone.ring}` : ""
-                      } ${dimmed ? "opacity-40" : ""}`}
-                    >
-                      <p className={`font-display text-base font-bold hyphens-auto sm:text-lg ${tone.text}`}>
-                        {CELLS[id].title}
-                      </p>
-                      <p className="mt-1 text-sm text-ink">{CELLS[id].body}</p>
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
+          <div role="status" aria-live="polite">
+            <AnimatePresence mode="wait" initial={false}>
+              {cell && option ? (
+                <ResultPanel
+                  key={checks}
+                  cell={cell}
+                  option={option}
+                  burst={checks}
+                  isLast={step.index === QUESTIONS.length - 1}
+                  onNext={() => goTo(step.index + 1)}
+                  onRetry={() => {
+                    update(step.index, EMPTY_DRAFT);
+                    heading.current?.focus();
+                  }}
+                />
+              ) : null}
+            </AnimatePresence>
           </div>
         </div>
-      </div>
 
-      <div role="status" aria-live="polite" className="mt-6">
-        {cell && option ? (
-          <div className="rounded-3xl border border-line bg-bg p-5 md:p-7">
-            <span
-              className={`inline-flex rounded-full px-3 py-1 text-sm font-semibold ${TONE_CLASSES[cell].soft} ${TONE_CLASSES[cell].text}`}
-            >
-              {CELLS[cell].title}
-            </span>
-            <p className="mt-4 text-lg text-ink">{withInlineCode(option.feedback)}</p>
-            {cell === "miscon" ? (
-              <p className="mt-3 text-muted">
-                This is what bingung.id flags first: you were sure, so it isn&apos;t a guess.
-                It&apos;s a belief to fix.
-              </p>
-            ) : null}
-            <button
-              type="button"
-              onClick={reset}
-              className={`mt-5 rounded font-medium text-brand underline underline-offset-4 hover:text-brand-ink ${FOCUS_RING}`}
-            >
-              Try another answer
-            </button>
-          </div>
-        ) : null}
+        <Matrix cells={cells} current={summary ? null : step.index} />
       </div>
 
       <div className="mt-6">

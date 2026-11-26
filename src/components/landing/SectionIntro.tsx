@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import Reveal from "./motion/Reveal";
 
 export const SECTION_CLASS = "mx-auto w-full max-w-6xl px-5 md:px-8 py-20 md:py-28";
 export const FOCUS_RING =
@@ -17,11 +18,22 @@ export default function SectionIntro({
 }) {
   return (
     <div className="max-w-3xl">
-      <p className="text-sm font-semibold uppercase tracking-widest text-brand">{eyebrow}</p>
-      <h2 className="mt-3 font-display text-4xl md:text-5xl font-bold tracking-tight text-balance">
-        {title}
-      </h2>
-      {children ? <p className="mt-5 text-lg text-muted">{children}</p> : null}
+      <Reveal y={16}>
+        <p className="flex items-center gap-2 text-sm font-semibold uppercase tracking-widest text-brand">
+          <span aria-hidden className="h-px w-6 bg-brand" />
+          {eyebrow}
+        </p>
+      </Reveal>
+      <Reveal delay={0.08}>
+        <h2 className="mt-3 font-display text-4xl md:text-5xl font-bold tracking-tight text-balance">
+          {title}
+        </h2>
+      </Reveal>
+      {children ? (
+        <Reveal delay={0.16}>
+          <p className="mt-5 text-lg text-muted">{children}</p>
+        </Reveal>
+      ) : null}
     </div>
   );
 }

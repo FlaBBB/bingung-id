@@ -5,6 +5,7 @@ import Header from "@/components/landing/Header";
 import Hero from "@/components/landing/Hero";
 import HowItWorks from "@/components/landing/HowItWorks";
 import Lecturers from "@/components/landing/Lecturers";
+import MotionProvider from "@/components/landing/motion/MotionProvider";
 import Problem from "@/components/landing/Problem";
 import Progress from "@/components/landing/Progress";
 import Team from "@/components/landing/Team";
@@ -15,7 +16,7 @@ const BAND = "border-y border-line bg-surface";
 
 export default function Home() {
   return (
-    <>
+    <MotionProvider>
       <Header />
       <main className="flex-1">
         <Hero />
@@ -34,6 +35,6 @@ export default function Home() {
         <Team />
       </main>
       <Footer />
-    </>
+    </MotionProvider>
   );
 }

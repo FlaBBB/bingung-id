@@ -11,7 +11,9 @@ import {
 } from "lucide-react";
 
 export type Stat = {
-  value: string;
+  /** Number animated by the count-up; rendered as `${value}${suffix}`. */
+  value: number;
+  suffix: string;
   label: string;
   source: string;
   href: string;
@@ -19,13 +21,15 @@ export type Stat = {
 
 export const STATS: readonly Stat[] = [
   {
-    value: "28%",
+    value: 28,
+    suffix: "%",
     label: "average failure rate in intro programming (CS1) courses worldwide",
     source: "Bennedsen & Caspersen, ACM Inroads 10(2), 2019",
     href: "https://dl.acm.org/doi/10.1145/3324888",
   },
   {
-    value: "61%",
+    value: 61,
+    suffix: "%",
     label: "of 326 CS1 students never went to a single office-hours session",
     source:
       "Zahn, Battestilli & Heckman, ASEE 2022 (NC State, online semesters 2020–21)",
@@ -69,46 +73,148 @@ export type QuestionOption = {
   id: OptionId;
   label: string;
   correct: boolean;
+  /** Explanation shown after checking. Text inside backticks renders as inline code. */
   feedback: string;
+  /** Short misconception name for wrong options (used in summaries). */
+  misconception?: string;
 };
 
-export const QUESTION = {
-  language: "Python",
-  code: `def hitung(n):
+export type Question = {
+  topic: string;
+  language: "Python";
+  code: string;
+  prompt: string;
+  options: QuestionOption[];
+};
+
+/** Demo questions. Sample items written by the team, not output of the real app. */
+export const QUESTIONS: readonly Question[] = [
+  {
+    topic: "Recursion",
+    language: "Python",
+    code: `def hitung(n):
     return n + hitung(n - 1)
 print(hitung(3))`,
-  prompt: "What does this print?",
-  options: [
-    {
-      id: "a",
-      label: "6",
-      correct: false,
-      feedback:
-        "You expected the recursion to stop at 0 by itself. There is no base case, so hitung(0) calls hitung(-1), then hitung(-2)… until Python gives up. Fix: add `if n == 0: return 0`.",
-    },
-    {
-      id: "b",
-      label: "3",
-      correct: false,
-      feedback:
-        "You read it as returning n once. `return n + hitung(n - 1)` always calls itself again before it can return anything.",
-    },
-    {
-      id: "c",
-      label: "RecursionError",
-      correct: true,
-      feedback:
-        "Right: with no base case the calls never end, so Python stops at its recursion limit and raises RecursionError.",
-    },
-    {
-      id: "d",
-      label: "0",
-      correct: false,
-      feedback:
-        "You assumed a function with no stop condition ends with 0. Python has no default stop; the calls continue until the recursion limit.",
-    },
-  ] satisfies QuestionOption[],
-};
+    prompt: "What does this print?",
+    options: [
+      {
+        id: "a",
+        label: "6",
+        correct: false,
+        misconception: "no base case",
+        feedback:
+          "You expected the recursion to stop at 0 by itself. There is no base case, so hitung(0) calls hitung(-1), then hitung(-2)… until Python gives up. Fix: add `if n == 0: return 0`.",
+      },
+      {
+        id: "b",
+        label: "3",
+        correct: false,
+        misconception: "returns only once",
+        feedback:
+          "You read it as returning n once. `return n + hitung(n - 1)` always calls itself again before it can return anything.",
+      },
+      {
+        id: "c",
+        label: "RecursionError",
+        correct: true,
+        feedback:
+          "Right: with no base case the calls never end, so Python stops at its recursion limit and raises RecursionError.",
+      },
+      {
+        id: "d",
+        label: "0",
+        correct: false,
+        misconception: "default stop at 0",
+        feedback:
+          "You assumed a function with no stop condition ends with 0. Python has no default stop; the calls continue until the recursion limit.",
+      },
+    ],
+  },
+  {
+    topic: "Loops",
+    language: "Python",
+    code: `nums = [3, 5, 7]
+for i in range(1, len(nums)):
+    print(nums[i])`,
+    prompt: "What does this print?",
+    options: [
+      {
+        id: "a",
+        label: "3 5 7",
+        correct: false,
+        misconception: "index starts at 1",
+        feedback:
+          "You expected the loop to visit every item. Lists start at index 0, so `range(1, len(nums))` skips `nums[0]`.",
+      },
+      {
+        id: "b",
+        label: "5 7",
+        correct: true,
+        feedback:
+          "Right: `range(1, 3)` gives i = 1 and 2, so it prints nums[1] and nums[2]: 5 and 7.",
+      },
+      {
+        id: "c",
+        label: "5 7 IndexError",
+        correct: false,
+        misconception: "off-by-one",
+        feedback:
+          "You treated the end of `range` as included. `range(1, 3)` stops before 3, so i never reaches an index that is out of bounds.",
+      },
+      {
+        id: "d",
+        label: "1 2",
+        correct: false,
+        misconception: "index vs value",
+        feedback:
+          "You printed the position, not the item. `nums[i]` is the value stored at position i.",
+      },
+    ],
+  },
+  {
+    topic: "Functions",
+    language: "Python",
+    code: `def double(x):
+    print(x * 2)
+
+result = double(4)
+print(result)`,
+    prompt: "What does this print?",
+    options: [
+      {
+        id: "a",
+        label: "8 8",
+        correct: false,
+        misconception: "print vs return",
+        feedback:
+          "You treated `print` as `return`. double shows 8 but gives nothing back, so `result` is None.",
+      },
+      {
+        id: "b",
+        label: "8 None",
+        correct: true,
+        feedback:
+          "Right: the print inside double shows 8, then double returns None because it has no `return`.",
+      },
+      {
+        id: "c",
+        label: "None",
+        correct: false,
+        misconception: "call skipped",
+        feedback:
+          "You missed that the print inside double still runs when it is called. It shows 8 first; only the value stored in `result` is None.",
+      },
+      {
+        id: "d",
+        label: "Error",
+        correct: false,
+        misconception: "no return crashes",
+        feedback:
+          "You expected a function with no `return` to crash. Python quietly returns None instead.",
+      },
+    ],
+  },
+];
 
 export type CellId = "mastery" | "lucky" | "miscon" | "notyet";
 
@@ -131,16 +237,63 @@ export const CELLS: Record<CellId, { title: string; body: string; tone: CellId }
   },
 };
 
-export type TopicRow = { topic: string; correct: number; misconception?: string };
+export function cellFor(correct: boolean, sure: boolean): CellId {
+  if (correct) return sure ? "mastery" : "lucky";
+  return sure ? "miscon" : "notyet";
+}
 
-/** Sample data, weakest first. Never present as real class results. */
+export type TopicRow = {
+  topic: string;
+  /** % correct = mastery + lucky. */
+  correct: number;
+  /** Share of students in each confidence cell; sums to 100. */
+  split: Record<CellId, number>;
+  misconception?: {
+    name: string;
+    /** Typical wrong belief, phrased as what students expected. */
+    example: string;
+    /** Suggested re-explanation for the lecturer. */
+    reteach: string;
+  };
+};
+
+/** Sample data for a class of SAMPLE_CLASS_SIZE, weakest first. Never present as real results. */
+export const SAMPLE_CLASS_SIZE = 32;
+
 export const TOPICS: readonly TopicRow[] = [
-  { topic: "Recursion", correct: 38, misconception: "no base case" },
-  { topic: "Loops", correct: 55, misconception: "off-by-one" },
-  { topic: "Functions", correct: 64, misconception: "print vs return" },
-  { topic: "Arrays", correct: 72 },
-  { topic: "Conditions", correct: 81 },
-  { topic: "Variables", correct: 88 },
+  {
+    topic: "Recursion",
+    correct: 38,
+    split: { mastery: 22, lucky: 16, miscon: 41, notyet: 21 },
+    misconception: {
+      name: "no base case",
+      example: "Expected print(hitung(3)) to show 6",
+      reteach: "Trace hitung(3) by hand until a call has nothing to stop it.",
+    },
+  },
+  {
+    topic: "Loops",
+    correct: 55,
+    split: { mastery: 40, lucky: 15, miscon: 30, notyet: 15 },
+    misconception: {
+      name: "off-by-one",
+      example: "Expected range(1, 3) to include 3",
+      reteach: "List the values range() produces before running the loop.",
+    },
+  },
+  {
+    topic: "Functions",
+    correct: 64,
+    split: { mastery: 50, lucky: 14, miscon: 24, notyet: 12 },
+    misconception: {
+      name: "print vs return",
+      example: "Expected result = double(4) to hold 8",
+      reteach: "Show that a function without return gives back None.",
+    },
+  },
+  { topic: "Arrays", correct: 72, split: { mastery: 60, lucky: 12, miscon: 10, notyet: 18 } },
+  { topic: "Conditions", correct: 81, split: { mastery: 70, lucky: 11, miscon: 8, notyet: 11 } },
+  { topic: "Variables", correct: 88, split: { mastery: 80, lucky: 8, miscon: 4, notyet: 8 } },
 ];
 
 export const COMPARE = {
@@ -190,3 +343,35 @@ export const TEAM: { name: string; campus: string; members: readonly Member[] } 
     { name: "Haikal Maghsin" },
   ],
 };
+
+/** Sample data for the "How it works" scroll-story mockups. Design preview only, never real output. */
+export const STORY = {
+  week: "Week 6",
+  file: { name: "week6-recursion.pdf", size: "2.4 MB", detail: "18 slides" },
+  /** Students who have answered so far in the live pre-test mockup, out of SAMPLE_CLASS_SIZE. */
+  answered: 27,
+  feedback: {
+    chose: "6",
+    line: "There is no base case, so hitung(0) calls hitung(-1), and the calls never stop.",
+    fix: "if n == 0: return 0",
+  },
+} as const;
+
+/** One sample student's 10 answers, shown as a quiz report vs a bingung.id report. */
+export const COMPARE_SAMPLE: readonly {
+  topic: string;
+  correct: boolean;
+  sure: boolean;
+  misconception?: string;
+}[] = [
+  { topic: "Variables", correct: true, sure: true },
+  { topic: "Variables", correct: true, sure: true },
+  { topic: "Conditions", correct: true, sure: true },
+  { topic: "Conditions", correct: true, sure: false },
+  { topic: "Loops", correct: true, sure: true },
+  { topic: "Loops", correct: false, sure: false },
+  { topic: "Functions", correct: true, sure: false },
+  { topic: "Functions", correct: true, sure: true },
+  { topic: "Recursion", correct: false, sure: true, misconception: "no base case" },
+  { topic: "Recursion", correct: false, sure: true, misconception: "no base case" },
+];
