@@ -1,0 +1,23 @@
+# Files
+
+## Third-party design tokens
+
+`web/src/styles.css` and the UI primitives are adapted from:
+
+**kitbuild-cf** — https://github.com/elianiva/kitbuild-cf
+MIT License, Copyright (c) 2026 elianiva
+
+Adapted in this project: the colour palette (crimson primary, `oklch` values), radius 0,
+the diagnosis edge palette (`--edge-correct` / `--edge-excessive` / `--edge-missing`), and
+the type scale. The components were rewritten for SolidJS; no React component code was
+copied.
+
+## Method
+
+The Kit-Build method (kit generation and map diagnosis) is not code borrowed from
+kitbuild-cf. It is implemented from the published research:
+
+- Hirashima, T., Yamasaki, K., Fukuda, M., Funaoi, H. (2015). Kit-Build concept map.
+  https://telrp.springeropen.com/articles/10.1186/s41039-015-0018-9
+
+See `docs/references.md` in the repository root for the full list.

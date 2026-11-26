@@ -47,3 +47,14 @@ test-results/
 # Local scratch
 tmp/
 scratch/
+
+# Bun
+bun.lockb
+.lock
+**/bun.lock
+
+# Vite build output
+web/dist/
+
+# local envs
+server/.env

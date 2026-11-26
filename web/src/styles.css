@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens adapted from kitbuild-cf (MIT, (c) 2026 elianiva):
+ * https://github.com/elianiva/kitbuild-cf — see NOTICE.
+ * Kept: crimson primary, radius 0, and the diagnosis edge palette
+ * (--edge-correct / --edge-excessive / --edge-missing).
+ */
+
+@theme {
+	--color-background: oklch(1 0 0);
+	--color-foreground: oklch(0.145 0.008 326);
+
+	--color-card: oklch(1 0 0);
+	--color-muted: oklch(0.96 0.003 325.6);
+	--color-muted-foreground: oklch(0.542 0.034 322.5);
+	--color-secondary: oklch(0.967 0.001 286.375);
+	--color-accent: oklch(0.96 0.003 325.6);
+
+	--color-primary: oklch(0.525 0.223 3.958);
+	--color-primary-foreground: oklch(0.971 0.014 343.198);
+
+	--color-destructive: oklch(0.577 0.245 27.325);
+	--color-border: oklch(0.922 0.005 325.62);
+	--color-input: oklch(0.922 0.005 325.62);
+	--color-ring: oklch(0.711 0.019 323.02);
+
+	--color-success: oklch(0.62 0.14 150);
+	--color-warning: oklch(0.75 0.15 75);
+
+	--color-edge-correct: oklch(0.62 0.14 150);
+	--color-edge-excessive: oklch(0.6 0.1 240);
+	--color-edge-missing: oklch(0.55 0.18 25);
+
+	--radius-none: 0;
+	--radius-sm: 0;
+	--radius-md: 0;
+	--radius-lg: 0;
+
+	--font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+	--font-mono: "IBM Plex Mono", ui-monospace, monospace;
+	--font-heading: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+	* {
+		border-color: var(--color-border);
+	}
+
+	html,
+	body {
+		margin: 0;
+		background: var(--color-background);
+		color: var(--color-foreground);
+		-webkit-font-smoothing: antialiased;
+		-moz-osx-font-smoothing: grayscale;
+		font-family: var(--font-sans);
+	}
+
+	h1,
+	h2,
+	h3 {
+		font-family: var(--font-heading);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		transition-duration: 0.01ms !important;
+	}
+}

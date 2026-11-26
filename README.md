@@ -11,12 +11,16 @@ Team: **Paguyuban Lara Ati** — Naufal Ardian, Aqsa Herry Prastyo, Fikri Muhamm
 
 | Layer | Scope | Status |
 |---|---|---|
-| **L1 — Core flow (MVP)** | record/upload → AI draft map + questions → structure check → targeted feedback → post-test → personal result | 🔴 not started — scope frozen, see `docs/scope-l1.md` |
+| **Prototype** | transcript → concept map → kit → diagnosis, three clickable screens | 🟡 partial — see `docs/status.md` |
+| **L1 — Core flow (MVP)** | record/upload → AI draft map + questions → structure check → targeted feedback → post-test → personal result | 🟡 map + kit + diagnosis work; tests, feedback, persistence 🔴 |
 | **L2 — Class** | teacher creates class → join code → review & approve map/questions → class topic map | 🔴 not started — see `docs/scope-l2.md` |
 | **L3 — Expansion** | practice mode, peer suggestion, cross-session history | ⚪ out of scope for now |
 
-Nothing here is built yet. This repo currently contains **structure + plan only** — see `docs/status.md`.
-Do not describe any screen in this repo as "working" until it exists and is listed there.
+What works today: paste a lecture transcript → Mistral extracts concepts and propositions → the kit is
+generated with all structure stripped → you rebuild it → the server diagnoses correct / missing /
+excessive. What does **not** work: audio transcription, link drawing, pre/post tests, confidence
+ratings, persistence. `docs/status.md` is the authority — do not describe anything as working that
+isn't listed there.
 
 ---
 
@@ -33,32 +37,20 @@ Full flow, metrics and risk table: `docs/plan.md`.
 ```
 bingung-id/
 ├── docs/                    # plan, scope, data model, status — read these first
-├── prisma/                  # schema.prisma (empty until data model is finalised)
-├── src/
-│   ├── app/
-│   │   ├── (auth)/          # masuk/, daftar/ — L1 lightweight accounts
-│   │   ├── (app)/
-│   │   │   ├── sesi/        # M5–M10: pre-test → map → feedback → post-test
-│   │   │   ├── hasil/       # M11: personal result
-│   │   │   ├── kelas/       # L2 only: class, join code, lecturer dashboard
-│   │   │   └── peta/        # reference map preview + label-only edit
-│   │   └── api/             # route handlers — see docs/api-contract.md
-│   ├── components/
-│   │   ├── peta/            # graph canvas, drag-drop kit, proposition diff
-│   │   ├── kuis/            # MC question + confidence rating
-│   │   ├── ui/              # primitives
-│   │   └── layout/
-│   ├── lib/
-│   │   ├── scoring/         # map score, 4-cell classification, iter 1→2 delta
-│   │   ├── kit/             # kit generation from reference map
-│   │   ├── ai/              # LLM adapters (draft only — never scoring)
-│   │   ├── db/              # prisma client & queries
-│   │   ├── schema/          # zod validators
-│   │   └── integrations/    # ASR, storage
-│   └── types/
-├── public/{icons,mock}/
-├── scripts/                 # seed, migration helpers
-└── tests/{unit,e2e}/
+├── server/                  # ElysiaJS API on Bun
+│   ├── src/
+│   │   ├── index.ts         # routes: /api/health, /api/extract, /api/diagnose
+│   │   └── lib/             # kit.ts, diagnosis.ts, llm.ts, prompt.ts, types.ts
+│   └── tests/               # bun test
+├── web/                     # SolidJS + Vite frontend
+│   ├── src/
+│   │   ├── App.tsx          # three-step shell
+│   │   ├── components/      # VoiceScreen, KitScreen, StartGoalScreen
+│   │   └── lib/             # store.ts (signals), types.ts
+│   └── src/styles.css       # Tailwind v4 tokens
+├── prisma/
+├── scripts/
+└── tests/
 ```
 
 Empty directories carry a `.gitkeep`. Delete it when you add the first real file.
@@ -69,23 +61,42 @@ Empty directories carry a `.gitkeep`. Delete it when you add the first real file
 
 | Layer | Choice |
 |---|---|
-| Frontend | Next.js (App Router) + React |
-| Styling | Tailwind CSS |
-| DB | PostgreSQL + Prisma |
-| Map UI | React Flow (or equivalent) |
-| LLM | Gemini or equivalent — **draft only** |
-| ASR | Whisper or hosted ASR, with manual-text fallback |
+| Runtime | **Bun** |
+| API | **ElysiaJS** (`server/`) |
+| Frontend | **SolidJS + Vite** (`web/`) |
+| Styling | **Tailwind v4** |
+| DB | PostgreSQL + Prisma (not wired yet) |
+| LLM | Mistral (`mistral-medium-latest`) — **draft only** |
+| ASR | not implemented; the UI says so |
 
-Not installed yet. `package.json` / `next.config` / `tailwind.config` land with the first build commit.
+Design tokens are adapted from [kitbuild-cf](https://github.com/elianiva/kitbuild-cf) (MIT) — see `NOTICE`.
 
 ---
 
-## Getting started (after scaffolding)
+## Getting started
+
+Two processes. Bun is required.
 
 ```bash
-cp .env.example .env.local     # not created yet
-pnpm install
-pnpm dev
+# terminal 1 — API (port 3101)
+cd server
+cp ../.env.example .env      # then fill MISTRAL_API_KEY
+bun install
+bun run dev
+
+# terminal 2 — web (port 3100, proxies /api to 3101)
+cd web
+bun install
+bun run dev
+```
+
+Then open http://localhost:3100.
+
+Tests and typechecks:
+
+```bash
+cd server && bun test && bunx tsc --noEmit
+cd web && bunx tsc --noEmit
 ```
 
 ---
