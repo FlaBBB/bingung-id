@@ -1,0 +1,48 @@
+# Status — what actually exists
+
+Last updated: 2026-11-26.
+
+This file is the single source of truth for "is this built?". Update it in the same commit as the feature.
+The submission video and deck must match this file. If it's ⚪ here, do not show it as working.
+
+Legend: 🟢 built & tested · 🟡 partial / mock · 🔴 not started · ⚪ out of scope
+
+## L1 — Core flow
+
+| Step | Item | State | Owner | Note |
+|---|---|---|---|---|
+| M1 | Upload written material | 🔴 | — | |
+| M1 | Record / upload audio → transcript | 🔴 | — | ASR fallback to pasted text |
+| M2 | AI drafts concept map + questions + misconception tags | 🔴 | — | |
+| M3 | Draft preview, label-only edit, unverified banner | 🔴 | — | |
+| M4 | Kit generation from reference map | 🔴 | — | |
+| M5 | Pre-test + confidence rating | 🔴 | — | |
+| M6 | Study material step | 🔴 | — | |
+| M7 | Structure check (assemble map), correct/missing/excessive | 🔴 | — | |
+| M8 | Targeted feedback per misconception | 🔴 | — | |
+| M9 | Re-assemble loop (max 3×, stop at ≥ 0.8) | 🔴 | — | |
+| M10 | Post-test (parallel items) | 🔴 | — | |
+| M11 | Personal result + "AI reference, not lecturer-verified" label | 🔴 | — | |
+| P1 | Fallback question bank when LLM fails | 🔴 | — | |
+
+## L2 — Class
+
+| Item | State | Owner | Note |
+|---|---|---|---|
+| Lecturer account + class creation + join code | 🔴 | — | |
+| Lecturer uploads class material | 🔴 | — | |
+| Review & approve map + questions (goal map) | 🔴 | — | |
+| Open session for the class | 🔴 | — | |
+| Class topic map (anonymous aggregate) | 🔴 | — | |
+| Normalized gain per topic | 🔴 | — | needs pilot data |
+
+## Known limitations
+
+- Nothing is implemented yet — this is a scaffold.
+- Reference map quality in L1 is not guaranteed. This risk is open and must be stated in the proposal.
+
+## Decision log
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-11-26 | Committed repo layout before any code | Team builds L1 and L2 on separate tracks; layout prevents merge collisions |
