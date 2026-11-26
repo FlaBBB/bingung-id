@@ -22,7 +22,7 @@ export default function Hero() {
       >
         <div>
           <p
-            className="hero-rise inline-flex rounded-full bg-brand-soft px-3 py-1.5 text-sm font-semibold text-brand-ink"
+            className="hero-rise inline-flex rounded-full bg-brand-soft px-3 py-1.5 text-xs font-semibold text-brand-ink sm:text-sm"
             style={delay(0)}
           >
             STACK 2026 · Case 1: Smarter Campus and Learning
@@ -51,12 +51,19 @@ export default function Hero() {
             </span>
           </h1>
           <p className="hero-rise mt-6 max-w-xl text-lg text-muted" style={delay(550)}>
-            bingung.id turns a 10-minute test into a map of where programming understanding
-            breaks down, and why. Built for lecturers and first-year IT students.
+            bingung.id turns a 10-minute test into a map of{" "}
+            <span className="hero-ink font-medium text-ink" style={delay(1100)}>
+              where
+            </span>{" "}
+            programming understanding breaks down, and{" "}
+            <span className="hero-ink font-medium text-ink" style={delay(1350)}>
+              why
+            </span>
+            . Built for lecturers and first-year IT students.
           </p>
-          <div className="hero-rise mt-8 flex flex-wrap gap-3" style={delay(700)}>
-            <Magnetic>
-              <a href="#demo" className={`${BUTTON_PRIMARY} group`}>
+          <div className="hero-rise mt-8 grid gap-3 sm:flex sm:flex-wrap" style={delay(700)}>
+            <Magnetic className="flex sm:inline-flex">
+              <a href="#demo" className={`${BUTTON_PRIMARY} group w-full sm:w-auto`}>
                 Try a sample question
                 <ArrowRight
                   size={18}
@@ -65,8 +72,8 @@ export default function Hero() {
                 />
               </a>
             </Magnetic>
-            <Magnetic>
-              <a href="#how" className={BUTTON_SECONDARY}>
+            <Magnetic className="flex sm:inline-flex">
+              <a href="#how" className={`${BUTTON_SECONDARY} w-full sm:w-auto`}>
                 How it works
               </a>
             </Magnetic>

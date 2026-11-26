@@ -1,5 +1,6 @@
 import { ArrowUpRight } from "lucide-react";
 import { STATS } from "./content";
+import ConfusedStudent from "./illustrations/ConfusedStudent";
 import CountUp from "./motion/CountUp";
 import Reveal from "./motion/Reveal";
 import SectionIntro, { FOCUS_RING, SECTION_CLASS } from "./SectionIntro";
@@ -8,11 +9,16 @@ import StatWaffle from "./StatWaffle";
 export default function Problem() {
   return (
     <section id="problem" className={SECTION_CLASS}>
-      <SectionIntro eyebrow="The problem" title="A score tells you what. Not why.">
-        Lecturers usually find out what students misunderstood from quiz scores, after the
-        class has moved on. Students who are confused often stay quiet, and only notice the
-        gap at the exam.
-      </SectionIntro>
+      <div className="grid items-center gap-10 md:grid-cols-[1.2fr_1fr]">
+        <SectionIntro eyebrow="The problem" title="A score tells you what. Not why." mark="why.">
+          Lecturers usually find out what students misunderstood from quiz scores, after the
+          class has moved on. Students who are confused often stay quiet, and only notice the
+          gap at the exam.
+        </SectionIntro>
+        <Reveal delay={0.15} className="mx-auto w-full max-w-sm md:max-w-md">
+          <ConfusedStudent className="w-full" />
+        </Reveal>
+      </div>
       <div className="mt-12 grid gap-5 md:grid-cols-2">
         {STATS.map((s, i) => (
           <Reveal key={s.source} delay={i * 0.12} className="h-full">

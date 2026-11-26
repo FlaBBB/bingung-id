@@ -1,7 +1,7 @@
 import HeaderNav from "./HeaderNav";
 import Magnetic from "./motion/Magnetic";
 import ScrollProgress from "./motion/ScrollProgress";
-import { BUTTON_PRIMARY, FOCUS_RING } from "./SectionIntro";
+import { BUTTON_PRIMARY_SM, FOCUS_RING } from "./SectionIntro";
 import Wordmark from "./Wordmark";
 
 export default function Header() {
@@ -17,7 +17,7 @@ export default function Header() {
         </a>
         <HeaderNav />
         <Magnetic strength={0.25}>
-          <a href="#demo" className={`${BUTTON_PRIMARY} px-4 py-2 text-sm`}>
+          <a href="#demo" className={BUTTON_PRIMARY_SM}>
             Try a question
           </a>
         </Magnetic>

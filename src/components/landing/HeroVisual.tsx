@@ -1,6 +1,7 @@
 "use client";
 
-import { AnimatePresence, motion, useInView, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useInView } from "motion/react";
+import { useReducedMotion } from "./motion/useReducedMotion";
 import { useEffect, useRef, useState } from "react";
 import { QUESTIONS, TOPICS } from "./content";
 import PhoneFrame from "./devices/PhoneFrame";

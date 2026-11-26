@@ -13,7 +13,7 @@ const COLUMNS = [
 export default function Progress() {
   return (
     <section id="progress" className={SECTION_CLASS}>
-      <SectionIntro eyebrow="Honest progress" title="What's built, and what isn't yet.">
+      <SectionIntro eyebrow="Honest progress" title="What's built, and what isn't yet." mark="isn't yet.">
         Updated {PROGRESS.updated}
       </SectionIntro>
       <Reveal className="mt-10">

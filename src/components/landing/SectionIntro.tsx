@@ -1,19 +1,33 @@
 import type { ReactNode } from "react";
 import Reveal from "./motion/Reveal";
+import SplitTitle from "./motion/SplitTitle";
 
 export const SECTION_CLASS = "mx-auto w-full max-w-6xl px-5 md:px-8 py-20 md:py-28";
 export const FOCUS_RING =
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand";
-export const BUTTON_PRIMARY = `inline-flex items-center justify-center gap-2 rounded-full bg-ink text-white hover:bg-brand transition-colors px-5 py-3 font-medium ${FOCUS_RING}`;
-export const BUTTON_SECONDARY = `inline-flex items-center justify-center gap-2 rounded-full border border-line bg-surface hover:border-ink transition-colors px-5 py-3 font-medium text-ink ${FOCUS_RING}`;
+
+// One button system: fixed heights + leading-none keep labels optically centred,
+// and size lives in one place so callers never stack conflicting paddings.
+const BUTTON_BASE = `inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium leading-none transition-colors ${FOCUS_RING}`;
+const SIZE_MD = "h-12 px-6 text-base";
+const SIZE_SM = "h-10 px-4 text-sm";
+const PRIMARY = "bg-ink text-white hover:bg-brand";
+const SECONDARY = "border border-line bg-surface text-ink hover:border-ink";
+
+export const BUTTON_PRIMARY = `${BUTTON_BASE} ${SIZE_MD} ${PRIMARY}`;
+export const BUTTON_SECONDARY = `${BUTTON_BASE} ${SIZE_MD} ${SECONDARY}`;
+export const BUTTON_PRIMARY_SM = `${BUTTON_BASE} ${SIZE_SM} ${PRIMARY}`;
 
 export default function SectionIntro({
   eyebrow,
   title,
+  mark,
   children,
 }: {
   eyebrow: string;
   title: string;
+  /** Substring of `title` that gets an animated lime highlighter. */
+  mark?: string;
   children?: ReactNode;
 }) {
   return (
@@ -24,13 +38,13 @@ export default function SectionIntro({
           {eyebrow}
         </p>
       </Reveal>
-      <Reveal delay={0.08}>
-        <h2 className="mt-3 font-display text-4xl md:text-5xl font-bold tracking-tight text-balance">
-          {title}
-        </h2>
-      </Reveal>
+      <SplitTitle
+        text={title}
+        mark={mark}
+        className="mt-3 font-display text-4xl font-bold tracking-tight text-balance md:text-5xl"
+      />
       {children ? (
-        <Reveal delay={0.16}>
+        <Reveal delay={0.25}>
           <p className="mt-5 text-lg text-muted">{children}</p>
         </Reveal>
       ) : null}

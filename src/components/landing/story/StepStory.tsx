@@ -3,11 +3,11 @@
 import {
   motion,
   useMotionValueEvent,
-  useReducedMotion,
   useScroll,
   useSpring,
   useTransform,
 } from "motion/react";
+import { useReducedMotion } from "../motion/useReducedMotion";
 import { useRef, useState } from "react";
 import { STEPS } from "../content";
 import Tilt from "../motion/Tilt";

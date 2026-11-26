@@ -375,3 +375,62 @@ export const COMPARE_SAMPLE: readonly {
   { topic: "Recursion", correct: false, sure: true, misconception: "no base case" },
   { topic: "Recursion", correct: false, sure: true, misconception: "no base case" },
 ];
+
+/**
+ * Real media for the Video and Voices sections. Everything is `null` until the team has the real file,
+ * and each section shows a "coming soon" placeholder for every `null` slot (never fake content).
+ *
+ * How to fill it:
+ * 1. Drop the file under `public/media/` (paths below are relative to `public/`, starting with `/media/`).
+ * 2. Set the matching field here, e.g. `src: "/media/pitch.mp4"`.
+ */
+export type MediaVideo = {
+  /** Pitch video file in `public/media/`, e.g. "/media/pitch.mp4" (MP4 / H.264 plays everywhere). `null` = placeholder. */
+  src: string | null;
+  /** Still frame shown before playback, e.g. "/media/pitch-poster.jpg" (16:9, ~1600×900). Optional. */
+  poster: string | null;
+  /** Accessible name of the video player. */
+  title: string;
+  /** English captions in WebVTT, e.g. "/media/pitch-captions.vtt". Optional but recommended. */
+  captions: string | null;
+};
+
+export type MediaInterview = {
+  /** Photo in `public/media/interviews/`, e.g. "/media/interviews/1.jpg" (portrait 4:5, ~1200×1500). `null` = placeholder. */
+  photo: string | null;
+  /** Describes the photo for screen readers, e.g. "Two first-year students answering our questions in the campus library". Required when `photo` is set. */
+  alt: string | null;
+  /** A real quote from the interview, word for word (translated to English if needed). Never invent one. */
+  quote: string | null;
+  /** Attribution without a full name unless they agreed, e.g. "1st-year IT student". */
+  who: string | null;
+};
+
+export const MEDIA: {
+  video: MediaVideo;
+  interviews: readonly [MediaInterview, MediaInterview, MediaInterview];
+} = {
+  video: {
+    src: null,
+    poster: null,
+    title: "bingung.id pitch video",
+    captions: null,
+  },
+  interviews: [
+    { photo: null, alt: null, quote: null, who: null },
+    { photo: null, alt: null, quote: null, who: null },
+    { photo: null, alt: null, quote: null, who: null },
+  ],
+};
+
+/** Common intro-programming misconceptions shown in the ticker under the hero (examples, not data). */
+export const MISCONCEPTION_TICKER: readonly string[] = [
+  "no base case",
+  "off-by-one",
+  "print vs return",
+  "= vs ==",
+  "index starts at 1",
+  "a = b means always equal",
+  "copying a list with =",
+  "a function runs when it's defined",
+];

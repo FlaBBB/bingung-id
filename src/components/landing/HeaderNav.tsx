@@ -6,6 +6,7 @@ import { FOCUS_RING } from "./SectionIntro";
 
 const NAV = [
   { id: "how", label: "How it works" },
+  { id: "video", label: "Video" },
   { id: "demo", label: "Try it" },
   { id: "lecturers", label: "For lecturers" },
   { id: "progress", label: "Progress" },

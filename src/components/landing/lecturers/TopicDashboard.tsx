@@ -7,9 +7,9 @@ import {
   motion,
   useInView,
   useMotionValue,
-  useReducedMotion,
   useTransform,
 } from "motion/react";
+import { useReducedMotion } from "../motion/useReducedMotion";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { CELLS, SAMPLE_CLASS_SIZE, TOPICS, type CellId } from "../content";
 import { EASE_OUT } from "../motion/Reveal";

@@ -67,7 +67,7 @@ export default function Demo() {
 
   return (
     <section id="demo" className={`${SECTION_CLASS} overflow-x-clip`}>
-      <SectionIntro eyebrow="Try it" title="Answer like a student would.">
+      <SectionIntro eyebrow="Try it" title="Answer like a student would." mark="student">
         Pick an answer, then tell us how sure you are.
       </SectionIntro>
 

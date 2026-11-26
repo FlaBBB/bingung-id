@@ -82,10 +82,44 @@ html {
   mask-image: radial-gradient(ellipse 70% 60% at 60% 35%, black, transparent 75%);
 }
 
+/* Lime underline that sweeps in under hero keywords. */
+@keyframes hero-ink {
+  from {
+    background-size: 0% 0.38em;
+  }
+}
+
+.hero-ink {
+  background: linear-gradient(var(--color-lime), var(--color-lime)) no-repeat left 92%;
+  background-size: 100% 0.38em;
+  animation: hero-ink 0.7s cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+
+/* Infinite ticker: the track holds the list twice and slides by half its width. */
+@keyframes marquee {
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.marquee-track {
+  animation: marquee var(--marquee-duration, 40s) linear infinite;
+}
+
+.marquee-reverse {
+  animation-direction: reverse;
+}
+
+.marquee:hover .marquee-track {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .hero-rise,
   .hero-word,
-  .hero-mark {
+  .hero-mark,
+  .hero-ink,
+  .marquee-track {
     animation: none;
   }
 }

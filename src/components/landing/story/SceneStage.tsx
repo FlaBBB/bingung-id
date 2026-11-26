@@ -1,6 +1,7 @@
 "use client";
 
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
+import { useReducedMotion } from "../motion/useReducedMotion";
 import LaptopFrame from "../devices/LaptopFrame";
 import PhoneFrame from "../devices/PhoneFrame";
 import { EASE_OUT } from "../motion/Reveal";

@@ -16,9 +16,9 @@ import {
   animate,
   motion,
   useMotionValue,
-  useReducedMotion,
   useTransform,
 } from "motion/react";
+import { useReducedMotion } from "../motion/useReducedMotion";
 import { useEffect, useState, type ReactNode } from "react";
 import { QUESTIONS, SAMPLE_CLASS_SIZE, STORY, TOPICS } from "../content";
 import { EASE_OUT } from "../motion/Reveal";
@@ -83,7 +83,10 @@ export function UploadScreen() {
   const label = useTransform(progress, (v) => `${Math.round(v)}%`);
 
   useEffect(() => {
-    if (reduce) return;
+    if (reduce) {
+      progress.set(100);
+      return;
+    }
     const controls = animate(progress, 100, { delay: 0.7, duration: 1.5, ease: "easeInOut" });
     return () => controls.stop();
   }, [progress, reduce]);

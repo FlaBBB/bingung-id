@@ -11,6 +11,7 @@ export default function Compare() {
       <SectionIntro
         eyebrow="Why not just a quiz?"
         title="Kahoot tells you the score. bingung.id tells you why."
+        mark="why."
       />
       <div className="mt-12 grid gap-5 md:grid-cols-2">
         <Reveal className="h-full">

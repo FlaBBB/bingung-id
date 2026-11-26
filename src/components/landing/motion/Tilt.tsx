@@ -3,10 +3,10 @@
 import {
   motion,
   useMotionValue,
-  useReducedMotion,
   useSpring,
   useTransform,
 } from "motion/react";
+import { useReducedMotion } from "./useReducedMotion";
 import type { PointerEvent, ReactNode } from "react";
 
 const SPRING = { stiffness: 150, damping: 18 };

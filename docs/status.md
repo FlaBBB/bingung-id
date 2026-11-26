@@ -40,7 +40,7 @@ Legend: 🟢 built & tested · 🟡 partial / mock · 🔴 not started · ⚪ ou
 
 | Item | State | Note |
 |---|---|---|
-| Landing page (English, animated design-preview mockups, 3-question interactive demo, interactive topic map) | 🟢 | nothing in it is a working product feature; all mockups use sample data |
+| Landing page (English, animated design-preview mockups, 3-question interactive demo, interactive topic map, logo, illustrations, video + interview-photo slots) | 🟢 | nothing in it is a working product feature; mockups use sample data; video/photos show "coming soon" until `MEDIA` in `content.ts` is filled |
 | CI: lint, typecheck, build on push/PR | 🟢 | `.github/workflows/deploy.yml` |
 | CD: Docker image → VPS, healthcheck + rollback | 🟢 | `deploy/`; see README "Deployment" |
 | Public URL https://bingung-id.noopal.my.id | 🟢 | Caddy → 127.0.0.1:3110, Let's Encrypt cert |

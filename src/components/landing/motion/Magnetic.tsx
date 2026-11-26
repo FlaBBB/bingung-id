@@ -1,6 +1,7 @@
 "use client";
 
-import { motion, useMotionValue, useReducedMotion, useSpring } from "motion/react";
+import { motion, useMotionValue, useSpring } from "motion/react";
+import { useReducedMotion } from "./useReducedMotion";
 import type { PointerEvent, ReactNode } from "react";
 
 const SPRING = { stiffness: 220, damping: 15, mass: 0.4 };

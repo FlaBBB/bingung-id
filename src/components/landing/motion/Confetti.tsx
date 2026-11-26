@@ -1,6 +1,7 @@
 "use client";
 
-import { motion, useReducedMotion } from "motion/react";
+import { motion } from "motion/react";
+import { useReducedMotion } from "./useReducedMotion";
 import { useMemo } from "react";
 
 const COLORS = ["#6c4dff", "#d4f53c", "#12a150", "#3a7bd5", "#c27c00", "#e5484d"];

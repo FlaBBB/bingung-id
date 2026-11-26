@@ -8,6 +8,7 @@ export default function HowItWorks() {
       <SectionIntro
         eyebrow="How it works"
         title="From class material to a map of misconceptions."
+        mark="misconceptions."
       />
       <StepStory />
       <p className="mt-12 flex items-start gap-2 text-muted md:mt-8">
