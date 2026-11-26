@@ -1,26 +1,44 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+  --font-display: var(--font-bricolage);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@theme {
+  --color-bg: #fafaf7;
+  --color-surface: #ffffff;
+  --color-ink: #14131a;
+  --color-muted: #5e5c6b;
+  --color-line: #e7e5de;
+  --color-brand: #6c4dff;
+  --color-brand-soft: #f1edff;
+  --color-brand-ink: #3b23c7;
+  --color-lime: #d4f53c;
+  --color-mastery: #12a150;
+  --color-mastery-soft: #e6f7ee;
+  --color-lucky: #c27c00;
+  --color-lucky-soft: #fff4dc;
+  --color-miscon: #e5484d;
+  --color-miscon-soft: #ffeceb;
+  --color-notyet: #3a7bd5;
+  --color-notyet-soft: #e8f1fd;
+}
+
+html {
+  color-scheme: light;
+  scroll-behavior: smooth;
+  scroll-padding-top: 5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+::selection {
+  background: var(--color-lime);
+  color: var(--color-ink);
 }

@@ -40,7 +40,7 @@ Legend: 🟢 built & tested · 🟡 partial / mock · 🔴 not started · ⚪ ou
 
 | Item | State | Note |
 |---|---|---|
-| Next.js shell (placeholder page + `/api/health`) | 🟢 | page says nothing is built yet; no features |
+| Landing page (English, sample-data illustrations, interactive demo question) | 🟢 | nothing in it is a working product feature |
 | CI: lint, typecheck, build on push/PR | 🟢 | `.github/workflows/deploy.yml` |
 | CD: Docker image → VPS, healthcheck + rollback | 🟢 | `deploy/`; see README "Deployment" |
 | Public URL https://bingung-id.noopal.my.id | 🟢 | Caddy → 127.0.0.1:3110, Let's Encrypt cert |

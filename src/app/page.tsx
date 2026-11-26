@@ -1,19 +1,39 @@
-// Placeholder until the first L1 screen exists. Must not claim any feature works:
-// docs/status.md is the source of truth, and everything there is still 🔴.
+import Compare from "@/components/landing/Compare";
+import Demo from "@/components/landing/Demo";
+import Footer from "@/components/landing/Footer";
+import Header from "@/components/landing/Header";
+import Hero from "@/components/landing/Hero";
+import HowItWorks from "@/components/landing/HowItWorks";
+import Lecturers from "@/components/landing/Lecturers";
+import Problem from "@/components/landing/Problem";
+import Progress from "@/components/landing/Progress";
+import Team from "@/components/landing/Team";
+
+// Landing page only. Nothing here is a working product feature: docs/status.md is the
+// source of truth, and every illustration must carry a SampleTag.
+const BAND = "border-y border-line bg-surface";
+
 export default function Home() {
   return (
-    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center gap-6 px-6 py-16">
-      <h1 className="text-4xl font-semibold tracking-tight">bingung.id</h1>
-      <p className="text-lg leading-relaxed">
-        Tes diagnostik per topik yang menunjukkan <em>di mana</em> pemahaman
-        pemrograman mahasiswa bocor, dan <em>kenapa</em>.
-      </p>
-      <p className="rounded-md border border-current/20 px-4 py-3 text-sm opacity-80">
-        Sedang dibangun. Belum ada fitur yang berjalan di halaman ini.
-      </p>
-      <p className="text-sm opacity-60">
-        STACK 2026 GDGoC ITB · Paguyuban Lara Ati
-      </p>
-    </main>
+    <>
+      <Header />
+      <main className="flex-1">
+        <Hero />
+        <div className={BAND}>
+          <Problem />
+        </div>
+        <HowItWorks />
+        <div className={BAND}>
+          <Demo />
+        </div>
+        <Lecturers />
+        <Compare />
+        <div className={BAND}>
+          <Progress />
+        </div>
+        <Team />
+      </main>
+      <Footer />
+    </>
   );
 }
