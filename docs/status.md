@@ -43,7 +43,7 @@ Legend: 🟢 built & tested · 🟡 partial / mock · 🔴 not started · ⚪ ou
 | Next.js shell (placeholder page + `/api/health`) | 🟢 | page says nothing is built yet; no features |
 | CI: lint, typecheck, build on push/PR | 🟢 | `.github/workflows/deploy.yml` |
 | CD: Docker image → VPS, healthcheck + rollback | 🟢 | `deploy/`; see README "Deployment" |
-| Public URL https://bingung-id.noopal.my.id | 🟡 | Caddy block live; waits for the DNS A record → 15.235.211.44 |
+| Public URL https://bingung-id.noopal.my.id | 🟢 | Caddy → 127.0.0.1:3110, Let's Encrypt cert |
 | Database (Postgres) | 🔴 | lands with `prisma/schema.prisma` |
 
 ## Known limitations
