@@ -15,7 +15,7 @@ Team: **Paguyuban Lara Ati** — Naufal Ardian, Aqsa Herry Prastyo, Fikri Muhamm
 | **L2 — Class** | teacher creates class → join code → review & approve map/questions → class topic map | 🔴 not started — see `docs/scope-l2.md` |
 | **L3 — Expansion** | practice mode, peer suggestion, cross-session history | ⚪ out of scope for now |
 
-Nothing here is built yet. This repo currently contains **structure + plan only** — see `docs/status.md`.
+Nothing here is built yet. This repo currently contains **structure + plan + an empty Next.js shell** (placeholder page, `/api/health`, CI/CD) — see `docs/status.md`.
 Do not describe any screen in this repo as "working" until it exists and is listed there.
 
 ---
@@ -58,7 +58,9 @@ bingung-id/
 │   └── types/
 ├── public/{icons,mock}/
 ├── scripts/                 # seed, migration helpers
-└── tests/{unit,e2e}/
+├── tests/{unit,e2e}/
+├── deploy/                  # VPS: deploy.sh (forced-command target), docker-compose.prod.yml
+└── .github/workflows/       # CI (lint, typecheck, build) + deploy on push to main
 ```
 
 Empty directories carry a `.gitkeep`. Delete it when you add the first real file.
@@ -76,17 +78,35 @@ Empty directories carry a `.gitkeep`. Delete it when you add the first real file
 | LLM | Gemini or equivalent — **draft only** |
 | ASR | Whisper or hosted ASR, with manual-text fallback |
 
-Not installed yet. `package.json` / `next.config` / `tailwind.config` land with the first build commit.
+`output: "standalone"` is set in `next.config.ts` for the Docker image. Tailwind v4 is configured from `src/app/globals.css` (no `tailwind.config`).
 
 ---
 
-## Getting started (after scaffolding)
+## Getting started
 
 ```bash
-cp .env.example .env.local     # not created yet
-pnpm install
+pnpm install                   # pnpm version pinned in package.json "packageManager"
 pnpm dev
+pnpm lint && pnpm typecheck && pnpm build   # same checks CI runs
 ```
+
+`.env.example` lists the variables planned for later features; the current shell reads none of them.
+
+---
+
+## Deployment
+
+Every push to `main` runs `.github/workflows/deploy.yml`:
+
+1. **check**: `pnpm lint`, `pnpm typecheck`, `pnpm build` (also runs on PRs).
+2. **deploy** (push to `main` only): build the Docker image `bingung-id:<sha>`, `docker save | gzip | ssh … load` to the VPS, then `ssh … "up <sha>"`.
+
+On the VPS (`~/bingung-id`), the CI key in `~/.ssh/authorized_keys` is bound to `deploy.sh` with a forced command, so it can only run `load` and `up <sha>`. `up` copies `deploy/docker-compose.prod.yml` out of the image, starts the container on `127.0.0.1:3110`, waits for the `/api/health` healthcheck, and rolls back to the previous tag if it fails. Caddy serves it at **https://bingung-id.noopal.my.id**.
+
+- Repo secrets: `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`, `DEPLOY_HOST`, `DEPLOY_USER`.
+- Runtime secrets go in `~/bingung-id/.env` on the VPS (read through `env_file`), never in the repo.
+- `deploy/deploy.sh` is not updated by CI. After changing it, copy it by hand: `scp deploy/deploy.sh nopal:bingung-id/deploy.sh`.
+- There is no database container yet. Add Postgres to `docker-compose.prod.yml` together with `prisma/schema.prisma`.
 
 ---
 

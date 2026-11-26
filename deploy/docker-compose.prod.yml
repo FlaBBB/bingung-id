@@ -1,0 +1,18 @@
+# Used on the VPS (~/bingung-id). deploy.sh copies this file out of the image on every
+# deploy, so edit it here, never on the server.
+# No database yet: add the Postgres service together with prisma/schema.prisma.
+name: bingung-id
+services:
+  app:
+    image: bingung-id:${TAG:?TAG is required}
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:3110:3000"   # loopback only; Caddy exposes it as bingung-id.noopal.my.id
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    mem_limit: 256m

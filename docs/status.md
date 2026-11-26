@@ -36,9 +36,19 @@ Legend: 🟢 built & tested · 🟡 partial / mock · 🔴 not started · ⚪ ou
 | Class topic map (anonymous aggregate) | 🔴 | — | |
 | Normalized gain per topic | 🔴 | — | needs pilot data |
 
+## Infrastructure
+
+| Item | State | Note |
+|---|---|---|
+| Next.js shell (placeholder page + `/api/health`) | 🟢 | page says nothing is built yet; no features |
+| CI: lint, typecheck, build on push/PR | 🟢 | `.github/workflows/deploy.yml` |
+| CD: Docker image → VPS, healthcheck + rollback | 🟢 | `deploy/`; see README "Deployment" |
+| Public URL https://bingung-id.noopal.my.id | 🟡 | Caddy block live; waits for the DNS A record → 15.235.211.44 |
+| Database (Postgres) | 🔴 | lands with `prisma/schema.prisma` |
+
 ## Known limitations
 
-- Nothing is implemented yet — this is a scaffold.
+- No product feature is implemented yet. Only the empty Next.js shell and its CI/CD exist.
 - Reference map quality in L1 is not guaranteed. This risk is open and must be stated in the proposal.
 
 ## Decision log
@@ -46,3 +56,4 @@ Legend: 🟢 built & tested · 🟡 partial / mock · 🔴 not started · ⚪ ou
 | Date | Decision | Why |
 |---|---|---|
 | 2026-11-26 | Committed repo layout before any code | Team builds L1 and L2 on separate tracks; layout prevents merge collisions |
+| 2026-11-26 | Next.js 16 + pnpm shell, deployed as a Docker image to the team VPS via GitHub Actions (same pattern as the jagadana deploy) | Every merge to `main` is live for review; forced-command SSH key limits what CI can run on the VPS |
