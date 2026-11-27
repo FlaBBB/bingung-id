@@ -1,29 +1,37 @@
-# API contract (draft — not final, no code yet)
+# API contract (implemented)
 
-Route handlers live under `src/app/api/`. Every mutation validates with zod (`src/lib/schema/`).
+Routes live in `server/src/index.ts`. Every mutation validates its body with Elysia's `t` schema. The LLM
+drafts content; it never produces a score. All scoring is deterministic code in `server/src/lib/`, so the same
+input always yields the same numbers.
 
-**Invariant:** the LLM drafts content; it never produces a score. All scoring is deterministic code in `src/lib/scoring/`.
+| Method | Route | Purpose | Input | Output |
+|---|---|---|---|---|
+| GET | `/api/health` | liveness + which model is configured + limits | — | `{ ok, runtime, llm, limits }` |
+| POST | `/api/extract` | transcript → draft map + kit | `{ transcript }` | `{ draft, map\|null, kit\|null, problems[], model, promptVersion, durationMs }` |
+| POST | `/api/items` | transcript → 5 pre/post item pairs | `{ transcript, concepts?[] }` | `{ items\|null, problems[], model, promptVersion, durationMs, disclaimer }` |
+| POST | `/api/score/test` | score one form (`pre` or `post`) | `{ items, form, answers[{ itemId, optionId, confidence }] }` | `{ form, items[], correct, total, mastery, lucky, misconception, unknown, disclaimer, basis }` |
+| POST | `/api/diagnose` | goal map vs learner map | `{ goalMap, learnerMap }` | `{ items[], correct, missing, excessive, score, totalGoalPropositions, totalLearnerPropositions, basis, disclaimer }` |
+| POST | `/api/report` | "report a wrong map" | `{ kind, detail?, context? }` | `{ id }` — one JSONL line in `.reports/` |
 
-| Method | Route | Purpose | Layer | Input | Output |
-|---|---|---|---|---|---|
-| POST | `/api/materi` | upload file or pasted text | L1 | multipart / `{ text }` | `{ materialId }` |
-| POST | `/api/materi/transkrip` | upload recording → transcript | L1 | multipart audio | `{ transcript }` |
-| POST | `/api/draft` | run extraction → draft map + items | L1 | `{ materialId }` | `{ referenceMapId, conceptCount, propositionCount, itemCount }` |
-| PATCH | `/api/draft/label` | rename a concept label | L1 | `{ conceptId, label }` | `{ ok }` — structure edits rejected here |
-| POST | `/api/draft/freeze` | freeze the map | L1 | `{ referenceMapId }` | `{ kitId }` |
-| POST | `/api/kit` | fetch kit for a session | L1 | `{ sessionId }` | `{ concepts[], propositions[] }` |
-| POST | `/api/sesi` | start a session | L1 | `{ referenceMapId, classId? }` | `{ sessionId, state }` |
-| POST | `/api/jawaban` | submit a test answer | L1 | `{ sessionId, itemId, optionId, confidence }` | `{ correct, misconceptionId? }` |
-| POST | `/api/peta` | submit a map attempt | L1 | `{ sessionId, iteration, propositions[] }` | `{ mapScore, correct, missing, excessive }` |
-| GET | `/api/hasil/:sessionId` | personal result | L1 | — | `{ preScore, postScore, mapDelta, resolved[], persisting[], disclaimer }` |
-| POST | `/api/kelas` | create class | L2 | `{ name, term }` | `{ classId, joinCode }` |
-| POST | `/api/kelas/join` | join with code | L2 | `{ joinCode }` | `{ classId }` |
-| PATCH | `/api/draft/approve` | lecturer approves map + items → goal map | L2 | `{ referenceMapId }` | `{ goalMapId }` |
-| GET | `/api/kelas/:classId/topic-map` | anonymous class aggregate | L2 | — | `{ topics[] }` |
+## Rules the routes enforce
 
-## Response rules
+- **Correctness is server-derived.** `/api/score/test` reads `correct` from the item payload it was given and
+  rejects an answer that does not belong to the form; the client never sends a verdict.
+- **A wrong answer can name its misconception.** Every distractor without `correct: true` must carry
+  `misconception` and `explanation`; `/api/items` returns `problems[]` and `items: null` when the draft breaks
+  that contract.
+- **Parallel forms.** Each item carries `pre` and `post` forms with the same misconception set and different
+  wording; identical stems are rejected by the validator.
+- **Timeouts and limits.** Upstream LLM calls abort after `LLM_TIMEOUT_MS` (default 90 s, answered as 504).
+  Transcripts are capped at `MAX_TRANSCRIPT_CHARS` (default 60 000 — a 30-minute lecture).
+- **CORS is not wildcard.** Localhost on any port plus any origin listed in `WEB_ORIGIN`.
+- **Scores carry their basis.** Both scoring routes return `basis: "ai_reference"` and a `disclaimer` string;
+  the UI renders the returned disclaimer instead of hardcoding it, so an L2 `lecturer_approved` basis cannot
+  silently keep the AI label.
+- **No endpoint returns another student's answers.** There are no accounts yet; class aggregates are L2.
 
-- Every response that carries a score also carries its basis: `{ score, basis: 'ai_reference' | 'lecturer_approved' }`.
-- `/api/hasil` always includes the unverified-reference disclaimer string when `basis === 'ai_reference'`. The UI renders what the API returns; it does not hardcode the label.
-- No endpoint returns another student's individual answers. Class aggregates are anonymous and small-count-suppressed (suppress groups under n = 5).
-- `/api/draft` is idempotent per `materialId` once frozen — a second call returns the existing map, never regenerates (risk: unstable AI output).
+## Not implemented
+
+`/api/materi`, `/api/materi/transkrip` (audio), `/api/draft/label`, `/api/draft/freeze`, `/api/kit`, `/api/sesi`,
+`/api/jawaban`, `/api/peta`, `/api/hasil`, and every `/api/kelas*` route from the old draft. Session state lives in
+the browser; L1 has no persistence on the server beyond the report sink.
