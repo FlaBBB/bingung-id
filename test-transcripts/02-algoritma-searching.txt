@@ -1,0 +1,12 @@
+Oke, sekarang kita lanjut ke searching algorithm ya. Dua yang paling dasar itu linear search
+dan binary search. Linear search itu ngecek elemen satu per satu dari awal sampai ketemu, jadi
+kompleksitasnya O-n. Dia bisa jalan di array yang tidak terurut, tapi kalau datanya besar
+jadi lambat. Kalau binary search itu harus syaratnya array sudah terurut dulu, karena dia
+kerja dengan cara membagi array jadi dua terus membandingkan dengan nilai tengah. Kompleksitasnya
+O log n, jadi jauh lebih cepat untuk data besar. Nah, kesalahan paling umum di kelas ini
+adalah orang pakai binary search di array yang belum disortir, hasilnya pasti salah. Sorting
+itu sendiri adalah proses mengurutkan elemen, dan sorting itu prasyarat dari binary search.
+Contoh algoritma sorting yang kita pakai nanti ada bubble sort dan merge sort. Bubble sort itu
+sederhana tapi lambat, O-n kuadrat, sedangkan merge sort itu divide and conquer, kompleksitasnya
+O-n log n. Jadi intinya, kalau kamu sudah sort dulu pakai merge sort, baru binary search itu
+baru efisien.

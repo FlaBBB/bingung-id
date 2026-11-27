@@ -1,13 +1,11 @@
 import { For, Show } from "solid-js";
-import KitScreen from "@/components/KitScreen";
-import StartGoalScreen from "@/components/StartGoalScreen";
-import VoiceScreen from "@/components/VoiceScreen";
+import SourceScreen from "@/components/SourceScreen";
+import WorkspaceScreen from "@/components/WorkspaceScreen";
 import { store } from "@/lib/store";
 
 const steps = [
-	{ n: "01", label: "Voice" },
-	{ n: "02", label: "Kit" },
-	{ n: "03", label: "Start & Goal" },
+	{ n: "01", label: "Source" },
+	{ n: "02", label: "Board" },
 ] as const;
 
 export default function App() {
@@ -24,7 +22,7 @@ export default function App() {
 					{(s, i) => (
 						<button
 							type="button"
-							onClick={() => store.setStep(i() as 0 | 1 | 2)}
+							onClick={() => store.setStep(i() as 0 | 1)}
 							class="flex items-baseline gap-2 border-b-2 px-3 py-3 text-xs transition-colors"
 							classList={{
 								"border-primary text-foreground": store.step() === i(),
@@ -42,13 +40,10 @@ export default function App() {
 			</nav>
 
 			<Show when={store.step() === 0}>
-				<VoiceScreen />
+				<SourceScreen />
 			</Show>
 			<Show when={store.step() === 1}>
-				<KitScreen />
-			</Show>
-			<Show when={store.step() === 2}>
-				<StartGoalScreen />
+				<WorkspaceScreen />
 			</Show>
 		</div>
 	);

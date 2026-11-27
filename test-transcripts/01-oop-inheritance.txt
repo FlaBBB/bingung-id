@@ -1,0 +1,9 @@
+Oke, hari ini kita bahas inheritance di pemrograman berorientasi objek. Konsep
+inheritance itu subclass mewarisi atribut dan method dari superclass. Contohnya class
+Mahasiswa itu subclass dari class Person, jadi Mahasiswa otomatis punya atribut nama dan
+umur dari Person tanpa nulis ulang. Tujuan inheritance sebenarnya untuk reuse kode. Tapi
+ingat, kalau overloading itu beda ya, overloading itu nama method sama tapi parameter beda
+dalam satu class. Sedangkan overriding itu subclass nulis ulang implementasi method yang
+sama dari superclass. Nah banyak yang ketuker. Polimorfisme itu kemampuan objek merespon
+method yang sama dengan cara beda, jadi ini konsekuensi dari overriding. Kalau encapsulation
+itu soal menyembunyikan data dengan private, jadi aksesnya lewat getter setter.
