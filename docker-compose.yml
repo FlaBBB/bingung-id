@@ -1,0 +1,23 @@
+name: bingung-id
+
+services:
+  bingung:
+    build:
+      context: .
+    image: bingung-id:local
+    container_name: bingung-id
+    ports:
+      - "3101:3101"
+    # The API key and model live in server/.env, never in the image.
+    env_file:
+      - server/.env
+    environment:
+      PORT: "3101"
+      SERVE_WEB: "1"
+    volumes:
+      # "report a wrong map" survives a container rebuild.
+      - reports:/app/.reports
+    restart: unless-stopped
+
+volumes:
+  reports:
