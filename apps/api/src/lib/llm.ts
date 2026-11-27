@@ -243,7 +243,7 @@ async function chatJson(
 			: `model returned empty content (effort ${effort ?? "default"})`;
 	}
 
-	throw new Error(lastError);
+	throw new EmptyReplyError(lastError);
 }
 
 /**
@@ -256,22 +256,26 @@ export function llmDrafter(transcript: string, cfg: LlmConfig, signal?: AbortSig
 	let stage: ConceptStage | null = null;
 	return async (feedback) => {
 		if (!stage || feedback.concepts.length > 0) {
-			const conceptRaw = await chatJson(cfg, buildConceptPrompt(transcript, feedback.concepts), {
-				maxTokens: 1200,
-				temperature: 0,
-				signal,
-				effort: cfg.jsonEffort,
-			});
+			const conceptRaw = await askStage("concepts", () =>
+				chatJson(cfg, buildConceptPrompt(transcript, feedback.concepts), {
+					maxTokens: 1200,
+					temperature: 0,
+					signal,
+					effort: cfg.jsonEffort,
+				}),
+			);
 			stage = parseStage("concepts", () => parseConceptStage(coerceJson(conceptRaw)));
 		}
 		const current = stage;
 
-		const relationRaw = await chatJson(cfg, buildRelationPrompt(transcript, current, feedback.relations), {
-			maxTokens: 3000,
-			temperature: 0,
-			signal,
-			effort: cfg.jsonEffort,
-		});
+		const relationRaw = await askStage("relations", () =>
+			chatJson(cfg, buildRelationPrompt(transcript, current, feedback.relations), {
+				maxTokens: 3000,
+				temperature: 0,
+				signal,
+				effort: cfg.jsonEffort,
+			}),
+		);
 
 		return {
 			concepts: current.concepts,
@@ -288,6 +292,24 @@ function parseStage<T>(stage: "concepts" | "relations", parse: () => T): T {
 		return parse();
 	} catch (error) {
 		throw new DraftReplyError(stage, error instanceof Error ? error.message : String(error));
+	}
+}
+
+/** The model answered with no text (budget spent on reasoning). Distinct from an HTTP failure. */
+class EmptyReplyError extends Error {
+	override name = "EmptyReplyError";
+}
+
+/**
+ * An empty reply is a bad answer, not an outage: the next attempt usually produces JSON, so it
+ * goes to the repair loop. HTTP errors (429/503 after retries, 401, timeouts) still propagate.
+ */
+async function askStage(stage: "concepts" | "relations", ask: () => Promise<string>): Promise<string> {
+	try {
+		return await ask();
+	} catch (error) {
+		if (error instanceof EmptyReplyError) throw new DraftReplyError(stage, error.message);
+		throw error;
 	}
 }
 
