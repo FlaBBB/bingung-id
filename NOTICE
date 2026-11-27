@@ -21,3 +21,15 @@ kitbuild-cf. It is implemented from the published research:
   https://telrp.springeropen.com/articles/10.1186/s41039-015-0018-9
 
 See `docs/references.md` in the repository root for the full list.
+
+## Third-party libraries
+
+- **dagre** — MIT, https://github.com/dagrejs/dagre
+  Graph auto-layout used by the board. Same library and same parameters
+  (rankdir LR, nodesep 40, ranksep 60) as kitbuild-cf, so the automatic layout
+  reads the same way.
+
+- **@xyflow/react** — NOT used. kitbuild-cf's canvas and node components are
+  React-only and cannot run in this SolidJS frontend, so the board interaction
+  (place, connect, refuse invalid links, zoom, fit) was written from scratch for
+  Solid. The interaction pattern follows kitbuild-cf; no component code was copied.

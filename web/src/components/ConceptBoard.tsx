@@ -6,6 +6,7 @@ import {
 	kindOf,
 	labelOf,
 } from "@/lib/board";
+import { layoutBoard } from "@/lib/layout";
 import type { Kit } from "@/lib/types";
 
 /**
@@ -30,11 +31,14 @@ type Props = {
 
 const NODE_W = 116;
 const NODE_H = 34;
+const LINK_MAX_W = 190;
 
 export default function ConceptBoard(props: Props) {
 	const [pending, setPending] = createSignal<string | null>(null);
 	const [hover, setHover] = createSignal<string | null>(null);
 	const [notice, setNotice] = createSignal<string | null>(null);
+	// Canvas view: zoom factor and pan offset, applied as a CSS transform.
+	const [view, setView] = createSignal({ zoom: 1, x: 0, y: 0 });
 	let canvas: HTMLDivElement | undefined;
 
 	const placed = createMemo(() => new Set(props.board.nodes.map((n) => n.id)));
@@ -49,6 +53,49 @@ export default function ConceptBoard(props: Props) {
 		for (const n of props.board.nodes) m.set(n.id, { x: n.x, y: n.y });
 		return m;
 	});
+
+	/** Convert a pointer position to board coordinates, undoing zoom and pan. */
+	function toBoardCoords(clientX: number, clientY: number) {
+		if (!canvas) return { x: 0, y: 0 };
+		const r = canvas.getBoundingClientRect();
+		const v = view();
+		return {
+			x: (clientX - r.left - v.x) / v.zoom,
+			y: (clientY - r.top - v.y) / v.zoom,
+		};
+	}
+
+	function autoLayout() {
+		props.onChange({ ...props.board, nodes: layoutBoard(props.board) });
+		setNoticeSafe("Layout applied.");
+	}
+
+	/** Fit every node into view, mimicking React Flow's fitView({ padding: 0.2 }). */
+	function fitView() {
+		if (!canvas || props.board.nodes.length === 0) {
+			setView({ zoom: 1, x: 0, y: 0 });
+			return;
+		}
+		const r = canvas.getBoundingClientRect();
+		const xs = props.board.nodes.map((n) => n.x);
+		const ys = props.board.nodes.map((n) => n.y);
+		const minX = Math.min(...xs) - 90;
+		const maxX = Math.max(...xs) + 90;
+		const minY = Math.min(...ys) - 60;
+		const maxY = Math.max(...ys) + 60;
+		const w = maxX - minX;
+		const h = maxY - minY;
+		const zoom = Math.min(1.4, Math.max(0.35, Math.min(r.width / w, r.height / h) * 0.85));
+		setView({
+			zoom,
+			x: r.width / 2 - ((minX + maxX) / 2) * zoom,
+			y: r.height / 2 - ((minY + maxY) / 2) * zoom,
+		});
+	}
+
+	function zoomBy(factor: number) {
+		setView((v) => ({ ...v, zoom: Math.min(2, Math.max(0.3, v.zoom * factor)) }));
+	}
 
 	/**
 	 * Pick a part out of the tray and drag it onto the board.
@@ -71,7 +118,10 @@ export default function ConceptBoard(props: Props) {
 				ev.clientX <= rect.right &&
 				ev.clientY >= rect.top &&
 				ev.clientY <= rect.bottom;
-			if (inside) addNode(id, ev.clientX - rect.left, ev.clientY - rect.top);
+			if (inside) {
+				const p = toBoardCoords(ev.clientX, ev.clientY);
+				addNode(id, p.x, p.y);
+			}
 		};
 		window.addEventListener("pointermove", onMove);
 		window.addEventListener("pointerup", onUp);
@@ -96,11 +146,8 @@ export default function ConceptBoard(props: Props) {
 			const dy = ev.clientY - startY;
 			if (!moved && Math.abs(dx) + Math.abs(dy) < 3) return;
 			moved = true;
-			moveNode(
-				id,
-				Math.min(rect.width, Math.max(0, origin.x + dx)),
-				Math.min(rect.height, Math.max(0, origin.y + dy)),
-			);
+			const z = view().zoom;
+			moveNode(id, origin.x + dx / z, origin.y + dy / z);
 		};
 		const onUp = () => {
 			window.removeEventListener("pointermove", onMove);
@@ -268,6 +315,13 @@ export default function ConceptBoard(props: Props) {
 					class="relative h-[26rem] overflow-hidden border border-dashed border-border bg-muted/20"
 					classList={{ "ring-2 ring-primary/30": pending() !== null }}
 				>
+					{/* transformed layer: zoom + pan, the same idea as React Flow's viewport */}
+					<div
+						class="absolute inset-0 origin-top-left"
+						style={{
+							transform: `translate(${view().x}px, ${view().y}px) scale(${view().zoom})`,
+						}}
+					>
 					<Show when={props.board.nodes.length === 0}>
 						<div class="pointer-events-none absolute inset-0 grid place-items-center text-xs text-muted-foreground">
 							Drag parts here, then click two nodes to connect them
@@ -321,12 +375,21 @@ export default function ConceptBoard(props: Props) {
 									}}
 									onMouseEnter={() => setHover(node.id)}
 									onMouseLeave={() => setHover(null)}
-									style={{
-										left: `${node.x - NODE_W / 2}px`,
-										top: `${node.y - NODE_H / 2}px`,
-										width: `${NODE_W}px`,
-										"min-height": `${NODE_H}px`,
-									}}
+									style={
+										isLink()
+											? {
+													left: `${node.x}px`,
+													top: `${node.y}px`,
+													"max-width": `${LINK_MAX_W}px`,
+													transform: "translate(-50%, -50%)",
+												}
+											: {
+													left: `${node.x - NODE_W / 2}px`,
+													top: `${node.y - NODE_H / 2}px`,
+													width: `${NODE_W}px`,
+													"min-height": `${NODE_H}px`,
+												}
+									}
 									class="absolute flex cursor-pointer select-none items-center justify-center px-2 py-1 text-center text-[11px] leading-tight"
 									classList={{
 										"rounded-full border border-primary/50 bg-primary/10 font-mono text-[10px] text-primary":
@@ -341,6 +404,56 @@ export default function ConceptBoard(props: Props) {
 							);
 						}}
 					</For>
+					</div>
+				</div>
+
+				{/* canvas controls, in the spirit of kitbuild-cf's bottom toolbar */}
+				<div class="mt-2 flex flex-wrap items-center gap-1 border border-border bg-card px-1 py-1 text-[11px]">
+					<button
+						type="button"
+						onClick={autoLayout}
+						disabled={props.board.nodes.length === 0}
+						class="h-7 border border-border px-2 hover:bg-accent disabled:opacity-40"
+						title="Arrange nodes automatically"
+					>
+						Auto-layout
+					</button>
+					<span class="mx-1 h-4 w-px bg-border" />
+					<button
+						type="button"
+						onClick={() => zoomBy(1 / 1.2)}
+						class="h-7 w-7 border border-border hover:bg-accent"
+						title="Zoom out"
+					>
+						−
+					</button>
+					<span class="w-10 text-center font-mono tabular-nums">
+						{Math.round(view().zoom * 100)}%
+					</span>
+					<button
+						type="button"
+						onClick={() => zoomBy(1.2)}
+						class="h-7 w-7 border border-border hover:bg-accent"
+						title="Zoom in"
+					>
+						+
+					</button>
+					<button
+						type="button"
+						onClick={fitView}
+						class="h-7 border border-border px-2 hover:bg-accent"
+						title="Fit all nodes in view"
+					>
+						Fit
+					</button>
+					<span class="mx-1 h-4 w-px bg-border" />
+					<button
+						type="button"
+						onClick={() => props.onChange(EMPTY_BOARD)}
+						class="h-7 border border-destructive/40 px-2 text-destructive hover:bg-destructive/5"
+					>
+						Clear
+					</button>
 				</div>
 
 				<div class="mt-2 flex flex-wrap items-center gap-2">
@@ -370,13 +483,6 @@ export default function ConceptBoard(props: Props) {
 								Remove "{labelOf(hover()!, props.kit)}"
 							</button>
 						</Show>
-						<button
-							type="button"
-							onClick={() => props.onChange(EMPTY_BOARD)}
-							class="border border-border px-2 py-0.5 text-[11px] hover:bg-accent"
-						>
-							Clear board
-						</button>
 					</div>
 				</div>
 
