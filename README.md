@@ -15,7 +15,7 @@ Team: **Paguyuban Lara Ati** — Naufal Ardian, Aqsa Herry Prastyo, Fikri Muhamm
 | **L2 — Class** | teacher creates class → join code → review & approve map/questions → class topic map | 🔴 not started — see `docs/scope-l2.md` |
 | **L3 — Expansion** | practice mode, peer suggestion, cross-session history | ⚪ out of scope for now |
 
-Nothing here is built yet. This repo currently contains **structure + plan + an empty Next.js shell** (placeholder page, `/api/health`, CI/CD) — see `docs/status.md`.
+Nothing here is built yet. This repo currently contains **structure + plan + the landing page** (Solid SPA served by an Elysia server with `/api/health`, CI/CD) — see `docs/status.md`.
 Do not describe any screen in this repo as "working" until it exists and is listed there.
 
 ---
@@ -31,32 +31,34 @@ Full flow, metrics and risk table: `docs/plan.md`.
 ## Repository layout
 
 ```
-bingung-id/
+bingung-id/                  # Bun workspaces monorepo
+├── apps/
+│   ├── api/                 # @bingung/api — Elysia on Bun
+│   │   └── src/
+│   │       ├── index.ts     # app: /api/* routes + static web (exports type App for Eden)
+│   │       ├── web.ts       # serves apps/web/dist with SPA fallback
+│   │       ├── routes/      # route groups — see docs/api-contract.md
+│   │       ├── lib/
+│   │       │   ├── scoring/      # map score, 4-cell classification, iter 1→2 delta
+│   │       │   ├── kit/          # kit generation from reference map
+│   │       │   ├── ai/           # LLM adapters (draft only — never scoring)
+│   │       │   ├── db/           # Drizzle schema & queries (PostgreSQL)
+│   │       │   ├── schema/       # request/response validators
+│   │       │   └── integrations/ # ASR, storage
+│   │       └── types/
+│   └── web/                 # @bingung/web — SolidJS 1.9 + Vite + Tailwind v4
+│       ├── index.html       # meta/OG tags (SPA)
+│       ├── preview.html     # dev-only single-section preview (?only=<Section>)
+│       ├── public/          # icon.svg, og-image.png, brand/, media/ (video + interview photos)
+│       └── src/
+│           ├── components/
+│           │   ├── landing/ # landing page sections, motion primitives, content.ts
+│           │   ├── peta/    # graph canvas, drag-drop kit, proposition diff
+│           │   ├── kuis/    # MC question + confidence rating
+│           │   ├── ui/      # primitives
+│           │   └── layout/
+│           └── routes/      # masuk, daftar (L1 accounts) · sesi, hasil, peta (L1) · kelas (L2)
 ├── docs/                    # plan, scope, data model, status — read these first
-├── prisma/                  # schema.prisma (empty until data model is finalised)
-├── src/
-│   ├── app/
-│   │   ├── (auth)/          # masuk/, daftar/ — L1 lightweight accounts
-│   │   ├── (app)/
-│   │   │   ├── sesi/        # M5–M10: pre-test → map → feedback → post-test
-│   │   │   ├── hasil/       # M11: personal result
-│   │   │   ├── kelas/       # L2 only: class, join code, lecturer dashboard
-│   │   │   └── peta/        # reference map preview + label-only edit
-│   │   └── api/             # route handlers — see docs/api-contract.md
-│   ├── components/
-│   │   ├── peta/            # graph canvas, drag-drop kit, proposition diff
-│   │   ├── kuis/            # MC question + confidence rating
-│   │   ├── ui/              # primitives
-│   │   └── layout/
-│   ├── lib/
-│   │   ├── scoring/         # map score, 4-cell classification, iter 1→2 delta
-│   │   ├── kit/             # kit generation from reference map
-│   │   ├── ai/              # LLM adapters (draft only — never scoring)
-│   │   ├── db/              # prisma client & queries
-│   │   ├── schema/          # zod validators
-│   │   └── integrations/    # ASR, storage
-│   └── types/
-├── public/{icons,mock}/
 ├── scripts/                 # seed, migration helpers
 ├── tests/{unit,e2e}/
 ├── deploy/                  # VPS: deploy.sh (forced-command target), docker-compose.prod.yml
@@ -71,26 +73,32 @@ Empty directories carry a `.gitkeep`. Delete it when you add the first real file
 
 | Layer | Choice |
 |---|---|
-| Frontend | Next.js (App Router) + React |
-| Styling | Tailwind CSS |
-| DB | PostgreSQL + Prisma |
-| Map UI | React Flow (or equivalent) |
+| Runtime / package manager | Bun (version pinned in root `package.json` `packageManager`) |
+| Backend | Elysia (`apps/api`). When the web app makes its first API call, add `@elysiajs/eden` and use Eden Treaty with `import type { App } from "@bingung/api"` for end-to-end types |
+| Frontend | SolidJS 1.9 SPA on Vite (`apps/web`) |
+| Styling | Tailwind CSS v4 via `@tailwindcss/vite`, configured in `apps/web/src/styles.css` (no `tailwind.config`) |
+| Animation | `motion` (vanilla API) wrapped in small Solid primitives in `apps/web/src/components/landing/motion/` |
+| DB | PostgreSQL + Drizzle ORM (not added yet) |
+| Map UI | a Solid graph library (TBD) |
 | LLM | Gemini or equivalent — **draft only** |
 | ASR | Whisper or hosted ASR, with manual-text fallback |
 
-`output: "standalone"` is set in `next.config.ts` for the Docker image. Tailwind v4 is configured from `src/app/globals.css` (no `tailwind.config`).
+In production one Bun process (`apps/api/dist/server.js`) serves `/api/*` and the built web app.
 
 ---
 
 ## Getting started
 
 ```bash
-pnpm install                   # pnpm version pinned in package.json "packageManager"
-pnpm dev
-pnpm lint && pnpm typecheck && pnpm build   # same checks CI runs
+bun install
+bun run dev          # Elysia on :3000 (watch) + Vite on :5173, which proxies /api to Elysia
+bun run lint && bun run typecheck && bun run build   # same checks CI runs
+bun run start        # serve the production build on :3000
 ```
 
-`.env.example` lists the variables planned for later features; the current shell reads none of them.
+Working on one landing section? `http://localhost:5173/preview.html?only=Demo` renders just that file.
+
+`.env.example` lists the variables planned for later features; copy it to `.env.local` at the repo root (both apps read it). Nothing reads them yet.
 
 ---
 
@@ -98,7 +106,7 @@ pnpm lint && pnpm typecheck && pnpm build   # same checks CI runs
 
 Every push to `main` runs `.github/workflows/deploy.yml`:
 
-1. **check**: `pnpm lint`, `pnpm typecheck`, `pnpm build` (also runs on PRs).
+1. **check**: `bun run lint`, `bun run typecheck`, `bun run build` (also runs on PRs).
 2. **deploy** (push to `main` only): build the Docker image `bingung-id:<sha>`, `docker save | gzip | ssh … load` to the VPS, then `ssh … "up <sha>"`.
 
 On the VPS (`~/bingung-id`), the CI key in `~/.ssh/authorized_keys` is bound to `deploy.sh` with a forced command, so it can only run `load` and `up <sha>`. `up` copies `deploy/docker-compose.prod.yml` out of the image, starts the container on `127.0.0.1:3110`, waits for the `/api/health` healthcheck, and rolls back to the previous tag if it fails. Caddy serves it at **https://bingung-id.noopal.my.id**.
@@ -106,7 +114,7 @@ On the VPS (`~/bingung-id`), the CI key in `~/.ssh/authorized_keys` is bound to 
 - Repo secrets: `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`, `DEPLOY_HOST`, `DEPLOY_USER`.
 - Runtime secrets go in `~/bingung-id/.env` on the VPS (read through `env_file`), never in the repo.
 - `deploy/deploy.sh` is not updated by CI. After changing it, copy it by hand: `scp deploy/deploy.sh nopal:bingung-id/deploy.sh`.
-- There is no database container yet. Add Postgres to `docker-compose.prod.yml` together with `prisma/schema.prisma`.
+- There is no database container yet. Add Postgres to `docker-compose.prod.yml` together with the Drizzle schema in `apps/api/src/lib/db/`.
 
 ---
 

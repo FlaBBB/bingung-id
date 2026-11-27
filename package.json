@@ -2,29 +2,23 @@
   "name": "bingung-id",
   "version": "0.1.0",
   "private": true,
-  "packageManager": "pnpm@10.30.0",
+  "type": "module",
+  "packageManager": "bun@1.4.5",
+  "workspaces": [
+    "apps/*"
+  ],
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "eslint",
-    "typecheck": "next typegen && tsc --noEmit"
-  },
-  "dependencies": {
-    "lucide-react": "^1.81.0",
-    "motion": "^14.14.0",
-    "next": "16.4.6",
-    "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "dev": "bun run --filter '@bingung/*' dev",
+    "build": "bun run --filter @bingung/web build && bun run --filter @bingung/api build",
+    "start": "bun apps/api/dist/server.js",
+    "lint": "eslint .",
+    "typecheck": "bun run --filter '@bingung/*' typecheck"
   },
   "devDependencies": {
-    "@tailwindcss/turbopack": "4.3.3",
-    "@types/node": "^20",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.4.6",
-    "tailwindcss": "4.3.3",
-    "typescript": "^5"
+    "eslint-plugin-solid": "^0.20.1",
+    "globals": "^16",
+    "typescript": "^5",
+    "typescript-eslint": "^8.74.0"
   }
 }

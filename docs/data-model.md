@@ -1,6 +1,6 @@
 # Data model (draft — not final, no code yet)
 
-Prisma schema lands in `prisma/schema.prisma` once this is agreed. Nothing here is implemented.
+The Drizzle schema (PostgreSQL) lands in `apps/api/src/lib/db/schema.ts` once this is agreed. Nothing here is implemented.
 
 ## Entities
 

@@ -1,9 +1,10 @@
-<!-- BEGIN:nextjs-agent-rules -->
+# Agent notes
 
-## This is NOT the Next.js you know
+Stack: Bun workspaces monorepo. `apps/api` is Elysia on Bun; `apps/web` is a SolidJS 1.9 SPA on Vite with Tailwind v4. See README "Tech stack" and "Getting started".
 
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
-
-This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
-
-<!-- END:nextjs-agent-rules -->
+- Package manager and runtime: Bun (`packageManager` in the root `package.json`). Use `bun install` / `bun run <script>`; never add npm/pnpm/yarn lockfiles.
+- Checks CI runs: `bun run lint && bun run typecheck && bun run build`.
+- Frontend is Solid, not React: no props destructuring, `class` not `className`, `<For>`/`<Show>` for lists/conditions, kebab-case style keys. Icons: per-icon imports `lucide-solid/icons/<name>`.
+- Animations use the vanilla `motion` API through the primitives in `apps/web/src/components/landing/motion/` (Reveal, SplitTitle, Enter, flip, …). Anything that loops or changes markup must respect reduced motion.
+- Tailwind v4 dev quirk: classes in .tsx files created after `vite` started may be missing until the dev server restarts.
+- Honesty rules (STACK 2026): every illustration or sample number on screen carries a `SampleTag`; `docs/status.md` is the source of truth for what is built.

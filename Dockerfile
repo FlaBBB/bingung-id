@@ -1,25 +1,22 @@
 # syntax=docker/dockerfile:1
-FROM node:24-alpine AS base
+FROM oven/bun:1.4.5-alpine AS build
 WORKDIR /app
-ENV NEXT_TELEMETRY_DISABLED=1
-
-FROM base AS deps
-RUN npm install -g pnpm@10.30.0
-COPY package.json pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile
-
-FROM deps AS build
+COPY package.json bun.lock ./
+COPY apps/api/package.json apps/api/package.json
+COPY apps/web/package.json apps/web/package.json
+RUN bun install --frozen-lockfile
 COPY . .
-RUN pnpm build
+# Vite builds apps/web/dist; bun bundles the Elysia server into apps/api/dist/server.js.
+RUN bun run build
 
-# Only the standalone server bundle ships; no node_modules install at runtime.
-FROM base AS runtime
+# Runtime ships only the two build outputs: no node_modules, no sources.
+FROM oven/bun:1.4.5-alpine AS runtime
+WORKDIR /app
 ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0
-COPY --from=build --chown=node:node /app/.next/standalone ./
-COPY --from=build --chown=node:node /app/.next/static ./.next/static
-COPY --from=build --chown=node:node /app/public ./public
+COPY --from=build --chown=bun:bun /app/apps/api/dist ./apps/api/dist
+COPY --from=build --chown=bun:bun /app/apps/web/dist ./apps/web/dist
 # deploy.sh on the VPS copies this file out of the image, so compose changes ship with the code.
 COPY deploy/docker-compose.prod.yml ./deploy/docker-compose.prod.yml
-USER node
+USER bun
 EXPOSE 3000
-CMD ["node", "server.js"]
+CMD ["bun", "apps/api/dist/server.js"]

@@ -1,8 +1,8 @@
 # API contract (draft — not final, no code yet)
 
-Route handlers live under `src/app/api/`. Every mutation validates with zod (`src/lib/schema/`).
+Elysia route groups live under `apps/api/src/routes/`. Every mutation validates its body with Elysia's `t` schemas (shared ones in `apps/api/src/lib/schema/`).
 
-**Invariant:** the LLM drafts content; it never produces a score. All scoring is deterministic code in `src/lib/scoring/`.
+**Invariant:** the LLM drafts content; it never produces a score. All scoring is deterministic code in `apps/api/src/lib/scoring/`.
 
 | Method | Route | Purpose | Layer | Input | Output |
 |---|---|---|---|---|---|

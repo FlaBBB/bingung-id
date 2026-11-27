@@ -44,11 +44,11 @@ Legend: 🟢 built & tested · 🟡 partial / mock · 🔴 not started · ⚪ ou
 | CI: lint, typecheck, build on push/PR | 🟢 | `.github/workflows/deploy.yml` |
 | CD: Docker image → VPS, healthcheck + rollback | 🟢 | `deploy/`; see README "Deployment" |
 | Public URL https://bingung-id.noopal.my.id | 🟢 | Caddy → 127.0.0.1:3110, Let's Encrypt cert |
-| Database (Postgres) | 🔴 | lands with `prisma/schema.prisma` |
+| Database (Postgres) | 🔴 | lands with the Drizzle schema in `apps/api/src/lib/db/` |
 
 ## Known limitations
 
-- No product feature is implemented yet. Only the empty Next.js shell and its CI/CD exist.
+- No product feature is implemented yet. Only the landing page (Elysia + Solid) and its CI/CD exist.
 - Reference map quality in L1 is not guaranteed. This risk is open and must be stated in the proposal.
 
 ## Decision log
@@ -57,3 +57,4 @@ Legend: 🟢 built & tested · 🟡 partial / mock · 🔴 not started · ⚪ ou
 |---|---|---|
 | 2026-11-26 | Committed repo layout before any code | Team builds L1 and L2 on separate tracks; layout prevents merge collisions |
 | 2026-11-26 | Next.js 16 + pnpm shell, deployed as a Docker image to the team VPS via GitHub Actions (same pattern as the jagadana deploy) | Every merge to `main` is live for review; forced-command SSH key limits what CI can run on the VPS |
+| 2026-11-27 | Rewrote the app on Bun: Elysia backend (`apps/api`) + SolidJS 1.9 SPA (`apps/web`) in one workspace; one container serves `/api` and the built web; Drizzle chosen for the future DB | Team stack decision; one runtime for API and tooling, typed client via Eden Treaty |
