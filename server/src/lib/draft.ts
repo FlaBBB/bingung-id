@@ -120,6 +120,42 @@ export function fallbackDraft(transcript: string): DraftMap {
 	return normaliseDraft(draft);
 }
 
+const normalise = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/**
+ * Drop propositions whose cited sentence cannot support them.
+ *
+ * A sentence must mention at least one of the two concepts, and either the link
+ * verb or both concepts. Pruning is deterministic and cheap; asking the model to
+ * redo a relation costs a slow round trip and often fails the same way.
+ */
+export function pruneWeakEvidence(draft: DraftMap): { draft: DraftMap; dropped: string[] } {
+	const labels = new Map(draft.concepts.map((concept) => [concept.key, concept.label]));
+	const dropped: string[] = [];
+
+	const propositions = draft.propositions.filter((proposition) => {
+		const evidence = normalise(proposition.evidence ?? "");
+		if (evidence === "") return true;
+
+		const from = normalise(labels.get(proposition.concept) ?? "");
+		const to = normalise(labels.get(proposition.to) ?? "");
+		const mentionsConcept = (from !== "" && evidence.includes(from)) || (to !== "" && evidence.includes(to));
+		const supported =
+			evidence.includes(normalise(proposition.link)) ||
+			(from !== "" && to !== "" && evidence.includes(from) && evidence.includes(to));
+
+		if (mentionsConcept && supported) return true;
+		dropped.push(`${labels.get(proposition.concept)} --${proposition.link}--> ${labels.get(proposition.to)}`);
+		return false;
+	});
+
+	const used = new Set(propositions.flatMap((proposition) => [proposition.concept, proposition.to]));
+	return {
+		draft: { concepts: draft.concepts.filter((concept) => used.has(concept.key)), propositions },
+		dropped,
+	};
+}
+
 export async function draftWithRepair(transcript: string, drafter: Drafter): Promise<DraftResult> {
 	let feedback: DraftFeedback = { concepts: [], relations: [] };
 	let draft: DraftMap = { concepts: [], propositions: [] };
@@ -127,10 +163,21 @@ export async function draftWithRepair(transcript: string, drafter: Drafter): Pro
 	let problems: string[] = [];
 
 	for (let attempt = 1; attempt <= MAX_DRAFT_ATTEMPTS; attempt += 1) {
-		const raw = await drafter(feedback);
+		let raw: DraftMap;
+		try {
+			raw = await drafter(feedback);
+		} catch (error) {
+			// A stage that throws (malformed JSON, a key outside the concept set)
+			// is a model failure like any other: turn it into repair feedback.
+			problems = [error instanceof Error ? error.message : "drafting failed"];
+			feedback = classifyProblems(problems);
+			continue;
+		}
+
 		const grounded = pruneUngrounded(normaliseDraft(raw), transcript);
-		draft = grounded.draft;
-		dropped = grounded.dropped;
+		const weak = pruneWeakEvidence(grounded.draft);
+		draft = weak.draft;
+		dropped = [...grounded.dropped, ...weak.dropped];
 		problems = validateDraft(draft);
 		if (problems.length === 0) return { draft, dropped, problems, attempts: attempt, fallback: false };
 		feedback = classifyProblems(problems);

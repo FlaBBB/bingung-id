@@ -120,6 +120,7 @@ Checks:
 bun run test        # server + web
 bun run typecheck   # both packages
 bun run fixture     # regenerate the offline demos after editing scripts/fixtures/*.json
+bun server/scripts/eval-map.ts test-transcripts/05-big-o-notation.txt 3   # map-quality loop against a running API
 ```
 
 Single-process deployment:

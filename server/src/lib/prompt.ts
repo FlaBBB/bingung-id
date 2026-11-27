@@ -59,7 +59,9 @@ ${list}
 - 8 to 12 propositions. Every key above must appear in at least one proposition.
 - "link" is a 1-3 word verb phrase in the transcript's language ("mewarisi", "adalah", "dibutuhkan untuk"). Never a sentence.
 - "evidence" MUST be copied verbatim from the transcript: the sentence or clause (8-25 words) that states this relation. Do not paraphrase, do not merge sentences.
-- The evidence must actually state the relation between these two concepts. A sentence that merely mentions both words is not enough.
+- The evidence must name BOTH concept labels and contain the link verb itself. If the sentence does not mention both concepts, it is not evidence for this proposition.
+- At most 2 propositions may share the same link verb; vary the verbs the lecture actually uses.
+- Do not point more than half of the propositions at one concept. A map where everything flows into one hub says very little.
 - Never use introductions, greetings, "di video ini", channel/meta talk, or summaries of the video as evidence. Extract teaching content only.
 - Never repeat the same triple. Prefer relations the lecturer states explicitly; if the transcript does not state it, leave it out.
 - Keep one connected map: relate concepts through the lecture's central idea.${repair}
