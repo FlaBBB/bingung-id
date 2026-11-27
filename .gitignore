@@ -58,3 +58,6 @@ web/dist/
 
 # local envs
 server/.env
+
+# "report a wrong map" JSONL sink (contains pasted lecture excerpts)
+.reports/

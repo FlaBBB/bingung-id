@@ -1,0 +1,12 @@
+{
+	"name": "bingung-id",
+	"version": "0.1.0",
+	"private": true,
+	"scripts": {
+		"dev": "bash scripts/dev.sh",
+		"build": "cd web && bun run build",
+		"test": "cd server && bun test && cd ../web && bun test",
+		"typecheck": "cd server && bunx tsc --noEmit && cd ../web && bunx tsc --noEmit",
+		"fixture": "bun scripts/gen-fixture.ts"
+	}
+}
