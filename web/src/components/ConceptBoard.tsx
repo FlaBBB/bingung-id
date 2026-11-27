@@ -1,138 +1,195 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import {
 	type BoardState,
-	EMPTY_BOARD,
 	fragmentStatus,
 	kindOf,
 	labelOf,
 } from "@/lib/board";
-import { curvePath, edgeEndpoints, type Box } from "@/lib/edges";
+import { edgeEndpoints, straightPath, type Box } from "@/lib/edges";
 import { layoutBoard } from "@/lib/layout";
 import type { Kit } from "@/lib/types";
 
 /**
- * Concept-map board.
+ * Concept-map canvas.
+ *
+ * Modelled on kitbuild-cf: the whole workspace is the canvas and every kit part
+ * is already on it. Parts are durable — they cannot be removed, because the kit
+ * is fixed and an unconnected part already means "not used in my map".
+ *
+ * Only connections are destructive, and never in one click: a click selects a
+ * connection, then Delete (or the toolbar button) removes it. That mirrors
+ * drawing tools, where a stray tap must not destroy work.
  *
  * Interactions:
- *  - drag a part from the tray to place it
- *  - drag a placed node to move it
- *  - click a node, then click another, to draw a connection
- *  - click a connection to remove it
- *
- * Connections must alternate concept -> link or link -> concept. Anything else
- * is refused at draw time, because a link->link edge is not a proposition and
- * would pollute the diagnosis.
+ *  - drag empty space to pan, wheel to zoom at the cursor
+ *  - drag a part to move it
+ *  - click a part, then another, to connect (concept -> link -> concept)
+ *  - click a connection to select it; Delete removes the selected connection
  */
 
 type Props = {
 	kit: Kit;
 	board: BoardState;
+	material: string;
 	onChange: (next: BoardState) => void;
 };
 
 const NODE_W = 116;
 const NODE_H = 34;
-const LINK_MAX_W = 190;
+const LINK_MAX_W = 240;
 const LINK_H = 26;
+const MIN_ZOOM = 0.25;
+const MAX_ZOOM = 2.5;
 
 export default function ConceptBoard(props: Props) {
 	const [pending, setPending] = createSignal<string | null>(null);
-	const [hover, setHover] = createSignal<string | null>(null);
-	/** Persistent selection: the delete affordance must not depend on hover. */
-	const [selected, setSelected] = createSignal<string | null>(null);
+	const [hoverNode, setHoverNode] = createSignal<string | null>(null);
+	const [selectedEdge, setSelectedEdge] = createSignal<string | null>(null);
+	const [hoverEdge, setHoverEdge] = createSignal<string | null>(null);
 	const [notice, setNotice] = createSignal<string | null>(null);
-	// Canvas view: zoom factor and pan offset, applied as a CSS transform.
+	const [confirmReset, setConfirmReset] = createSignal(false);
 	const [view, setView] = createSignal({ zoom: 1, x: 0, y: 0 });
+	const [panning, setPanning] = createSignal(false);
+	const [showMaterial, setShowMaterial] = createSignal(false);
 	let canvas: HTMLDivElement | undefined;
 
-	const placed = createMemo(() => new Set(props.board.nodes.map((n) => n.id)));
-
-	const parts = createMemo(() => ({
-		concepts: props.kit.concepts.filter((c) => !placed().has(c.id)),
-		links: props.kit.links.filter((l) => !placed().has(l.id)),
-	}));
-
-	/** Rendered width of a link pill, approximated from its label length. */
+	/** Rendered width of a link pill, approximated from its label length (10px mono). */
 	function linkWidth(id: string): number {
 		const label = labelOf(id, props.kit);
-		return Math.min(LINK_MAX_W, Math.max(56, label.length * 6.2 + 20));
+		return Math.min(LINK_MAX_W, Math.max(56, label.length * 6.6 + 22));
 	}
 
 	const centres = createMemo(() => {
-		const m = new Map<string, { x: number; y: number }>();
-		for (const n of props.board.nodes) m.set(n.id, { x: n.x, y: n.y });
-		return m;
+		const map = new Map<string, { x: number; y: number }>();
+		for (const node of props.board.nodes) map.set(node.id, { x: node.x, y: node.y });
+		return map;
 	});
 
-	/** Convert a pointer position to board coordinates, undoing zoom and pan. */
-	function toBoardCoords(clientX: number, clientY: number) {
-		if (!canvas) return { x: 0, y: 0 };
-		const r = canvas.getBoundingClientRect();
-		const v = view();
-		return {
-			x: (clientX - r.left - v.x) / v.zoom,
-			y: (clientY - r.top - v.y) / v.zoom,
-		};
+	/** Zoom while keeping the point under (px, py) fixed — the drawing-tool rule. */
+	function zoomAt(px: number, py: number, factor: number) {
+		const current = view();
+		const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, current.zoom * factor));
+		const scale = zoom / current.zoom;
+		setView({
+			zoom,
+			x: px - (px - current.x) * scale,
+			y: py - (py - current.y) * scale,
+		});
 	}
 
-	function autoLayout() {
-		props.onChange({ ...props.board, nodes: layoutBoard(props.board) });
-		setNoticeSafe("Layout applied.");
+	function zoomBy(factor: number) {
+		if (!canvas) return;
+		const rect = canvas.getBoundingClientRect();
+		zoomAt(rect.width / 2, rect.height / 2, factor);
 	}
 
-	/** Fit every node into view, mimicking React Flow's fitView({ padding: 0.2 }). */
+	/** Fit every part into view, mimicking a drawing tool's "fit to screen". */
 	function fitView() {
 		if (!canvas || props.board.nodes.length === 0) {
 			setView({ zoom: 1, x: 0, y: 0 });
 			return;
 		}
-		const r = canvas.getBoundingClientRect();
-		const xs = props.board.nodes.map((n) => n.x);
-		const ys = props.board.nodes.map((n) => n.y);
-		const minX = Math.min(...xs) - 90;
-		const maxX = Math.max(...xs) + 90;
+		const rect = canvas.getBoundingClientRect();
+		const xs = props.board.nodes.map((node) => node.x);
+		const ys = props.board.nodes.map((node) => node.y);
+		const minX = Math.min(...xs) - 110;
+		const maxX = Math.max(...xs) + 110;
 		const minY = Math.min(...ys) - 60;
 		const maxY = Math.max(...ys) + 60;
-		const w = maxX - minX;
-		const h = maxY - minY;
-		const zoom = Math.min(1.4, Math.max(0.35, Math.min(r.width / w, r.height / h) * 0.85));
+		const zoom = Math.min(
+			1.4,
+			Math.max(MIN_ZOOM, Math.min(rect.width / (maxX - minX), rect.height / (maxY - minY)) * 0.9),
+		);
 		setView({
 			zoom,
-			x: r.width / 2 - ((minX + maxX) / 2) * zoom,
-			y: r.height / 2 - ((minY + maxY) / 2) * zoom,
+			x: rect.width / 2 - ((minX + maxX) / 2) * zoom,
+			y: rect.height / 2 - ((minY + maxY) / 2) * zoom,
 		});
 	}
 
-	function zoomBy(factor: number) {
-		setView((v) => ({ ...v, zoom: Math.min(2, Math.max(0.3, v.zoom * factor)) }));
+	onMount(() => {
+		const element = canvas;
+		if (!element) return;
+
+		const onWheel = (event: WheelEvent) => {
+			event.preventDefault();
+			const rect = element.getBoundingClientRect();
+			zoomAt(event.clientX - rect.left, event.clientY - rect.top, Math.exp(-event.deltaY * 0.0015));
+		};
+		element.addEventListener("wheel", onWheel, { passive: false });
+
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key === "Escape") {
+				setPending(null);
+				setSelectedEdge(null);
+				setConfirmReset(false);
+				return;
+			}
+			const tag = (event.target as HTMLElement | null)?.tagName;
+			if (tag === "INPUT" || tag === "TEXTAREA") return;
+			if (event.key !== "Delete" && event.key !== "Backspace") return;
+			const edge = selectedEdge();
+			if (!edge) return;
+			event.preventDefault();
+			removeEdge(edge);
+		};
+
+		fitView();
+		window.addEventListener("keydown", onKey);
+		onCleanup(() => {
+			element.removeEventListener("wheel", onWheel);
+			window.removeEventListener("keydown", onKey);
+		});
+	});
+
+	// A token instead of a timer handle: a stale notice must not clear a newer one.
+	let noticeToken = 0;
+
+	function setNoticeSafe(text: string | null) {
+		setNotice(text);
+		noticeToken += 1;
+		if (!text) return;
+		const token = noticeToken;
+		setTimeout(() => {
+			if (token === noticeToken) setNotice(null);
+		}, 2600);
 	}
 
-	/**
-	 * Pick a part out of the tray and drag it onto the board.
-	 *
-	 * Uses pointer events rather than HTML5 drag-and-drop: Solid renders
-	 * `draggable` without a value, which leaves the property false and makes the
-	 * tray undraggable in real browsers.
-	 */
-	function pickUp(e: PointerEvent, id: string) {
-		e.preventDefault();
-		const rect = canvas?.getBoundingClientRect();
-		if (!rect) return;
+	function autoLayout() {
+		props.onChange({ ...props.board, nodes: layoutBoard(props.board) });
+		setNoticeSafe("Layout applied.");
+		setTimeout(fitView, 0);
+	}
 
-		const onMove = () => undefined;
-		const onUp = (ev: PointerEvent) => {
+	/** Pan with the empty canvas; a click without movement clears the selection. */
+	function startPan(event: PointerEvent) {
+		if (event.button !== 0) return;
+		const target = event.target as HTMLElement;
+		if (target.closest("[data-node]") || target.closest("[data-ui]")) return;
+
+		const startX = event.clientX;
+		const startY = event.clientY;
+		const startView = view();
+		let moved = false;
+
+		const onMove = (move: PointerEvent) => {
+			const dx = move.clientX - startX;
+			const dy = move.clientY - startY;
+			if (!moved && Math.abs(dx) + Math.abs(dy) < 3) return;
+			moved = true;
+			setPanning(true);
+			setView({ zoom: startView.zoom, x: startView.x + dx, y: startView.y + dy });
+		};
+		const onUp = () => {
 			window.removeEventListener("pointermove", onMove);
 			window.removeEventListener("pointerup", onUp);
-			const inside =
-				ev.clientX >= rect.left &&
-				ev.clientX <= rect.right &&
-				ev.clientY >= rect.top &&
-				ev.clientY <= rect.bottom;
-			if (inside) {
-				const p = toBoardCoords(ev.clientX, ev.clientY);
-				addNode(id, p.x, p.y);
+			setPanning(false);
+			if (!moved) {
+				setPending(null);
+				setSelectedEdge(null);
 			}
 		};
+
 		window.addEventListener("pointermove", onMove);
 		window.addEventListener("pointerup", onUp);
 	}
@@ -141,23 +198,21 @@ export default function ConceptBoard(props: Props) {
 	// so a drag suppresses the click that would otherwise start a connection.
 	let moved = false;
 
-	function startMove(e: PointerEvent, id: string) {
-		e.preventDefault();
-		const rect = canvas?.getBoundingClientRect();
-		if (!rect) return;
-		const startX = e.clientX;
-		const startY = e.clientY;
-		const origin = props.board.nodes.find((n) => n.id === id);
+	function startMove(event: PointerEvent, id: string) {
+		event.preventDefault();
+		const origin = props.board.nodes.find((node) => node.id === id);
 		if (!origin) return;
+		const startX = event.clientX;
+		const startY = event.clientY;
 		moved = false;
 
-		const onMove = (ev: PointerEvent) => {
-			const dx = ev.clientX - startX;
-			const dy = ev.clientY - startY;
+		const onMove = (move: PointerEvent) => {
+			const dx = move.clientX - startX;
+			const dy = move.clientY - startY;
 			if (!moved && Math.abs(dx) + Math.abs(dy) < 3) return;
 			moved = true;
-			const z = view().zoom;
-			moveNode(id, origin.x + dx / z, origin.y + dy / z);
+			const zoom = view().zoom;
+			moveNode(id, origin.x + dx / zoom, origin.y + dy / zoom);
 		};
 		const onUp = () => {
 			window.removeEventListener("pointermove", onMove);
@@ -167,67 +222,50 @@ export default function ConceptBoard(props: Props) {
 		window.addEventListener("pointerup", onUp);
 	}
 
-	function setNoticeSafe(text: string | null) {
-		setNotice(text);
-		if (text) {
-			const t = setTimeout(() => setNotice(null), 2600);
-			onCleanup(() => clearTimeout(t));
-		}
-	}
-
-	function addNode(id: string, x: number, y: number) {
-		if (placed().has(id)) return;
-		props.onChange({
-			...props.board,
-			nodes: [...props.board.nodes, { id, x: Math.round(x), y: Math.round(y) }],
-		});
-	}
-
 	function moveNode(id: string, x: number, y: number) {
 		props.onChange({
 			...props.board,
-			nodes: props.board.nodes.map((n) =>
-				n.id === id ? { id, x: Math.round(x), y: Math.round(y) } : n,
+			nodes: props.board.nodes.map((node) =>
+				node.id === id ? { id, x: Math.round(x), y: Math.round(y) } : node,
 			),
 		});
-	}
-
-	function removeNode(id: string) {
-		props.onChange({
-			nodes: props.board.nodes.filter((n) => n.id !== id),
-			edges: props.board.edges.filter((e) => e.source !== id && e.target !== id),
-		});
-		if (pending() === id) setPending(null);
 	}
 
 	function removeEdge(edgeId: string) {
 		props.onChange({
 			...props.board,
-			edges: props.board.edges.filter((e) => e.id !== edgeId),
+			edges: props.board.edges.filter((edge) => edge.id !== edgeId),
 		});
+		if (selectedEdge() === edgeId) setSelectedEdge(null);
 	}
 
 	function connect(a: string, b: string) {
 		if (a === b) return;
-		const candidate = { source: a, target: b };
-		const status = fragmentStatus(candidate, props.kit);
+		const status = fragmentStatus({ source: a, target: b }, props.kit);
 
 		if (status === "invalid") {
-			const ka = kindOf(a, props.kit);
-			const kb = kindOf(b, props.kit);
+			const kindA = kindOf(a, props.kit);
+			const kindB = kindOf(b, props.kit);
 			setNoticeSafe(
-				ka === kb
-					? `A ${ka} cannot connect directly to a ${kb} — go through a link.`
+				kindA === kindB
+					? `A ${kindA} cannot connect directly to a ${kindB} — go through a link.`
 					: "That connection is not allowed.",
 			);
 			return;
 		}
 
-		const exists = props.board.edges.some(
-			(e) =>
-				(e.source === a && e.target === b) || (e.source === b && e.target === a),
-		);
-		if (exists) {
+		const reverse = props.board.edges.find((edge) => edge.source === b && edge.target === a);
+		if (reverse) {
+			props.onChange({
+				...props.board,
+				edges: props.board.edges.map((edge) =>
+					edge.id === reverse.id ? { ...edge, source: a, target: b } : edge,
+				),
+			});
+			setNoticeSafe(`Direction reversed: ${labelOf(a, props.kit)} → ${labelOf(b, props.kit)}.`);
+			return;
+		}
+		if (props.board.edges.some((edge) => edge.source === a && edge.target === b)) {
 			setNoticeSafe("Those two are already connected.");
 			return;
 		}
@@ -242,213 +280,170 @@ export default function ConceptBoard(props: Props) {
 	}
 
 	function onNodeClick(id: string) {
-		setSelected(id);
-		const cur = pending();
-		if (!cur) {
+		const current = pending();
+		if (!current) {
 			setPending(id);
 			return;
 		}
-		if (cur === id) {
+		if (current === id) {
 			setPending(null);
 			return;
 		}
-		connect(cur, id);
+		connect(current, id);
 		setPending(null);
 	}
 
-	// Cancel a pending connection on Escape.
-	onMount(() => {
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				setPending(null);
-				setSelected(null);
-				return;
-			}
-			const tag = (e.target as HTMLElement | null)?.tagName;
-			if (tag === "INPUT" || tag === "TEXTAREA") return;
-			if (e.key === "Delete" || e.key === "Backspace") {
-				const id = selected() ?? hover();
-				if (!id) return;
-				e.preventDefault();
-				removeNode(id);
-				setSelected(null);
-			}
-		};
-		window.addEventListener("keydown", onKey);
-		onCleanup(() => window.removeEventListener("keydown", onKey));
-	});
+	const selectedEdgeLabel = () => {
+		const edge = props.board.edges.find((candidate) => candidate.id === selectedEdge());
+		return edge ? `${labelOf(edge.source, props.kit)} → ${labelOf(edge.target, props.kit)}` : null;
+	};
 
 	return (
-		<div class="grid gap-3 lg:grid-cols-[220px_1fr]">
-			{/* ---- tray ---- */}
-			<div class="border border-border bg-card">
-				<div class="border-b border-border px-3 py-2">
-					<h3 class="text-xs font-semibold">Parts</h3>
-					<p class="mt-0.5 text-[11px] text-muted-foreground">Drag onto the board.</p>
-				</div>
-				<div class="max-h-[26rem] space-y-3 overflow-auto p-3">
-					<div>
-						<div class="mb-1 flex justify-between text-[10px] uppercase tracking-wider text-muted-foreground">
-							<span>Concepts</span>
-							<span class="font-mono">
-								{props.kit.concepts.length - parts().concepts.length}/{props.kit.concepts.length}
-							</span>
-						</div>
-						<div class="flex flex-wrap gap-1">
-							<For each={parts().concepts}>
-								{(c) => (
-									<button
-										type="button"
-										onPointerDown={(e) => pickUp(e, c.id)}
-										class="cursor-grab border border-border bg-background px-1.5 py-0.5 text-[11px] hover:border-primary active:cursor-grabbing"
-									>
-										{c.label}
-									</button>
-								)}
-							</For>
-						</div>
-					</div>
-					<div>
-						<div class="mb-1 flex justify-between text-[10px] uppercase tracking-wider text-muted-foreground">
-							<span>Links</span>
-							<span class="font-mono">
-								{props.kit.links.length - parts().links.length}/{props.kit.links.length}
-							</span>
-						</div>
-						<div class="flex flex-wrap gap-1">
-							<For each={parts().links}>
-								{(l) => (
-									<button
-										type="button"
-										onPointerDown={(e) => pickUp(e, l.id)}
-										class="cursor-grab rounded-full border border-primary/40 bg-primary/5 px-1.5 py-0.5 font-mono text-[10px] text-primary hover:bg-primary/10 active:cursor-grabbing"
-									>
-										{l.label}
-									</button>
-								)}
-							</For>
-						</div>
-					</div>
-				</div>
-			</div>
-
-			{/* ---- canvas ---- */}
+		<div>
 			<div class="relative">
 				<div
 					ref={canvas}
-					class="relative h-[26rem] overflow-hidden border border-dashed border-border bg-muted/20"
-					classList={{ "ring-2 ring-primary/30": pending() !== null }}
+				role="application"
+				aria-label="Concept map canvas. Drag empty space to pan, scroll to zoom, click two parts to connect them."
+				class="relative h-[calc(100vh-15rem)] min-h-[520px] touch-none overflow-hidden border border-border bg-background"
+				classList={{ "cursor-grabbing": panning(), "cursor-grab": !panning() }}
+				style={{
+					"background-image": "radial-gradient(var(--color-border) 1px, transparent 1px)",
+					"background-size": `${24 * view().zoom}px ${24 * view().zoom}px`,
+					"background-position": `${view().x}px ${view().y}px`,
+				}}
+				onPointerDown={startPan}
+			>
+				<div
+					class="absolute inset-0 origin-top-left"
+					style={{
+						transform: `translate(${view().x}px, ${view().y}px) scale(${view().zoom})`,
+					}}
 				>
-					{/* transformed layer: zoom + pan, the same idea as React Flow's viewport */}
-					<div
-						class="absolute inset-0 origin-top-left"
-						style={{
-							transform: `translate(${view().x}px, ${view().y}px) scale(${view().zoom})`,
-						}}
-					>
-					<Show when={props.board.nodes.length === 0}>
-						<div class="pointer-events-none absolute inset-0 grid place-items-center text-xs text-muted-foreground">
-							Drag parts here, then click two nodes to connect them
-						</div>
-					</Show>
-
 					{/* edges */}
 					<svg class="absolute inset-0 size-full overflow-visible">
 						<defs>
 							<marker
-								id="arrow-closed"
+								id="edge-arrow"
 								viewBox="0 0 10 10"
-								refX="9"
+								refX="8"
 								refY="5"
-								markerWidth="7"
-								markerHeight="7"
+								markerWidth="6"
+								markerHeight="6"
 								orient="auto-start-reverse"
 								markerUnits="strokeWidth"
 							>
-								<path d="M 0 0 L 10 5 L 0 10 z" fill="var(--color-edge-correct)" />
+								<path
+									d="M 1.5 1.5 L 8 5 L 1.5 8.5"
+									fill="none"
+									stroke="var(--color-edge-complete)"
+									stroke-width="1.5"
+									stroke-linecap="round"
+									stroke-linejoin="round"
+								/>
 							</marker>
 							<marker
-								id="arrow-open"
+								id="edge-arrow-selected"
 								viewBox="0 0 10 10"
-								refX="9"
+								refX="8"
 								refY="5"
-								markerWidth="7"
-								markerHeight="7"
+								markerWidth="6"
+								markerHeight="6"
 								orient="auto-start-reverse"
 								markerUnits="strokeWidth"
 							>
-								<path d="M 0 0 L 10 5 L 0 10 z" fill="var(--color-edge-neutral)" />
+								<path
+									d="M 1.5 1.5 L 8 5 L 1.5 8.5"
+									fill="none"
+									stroke="var(--color-primary)"
+									stroke-width="1.8"
+									stroke-linecap="round"
+									stroke-linejoin="round"
+								/>
 							</marker>
 						</defs>
 
 						<For each={props.board.edges}>
 							{(edge) => {
 								const boxOf = (id: string): Box | null => {
-									const p = centres().get(id);
-									if (!p) return null;
+									const point = centres().get(id);
+									if (!point) return null;
 									const isLink = kindOf(id, props.kit) === "link";
-									const w = isLink ? linkWidth(id) : NODE_W;
-									const h = isLink ? LINK_H : NODE_H;
-									return { x: p.x - w / 2, y: p.y - h / 2, w, h };
+									const width = isLink ? linkWidth(id) : NODE_W;
+									const height = isLink ? LINK_H : NODE_H;
+									return { x: point.x - width / 2, y: point.y - height / 2, w: width, h: height };
 								};
 								const geom = () => {
-									const a = boxOf(edge.source);
-									const b = boxOf(edge.target);
-									if (!a || !b) return null;
-									return edgeEndpoints(a, b);
+									const from = boxOf(edge.source);
+									const to = boxOf(edge.target);
+									if (!from || !to) return null;
+									return edgeEndpoints(from, to);
 								};
 								const status = () => fragmentStatus(edge, props.kit);
-								const colour = () =>
-									status() === "closed"
-										? "var(--color-edge-correct)"
-										: "var(--color-edge-neutral)";
+								const active = () => selectedEdge() === edge.id;
+								const hovered = () => hoverEdge() === edge.id;
+								const stroke = () =>
+									active()
+										? "var(--color-primary)"
+										: status() === "closed"
+											? "var(--color-edge-complete)"
+											: "var(--color-edge-neutral)";
 
 								return (
 									<Show when={geom()}>
-										{(g) => {
-											return (
-												<g>
-													{/* fat invisible hit area: a 2px line is impossible to click */}
-													<path
-														d={curvePath(g(), 14)}
-														fill="none"
-														stroke="transparent"
-														stroke-width={16}
-														class="cursor-pointer"
-														style={{ "pointer-events": "stroke" }}
-														onClick={(ev) => {
-															ev.stopPropagation();
-															removeEdge(edge.id);
-														}}
-													/>
-													<path
-														d={curvePath(g(), 14)}
-														fill="none"
-														stroke={colour()}
-														stroke-width={2}
-														style={{ "pointer-events": "none" }}
-														stroke-dasharray={status() === "open" ? "5 4" : undefined}
-														marker-end={status() === "closed" ? "url(#arrow-closed)" : "url(#arrow-open)"}
-													/>
-												</g>
-											);
-										}}
+										{(points) => (
+											<g data-ui="edge">
+												{/* wide invisible hit area: a 2px line is impossible to click */}
+												<path
+													d={straightPath(points())}
+													fill="none"
+													stroke="transparent"
+													stroke-width={18}
+													class="cursor-pointer"
+													style={{ "pointer-events": "stroke" }}
+													onPointerEnter={() => setHoverEdge(edge.id)}
+													onPointerLeave={() => setHoverEdge(null)}
+													onClick={(event) => {
+														event.stopPropagation();
+														setPending(null);
+														setSelectedEdge((current) => (current === edge.id ? null : edge.id));
+													}}
+												/>
+												<path
+													d={straightPath(points())}
+													fill="none"
+													stroke={stroke()}
+													stroke-width={active() ? 3 : hovered() ? 2.4 : 1.8}
+													style={{ "pointer-events": "none" }}
+													stroke-linecap="round"
+													stroke-dasharray={status() === "open" ? "5 5" : undefined}
+													marker-end={
+														active() ? "url(#edge-arrow-selected)" : "url(#edge-arrow)"
+													}
+												/>
+											</g>
+										)}
 									</Show>
 								);
 							}}
 						</For>
 					</svg>
 
-					{/* nodes */}
+					{/* parts — durable: they move and connect, but never disappear */}
 					<For each={props.board.nodes}>
 						{(node) => {
 							const isLink = () => kindOf(node.id, props.kit) === "link";
 							const isPending = () => pending() === node.id;
 							return (
 								<div
-									onPointerDown={(e) => startMove(e, node.id)}
-									onClick={(e) => {
-										e.stopPropagation();
+									data-node={node.id}
+									role="button"
+									tabIndex={0}
+									aria-label={`${isLink() ? "Link" : "Concept"}: ${labelOf(node.id, props.kit)}`}
+									aria-pressed={isPending()}
+									onPointerDown={(event) => startMove(event, node.id)}
+									onClick={(event) => {
+										event.stopPropagation();
 										// A drag suppresses the click so moving never draws a line.
 										if (moved) {
 											moved = false;
@@ -456,8 +451,13 @@ export default function ConceptBoard(props: Props) {
 										}
 										onNodeClick(node.id);
 									}}
-									onMouseEnter={() => setHover(node.id)}
-									onMouseLeave={() => setHover(null)}
+									onKeyDown={(event) => {
+										if (event.key !== "Enter" && event.key !== " ") return;
+										event.preventDefault();
+										onNodeClick(node.id);
+									}}
+									onMouseEnter={() => setHoverNode(node.id)}
+									onMouseLeave={() => setHoverNode(null)}
 									style={
 										isLink()
 											? {
@@ -475,14 +475,14 @@ export default function ConceptBoard(props: Props) {
 													"min-height": `${NODE_H}px`,
 												}
 									}
-									class="absolute flex cursor-pointer select-none items-center justify-center px-2 py-1 text-center text-[11px] leading-tight"
+									class="absolute flex cursor-pointer select-none items-center justify-center px-2 py-1 text-center text-[11px] leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 									classList={{
+										"whitespace-nowrap": isLink(),
 										"rounded-full border border-primary/50 bg-primary/10 font-mono text-[10px] text-primary":
 											isLink(),
 										"border border-border bg-card": !isLink(),
 										"ring-2 ring-primary": isPending(),
-										"ring-1 ring-primary/40": hover() === node.id && !isPending(),
-										"ring-2 ring-destructive/60": selected() === node.id,
+										"ring-1 ring-primary/40": hoverNode() === node.id && !isPending(),
 									}}
 								>
 									{labelOf(node.id, props.kit)}
@@ -490,17 +490,59 @@ export default function ConceptBoard(props: Props) {
 							);
 						}}
 					</For>
-					</div>
 				</div>
 
-				{/* canvas controls, in the spirit of kitbuild-cf's bottom toolbar */}
-				<div class="mt-2 flex flex-wrap items-center gap-1 border border-border bg-card px-1 py-1 text-[11px]">
+				{/* status: what the next click does */}
+				<div class="pointer-events-none absolute left-3 top-3 max-w-md space-y-1 text-[11px]">
+					<div class="border border-border bg-card/90 px-2 py-1 text-muted-foreground">
+						<Show
+							when={pending()}
+							fallback={
+								<Show
+									when={selectedEdgeLabel()}
+									fallback="Drag empty space to pan · scroll to zoom · click two parts to connect."
+								>
+									{(label) => (
+										<>
+											Selected connection <strong class="text-foreground">{label()}</strong> — press
+											Delete to remove it.
+										</>
+									)}
+								</Show>
+							}
+						>
+							{(id) => (
+								<>
+									Connected from <strong class="text-foreground">{labelOf(id(), props.kit)}</strong>{" "}
+									— click another part (Esc to cancel).
+								</>
+							)}
+						</Show>
+					</div>
+					<Show when={notice()}>
+						<div class="border border-warning/40 bg-warning/10 px-2 py-1 text-foreground">
+							{notice()}
+						</div>
+					</Show>
+				</div>
+
+				<div class="pointer-events-none absolute bottom-3 left-3 font-mono text-[10px] text-muted-foreground">
+					{props.board.nodes.length} parts · {props.board.edges.length} connections
+				</div>
+			</div>
+
+			{/* toolbar, toolkit-style: outside the canvas so a press never pans */}
+			<div class="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-3">
+				<div
+					data-ui="toolbar"
+					class="pointer-events-auto flex flex-wrap items-center gap-1 border border-border bg-card px-1 py-1 text-[11px] shadow-sm"
+				>
 					<button
 						type="button"
 						onClick={autoLayout}
 						disabled={props.board.nodes.length === 0}
 						class="h-7 border border-border px-2 hover:bg-accent disabled:opacity-40"
-						title="Arrange nodes automatically"
+						title="Arrange parts automatically"
 					>
 						Auto-layout
 					</button>
@@ -510,6 +552,7 @@ export default function ConceptBoard(props: Props) {
 						onClick={() => zoomBy(1 / 1.2)}
 						class="h-7 w-7 border border-border hover:bg-accent"
 						title="Zoom out"
+						aria-label="Zoom out"
 					>
 						−
 					</button>
@@ -521,77 +564,124 @@ export default function ConceptBoard(props: Props) {
 						onClick={() => zoomBy(1.2)}
 						class="h-7 w-7 border border-border hover:bg-accent"
 						title="Zoom in"
+						aria-label="Zoom in"
 					>
 						+
 					</button>
-					<button
-						type="button"
-						onClick={fitView}
-						class="h-7 border border-border px-2 hover:bg-accent"
-						title="Fit all nodes in view"
-					>
+					<button type="button" onClick={fitView} class="h-7 border border-border px-2 hover:bg-accent">
 						Fit
 					</button>
 					<span class="mx-1 h-4 w-px bg-border" />
 					<button
 						type="button"
-						onClick={() => props.onChange(EMPTY_BOARD)}
-						class="h-7 border border-destructive/40 px-2 text-destructive hover:bg-destructive/5"
+						onClick={() => setShowMaterial((value) => !value)}
+						aria-pressed={showMaterial()}
+						class="h-7 border border-border px-2 hover:bg-accent"
+						classList={{ "bg-accent": showMaterial() }}
 					>
-						Clear
+						Material
 					</button>
-				</div>
-
-				<div class="mt-2 flex flex-wrap items-center gap-2">
-					<span class="text-[11px] text-muted-foreground">
-						<Show
-							when={pending()}
-							fallback="Click a node to start a connection."
+					<span class="mx-1 h-4 w-px bg-border" />
+					<Show when={selectedEdge()}>
+						<button
+							type="button"
+							onClick={() => {
+								const edge = selectedEdge();
+								if (edge) removeEdge(edge);
+							}}
+							class="h-7 border border-primary/50 bg-primary/5 px-2 text-primary hover:bg-primary/10"
+							title="Remove the selected connection (Delete)"
 						>
-							Connected from <strong>{labelOf(pending()!, props.kit)}</strong> — click another node
-							(Esc to cancel).
-						</Show>
-					</span>
-
-					<Show when={notice()}>
-						<span class="border border-warning/40 bg-warning/10 px-2 py-0.5 text-[11px]">
-							{notice()}
-						</span>
+							Remove connection
+						</button>
 					</Show>
-
-					<div class="ml-auto flex gap-1">
-						<Show when={hover() ?? selected()}>
-							{(target) => (
-								<button
-									type="button"
-									onClick={() => removeNode(target())}
-									class="border border-destructive/40 px-2 py-0.5 text-[11px] text-destructive hover:bg-destructive/5"
-								>
-									Remove "{labelOf(target(), props.kit)}"
-								</button>
-							)}
-						</Show>
-					</div>
+					<Show
+						when={confirmReset()}
+						fallback={
+							<button
+								type="button"
+								onClick={() => setConfirmReset(true)}
+								disabled={props.board.edges.length === 0}
+								class="h-7 border border-destructive/40 px-2 text-destructive hover:bg-destructive/5 disabled:opacity-40"
+								title="Remove every connection, keeping all parts"
+							>
+								Reset connections
+							</button>
+						}
+					>
+						<button
+							type="button"
+							onClick={() => {
+								props.onChange({ ...props.board, edges: [] });
+								setSelectedEdge(null);
+								setConfirmReset(false);
+								setNoticeSafe("All connections removed. Parts are untouched.");
+							}}
+							class="h-7 border border-destructive bg-destructive/10 px-2 text-destructive"
+						>
+							Delete {props.board.edges.length} connection{props.board.edges.length === 1 ? "" : "s"}?
+						</button>
+						<button
+							type="button"
+							onClick={() => setConfirmReset(false)}
+							class="h-7 border border-border px-2 hover:bg-accent"
+						>
+							Keep
+						</button>
+					</Show>
 				</div>
+			</div>
 
-				{/* edge list, so a mis-drawn line can be removed by name */}
-				<Show when={props.board.edges.length > 0}>
-					<div class="mt-2 flex flex-wrap gap-1">
+			{/* material panel: the transcript, so studying never leaves the board */}
+			<Show when={showMaterial()}>
+				<div
+					data-ui="material"
+					class="absolute right-3 top-3 z-10 flex max-h-[70%] w-[22rem] max-w-[calc(100%-1.5rem)] flex-col border border-border bg-card shadow-sm"
+				>
+					<div class="flex items-center justify-between border-b border-border px-2 py-1 text-[11px]">
+						<span class="font-semibold">Material</span>
+						<button
+							type="button"
+							onClick={() => setShowMaterial(false)}
+							class="border border-border px-1.5 hover:bg-accent"
+						>
+							Close
+						</button>
+					</div>
+					<p class="overflow-auto whitespace-pre-wrap p-2 font-mono text-[10px] leading-relaxed">
+						{props.material}
+					</p>
+				</div>
+			</Show>
+
+			</div>
+
+			<Show when={props.board.edges.length > 0}>
+				<details class="mt-2 border border-border bg-card">
+					<summary class="cursor-pointer px-3 py-1.5 text-[11px] text-muted-foreground">
+						Connections ({props.board.edges.length}) — select one to remove it
+					</summary>
+					<div class="flex flex-wrap gap-1 border-t border-border p-2">
 						<For each={props.board.edges}>
 							{(edge) => (
 								<button
 									type="button"
-									onClick={() => removeEdge(edge.id)}
-									title="Remove connection"
-									class="border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:border-destructive hover:text-destructive"
+									onClick={() => setSelectedEdge((current) => (current === edge.id ? null : edge.id))}
+									aria-pressed={selectedEdge() === edge.id}
+									class="border px-1.5 py-0.5 font-mono text-[10px]"
+									classList={{
+										"border-primary bg-primary/5 text-primary": selectedEdge() === edge.id,
+										"border-border text-muted-foreground hover:border-primary/60":
+											selectedEdge() !== edge.id,
+									}}
 								>
-									{labelOf(edge.source, props.kit)} → {labelOf(edge.target, props.kit)} ×
+									{labelOf(edge.source, props.kit)} → {labelOf(edge.target, props.kit)}
 								</button>
 							)}
 						</For>
 					</div>
-				</Show>
-			</div>
+				</details>
+			</Show>
 		</div>
 	);
 }

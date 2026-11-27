@@ -19,6 +19,34 @@ export type BoardState = {
 
 export const EMPTY_BOARD: BoardState = { nodes: [], edges: [] };
 
+/**
+ * Kit-Build starts from parts, not from an empty canvas: every concept and link
+ * is already on the board, shuffled once so position carries no hint. The
+ * learner moves them and draws the structure.
+ *
+ * Deterministic order keeps the layout stable across reloads; the hash only
+ * breaks the id order that would otherwise mirror the reference map.
+ */
+export function seedBoard(kit: Kit): BoardState {
+	const parts = [
+		...kit.concepts.map((concept) => ({ id: concept.id })),
+		...kit.links.map((link) => ({ id: link.id })),
+	];
+	const hash = (id: string) => [...id].reduce((acc, char) => (acc * 33 + char.charCodeAt(0)) % 100_003, 7);
+	const ordered = parts
+		.map((part) => ({ ...part, key: hash(part.id) }))
+		.sort((a, b) => a.key - b.key || a.id.localeCompare(b.id));
+
+	const columns = 6;
+	const nodes = ordered.map((part, index) => ({
+		id: part.id,
+		x: 140 + (index % columns) * 190,
+		y: 100 + Math.floor(index / columns) * 96,
+	}));
+
+	return { nodes, edges: [] };
+}
+
 export type FragmentStatus =
 	/** concept -> link, still waiting for the outgoing side */
 	| "open"
@@ -76,10 +104,29 @@ export function boardToMap(board: BoardState, kit: Kit): ConceptMap {
 	return { nodes, edges };
 }
 
-/** How many complete propositions the learner has drawn so far. */
+/**
+ * How many complete propositions the learner has drawn. A proposition is
+ * concept -> link -> concept, so a link with only one side attached counts as
+ * zero — the same rule `composePropositions` uses on the server.
+ */
 export function countPropositions(board: BoardState, kit: Kit): number {
-	const out = board.edges.filter((e) => fragmentStatus(e, kit) === "closed");
-	return new Set(out.map((e) => `${e.source}|${e.target}`)).size;
+	const map = boardToMap(board, kit);
+	const seen = new Set<string>();
+	const edges = map.edges.filter((edge) => {
+		const key = `${edge.source}|${edge.target}`;
+		if (seen.has(key)) return false;
+		seen.add(key);
+		return true;
+	});
+
+	let total = 0;
+	for (const node of map.nodes) {
+		if (node.type !== "link") continue;
+		const inbound = edges.filter((edge) => edge.target === node.id).length;
+		const outbound = edges.filter((edge) => edge.source === node.id).length;
+		total += inbound * outbound;
+	}
+	return total;
 }
 
 /** Which parts from the kit have not been placed yet. */

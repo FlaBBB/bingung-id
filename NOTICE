@@ -33,3 +33,13 @@ See `docs/references.md` in the repository root for the full list.
   React-only and cannot run in this SolidJS frontend, so the board interaction
   (place, connect, refuse invalid links, zoom, fit) was written from scratch for
   Solid. The interaction pattern follows kitbuild-cf; no component code was copied.
+
+## Course material
+
+- **“Pengenalan Big O Notation untuk Pemula”** — Programmer Zaman Now, YouTube
+  https://www.youtube.com/watch?v=Sk-R6PDwP-0
+  The Big O offline demo transcript (`test-transcripts/05-big-o-notation.txt`,
+  `scripts/fixtures/big-o-source.json`) is condensed from the video's Indonesian
+  auto-captions; wording was tightened and examples kept. The concept map and the
+  five pre/post items are original work written by this team. The video itself is
+  not bundled or redistributed.

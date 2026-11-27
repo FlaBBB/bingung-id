@@ -31,6 +31,10 @@
 	--color-edge-correct: oklch(0.62 0.14 150);
 	--color-edge-excessive: oklch(0.6 0.1 240);
 	--color-edge-missing: oklch(0.55 0.18 25);
+	/* before a check nothing is "correct": lines are neutral, never green */
+	--color-edge-complete: oklch(0.45 0.015 325);
+	/* half-drawn fragment (concept→link or link→concept); must exist or stroke: none */
+	--color-edge-neutral: oklch(0.62 0.02 325);
 
 	--radius-none: 0;
 	--radius-sm: 0;

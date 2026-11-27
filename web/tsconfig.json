@@ -5,7 +5,7 @@
 		"moduleResolution": "bundler",
 		"jsx": "preserve",
 		"jsxImportSource": "solid-js",
-		"types": ["vite/client", "node"],
+		"types": ["vite/client", "node", "bun-types"],
 		"strict": true,
 		"noEmit": true,
 		"skipLibCheck": true,

@@ -1,0 +1,832 @@
+Halo teman-teman, selamat datang di
+channel Programmer Zaman Now. Nah, jadi
+ini adalah video lanjutan dari
+pengenalan algoritma ya. Nah, di mana di
+sini kita akan belajar tentang Big O.
+Nah,
+teman-teman saat belajar algoritma,
+teman-teman tuh harus
+ngerti ya atau bagaimana cara mengukur
+algoritma kita gitu ya, eh efisien atau
+tidak. Di mana biasa sih rata-rata
+dengan cara menghitung jumlah langkah
+yang dilakukan oleh algoritma kita.
+Nah, ketika kita dalam pemrograman dasar
+itu kan kita sering banget tuh
+menggunakan contohnya perulangan gitu
+ya. Jadi contoh teman-teman misalnya
+menggunakan perulangan for atau
+perulangan while atau do while atau
+mungkin ada repeat dan lain-lain gitu
+ya. Itu kan kita sering banget melakukan
+perulangan. Nah, pertanyaannya kalau
+datanya dikit, teman-teman melakukan
+perulangan mungkin tahapannya dikit
+juga. Nah, gimana kalau datanya banyak
+ya? Contohnya misalnya 1 juta atau
+bahkan 1 miliar. Karena nanti di dunia
+nyata itu tahapan dari iterasi
+perulangan itu itu bakal makan waktu
+lama gitu ya. Nah, tapi dalam algoritma
+biasanya kita tidak belajar tentang
+mengukur seberapa lama, tapi justru yang
+diukur tuh adalah seberapa banyak
+tahapan yang kita lakukan untuk me ini
+ya, memecahkan sebuah masalah. Nah, jadi
+seperti itu. Makanya teman-teman perlu
+belajar tentang Big O notation ini. Nah,
+tapi untuk belajar Big O notation nanti
+saya akan dibantu sama eh Agiska ya.
+Jadi nanti Agiska akan menjelaskan
+secara teori apa itu Big O notation.
+Jadi teman-teman bisa belajar ya. Nanti
+setelah itu kita akan langsung praktek
+ya. Jadi nanti balik lagi ke saya, kita
+akan praktek tentang Big O notation.
+Yuk, kita belajar dulu tentang Big O
+notation.
+Kalian lagi belajar algoritma, wajib
+banget ngerti yang namanya Big O.
+Karena kalau kalian enggak ngerti,
+kalian enggak bisa jelasin kenapa
+aplikasi kalian bisa berjalan lancar pas
+datanya masih sedikit. Sedangkan pas
+datanya sudah banyak, aplikasi kalian
+tiba-tiba jadi lemot banget. Kodenya
+sama, enggak diubah sama sekali. Tapi
+kok bisa ya beda jauh? Nah, jawabannya
+ada di Big O. Oke, jadi pertama jumlah
+data itu biasanya ditulis dengan huruf
+N.
+Dan Big O ini menjelaskan seberapa
+banyak tahapan yang kita lakukan untuk
+memproses N data tersebut. Jadi bisa
+kalian ingat, Big O itu bukan menghitung
+atau mengukur seberapa lama kode kalian
+jalan, tapi seberapa banyak tahapan yang
+kita lakukan untuk memproses data. Nah,
+Big O itu sebenarnya ada banyak
+macamnya. Tapi yang paling sering kalian
+temuin itu ada empat. Yang pertama ada
+O1, ON, ON kuadrat, dan O log N.
+Yuk kita bahas satu-satu. Pertama, O1
+atau biasa disebut konstan.
+Artinya sedikit banyaknya data, jumlah
+tahapannya itu akan tetap sama.
+Tapi satu di sini itu bukan berarti
+jumlah tahapannya harus satu ya. Intinya
+itu jumlah datanya mau sebanyak apapun,
+tahapannya akan tetap sama.
+Misal di dunia nyata, kalian punya loker
+yang udah ada nomornya.
+Mau menuju ke loker nomor berapapun,
+kalian akan langsung tertuju ke loker
+tersebut. Enggak peduli lokernya mau ada
+10 atau 1 juta sekalipun, kalian akan
+langsung buka loker yang dituju.
+Jadi jumlah datanya ini [mendengus]
+konstan alias sama.
+[musik]
+Simpelnya kayak datanya boleh nambah
+sebanyak apapun, tapi cara kita ngambil
+datanya itu akan tetap sama.
+Kedua ada ON. Artinya jumlah tahapannya
+ngikutin jumlah datanya. Misalnya kalian
+punya tumpukan kartu nama nih,
+[musik]
+terus isinya nama teman-teman kalian.
+Dan tapi kartu-kartu ini acak, enggak
+berurutan gitu.
+Terus kalian mau nyari nama Joko.
+Ya berarti kalian harus nyari dari kartu
+pertama sampai dengan kartu terakhir.
+Mending kalau Jokonya ada di awal, tapi
+kalau Joko-nya ada di akhir gimana?
+Jadi, 10 kartu itu maksimal 10 kali cek.
+Sedangkan 1 juta kartu maksimal 1 juta
+kali cek juga. Nah, ini yang disebut ON.
+Ketiga, ON kuadrat atau kuadratik. Nah,
+ini yang perlu kalian waspadai. Karena
+jumlah tahapannya bisa meningkat
+kuadratik sesuai dengan jumlah datanya.
+Misalnya datanya ada 10 aja. Tapi 10
+kuadrat ini sama dengan 100 tahapan.
+Contohnya gini.
+[musik]
+Kalian pegang 10 kartu di kiri dan 10
+kartu di kanan. Terus kalian
+membandingin nih, ada berapa kartu yang
+sama sih di kiri dan di kanan ini?
+Itu artinya kalian harus bandingin satu
+kartu di kiri dengan 10 kartu di kanan.
+Jadi, 10 kartu di kiri itu kalian bisa
+[musik] melakukan hingga 100 kali
+perbandingan. Nah, sekarang bayangin
+kalau datanya udah ada jutaan.
+Wah, itu bisa [musik] luar biasa banyak
+perbandingannya.
+Bisa-bisa tahun depan baru selesai kalau
+kalian tungguin. Terakhir, O log N atau
+logaritmik. Artinya, setiap langkahnya
+data yang kita perlu cek itu tinggal
+setengahnya. Tapi syaratnya datanya ini
+harus sudah berurutan. Contohnya kita
+balik lagi ke tumpukan kartu tadi, tapi
+ini sudah diurutkan berdasarkan abjad.
+Kalian mau nyari Joko, kalian enggak
+perlu nyari dari kartu pertama sampai
+dengan kartu terakhir.
+Kalian tinggal buka tengahnya aja, kalau
+tengahnya udah ada Maya, berarti Joko
+ada di sebelah bagian depan.
+Setengah bagian belakang kalian bisa
+langsung buang aja. Terus ulangi sampai
+dengan Joko ketemu.
+Nah, hasilnya menarik karena 10 kartu
+maksimal hanya 4 kali cek. Sedangkan 1
+juta kartu itu maksimal sekitar 20 kali
+cek. Jauh banget kan perbandingannya
+dibanding kita harus ngecek 1 juta kartu
+masing-masing. [musik]
+Cara ini disebut binary search.
+Jadi, kalau datanya sejuta bedanya
+segini nih.
+O 1 sama dengan satu langkah.
+O log n sama dengan sekitar 20 langkah.
+O n sama dengan 1 juta langkah.
+O n kuadrat sama dengan 1 triliun.
+Beda jauh banget kan? Makanya, sebelum
+nulis kode, coba tanya ke diri sendiri.
+Apakah ketika nanti datanya sudah
+jutaan, kode ini masih aman atau enggak?
+Dan big O ini tuh udah hampir pasti
+ditanya pas interview, apalagi pas live
+coding.
+Kalian paling sering bikin yang mana? O
+1, O n, O n kuadrat, atau bahkan O log
+n?
+Oke, [mendengus] sekarang teman-teman
+sudah mengerti ya tentang apa itu big O
+notation. Tapi kalau teman-teman masih
+bingung, tenang aja. Kita akan sekarang
+langsung praktekkan menggunakan kode
+program Python ya. Biar teman-teman
+kebayang, apa sih ya atau seperti apa
+sih ya
+dari big O notation tadi ya. Dimulai
+dari yang pertama yang paling sederhana,
+yaitu adalah big O yang satu ya.
+Nah, jadi kan simpel ya. Jadi, big O 1
+itu simpelnya adalah
+tahapannya akan selalu konstan seberapa
+banyak data
+yang ada. Entah itu datanya cuma satu,
+datanya 1.000, datanya sejuta, itu kita
+akan gunakan satu tahapan. Jadi, konstan
+tuh, cuma satu doang gitu ya. Nah, misal
+di sini kita akan bikin sebuah file
+Python ya. Di sini contohnya big O 1 ya.
+Nah, kita akan buat file Python. Nah,
+misal aja ya, saya adalah pengusaha
+hotel misalnya ya. Jadi, saya punya eh
+room ya. Nah, di sini saya punya rooms
+misalnya eh kamar satu ya. Lalu
+teman-teman punya kamar dua, lalu kamar
+misalnya kita punya tiga kamar deh ya,
+kamar tiga gitu ya, simpel. Nah, seperti
+ini. Nah, lalu kita akan punya sebuah eh
+ini ya
+eh sebuah
+function ya untuk misalnya
+book room. Nah, di sini ini adalah eh
+ininya. Misal aja teman-teman mau ini
+adalah eh nomor room-nya ya. Jadi ini eh
+nomor room-nya, number misalnya ya
+seperti ini. Nah ini
+di sini simpel kan? Yang teman-teman
+lakukan adalah teman-teman cuma tinggal
+return-kan rooms number-nya. Sesimpel
+seperti itu aja. Jadi misal ada
+tiba-tiba pengunjung namanya Eko, "Eh,
+saya mau booking sebuah kamar." "Oh,
+saya punya tiga kamar. Saya kasihkan
+misalnya kunci kamar nomor 0." Jadi saya
+akan langsung kasih book room 0. Simpel
+kayak gitu. Ini kita akan print yang Eko
+tuh nanti dapatnya room yang seperti
+apa. Lalu ada lagi Budi misalnya ya.
+Lalu kita book room lagi satu ya.
+Print langsung Budi seperti ini. Nah
+jadi nanti kita punya lagi misalnya eh
+Rani misalnya ya. Nah ini book room
+yang kedua lalu kita print lagi di sini
+misalnya Rani. Sesimpel kayak gitu. Jadi
+kalau teman-teman perhatikan seberapa
+banyak data yang ini ya yang ada,
+teman-teman mau punya tiga kamar, mau
+punya 1.000 kamar, mau punya
+jutaan kamar, teman-teman kalau mau
+booking ya karena kita sudah punya nomor
+kuncinya ya. Jadi kan nomor kuncinya
+sudah ada nih misalnya di loker gitu ya.
+Nah teman-teman ketika ada yang datang,
+teman-teman tinggal kasihkan nomor
+kuncinya aja
+yang sudah pasti nomor kuncinya masih
+kosong ya. Jadi teman-teman kasihkan
+misalnya nomor 0 dulu, nomor 1, nomor 2
+dan seterusnya. Jadi itu sekali
+tahapannya simpel. Jadi mau berapa
+jumlah kamar yang kita punya ya
+tahapannya tetap satu teman-teman
+langsung seperti ini. Nah jadi seperti
+itu ya jadi kalau teman-teman lakukan.
+Jadi kalau saya coba jalankan lihat
+kamar 1, kamar 2, kamar 3 dapat semua.
+Jadi ini tahapannya cuma satu sekali aja
+untuk dapatin kamarnya. Nah jadi ini
+yang dibilang konstan ya. Jadi rata-rata
+ya konstan tuh sebenarnya enggak cuma
+harus satu sih ya. Kalau tahapannya ada
+dua atau tiga ya itu enggak masalah tapi
+seberapa banyak datanya contohnya ada
+sejuta data teman-teman tahapannya cuma
+tiga saja. Tiap tahapan ya, tiap
+datanya. Nah, itu teman-teman juga tidak
+masalah. Nah, jadi seperti ini ya. Jadi,
+kalau nanti kamarnya bertambah dari tiga
+contohnya jadi 100, jadi 1.000 enggak
+ada masalah. Tetap tahapannya akan
+selalu satu di sini untuk booking
+room-nya. Nah, ini adalah algoritma yang
+paling bagus sebenarnya ya. Eh, sori.
+Eh, tahapan yang paling bagus ya. Jadi,
+big O satu ini. Ya, tapi pada
+kenyataannya nanti di dunia nyata gitu
+ya, mungkin kita akan jarang sekali ya
+untuk dapat seperti ini ya. Rata-rata
+mungkin biasanya akan menggunakan big O
+yang lainnya. Tapi, kalau ada yang
+seperti ini itu berarti yang paling
+optimal dan yang paling bagus ya.
+Oke, setelah teman-teman tahu tentang
+big O satu, sekarang kita ke tahapan
+selanjutnya yaitu adalah big O yang N
+ya. Nah, apa itu ya? Jadi, yang seperti
+tadi sudah dijelaskan sama Agiska, jadi
+big O yang N ini nih, yaitu jumlah
+tahapannya akan mengikuti dengan jumlah
+datanya. Jadi, ya ini biasanya ya
+rata-rata kalau datanya itu adalah satu
+tahapannya satu, datanya dua tahapannya
+dua, datanya tiga tahapannya tiga dan
+seterusnya. Jadi, semakin naik datanya
+maka jumlah tahapannya juga semakin
+naik. Tapi, biasanya itu naiknya itu
+bukan berarti oh, apakah kalau datanya
+sejuta tahapannya jadi sejuta? Tidak
+juga sebenarnya, tapi lebih ke
+maksimalnya itu adalah sejuta. Seperti
+itu. Jadi, tahapan maksimalnya itu bisa
+sampai sejumlah datanya. Nah, contohnya
+seperti apa? Contohnya adalah biasanya
+kita lakukan yang namanya contoh yang
+paling gampang itu adalah pencarian
+secara sekuensial ya. Nah, ini
+contohnya. Misalnya, kita akan buat di
+sini file baru ya namanya adalah
+big O N ya. Nah, di sini kita akan buat.
+Jadi, misal saja ya, saya punya
+tadi yang dijelaskan sama Agiska
+misalnya, kita punya daftar kartu ya di
+mana di dalam kartu ini misalnya isinya
+adalah nama-nama teman kita. Jadi
+teman-teman misalnya habis kenalan ya,
+habis datang ke meeting biasanya kan
+bertukar kartu nama gitu ya. Misalnya
+teman-teman kumpulkan kartu namanya,
+sudah disimpan misalnya teman-teman
+punya 20 kartu nama. Nah, kadang-kadang
+kan kartu nama itu kita enggak pernah
+urutkan namanya ya. Jadi anggap saja
+acak gitu ya. Jadi kita di sini punya eh
+ini misalnya ya
+card
+names misalnya ya. Lalu di sini
+contohnya ada yang pertama Eko misalnya,
+habis itu Budi, habis itu eh Joko
+habis itu eh Agiska misalnya ya, lalu
+Rani dan seterusnya. Nah, jadi kita
+punya nih kartu namanya. Lalu kita akan
+buat sebuah function untuk mencari
+apakah ada enggak sih ya eh kartu nama
+dengan nama ini. Nah, seperti itu. Jadi
+di sini kita akan bikin def misalnya eh
+find name ya di sini. Di mana kita akan
+nyari name ya. Lalu kita akan cari
+gimana carinya? Biasanya kan kita
+menggunakan perulangan kan. Jadi kita
+akan iterasi dari data kartu pertama,
+kedua, ketiga, keempat, kelima dan
+seterusnya sampai terakhir.
+Jadi kalau data kartunya ada 10 sudah
+pasti kita akan mencari 10 kali
+maksimal. Kalau datanya 1.000 ya kita
+akan mencari 1.000 kali. Kalau datanya
+sejuta kartunya kita akan mencari
+maksimal sejuta kali. Nah, makanya
+dibilangnya big O yang N. Nah, seperti
+ini. Nah, jadi ini contohnya ya. Jadi
+kita akan cari misalnya di sini ya. Jadi
+kita akan cari ya card name ya di dalam
+card names ya. Nah, kalau misalnya card
+name-nya
+itu sama dengan nama yang kita cari maka
+kita return-kan ini. Misal saja seperti
+ini. Jadi sesimpel kayak gini.
+Nah, atau ya sudah deh eh kita
+balikannya ini saja eh
+true gitu ya. Nah, kalau tidak ada
+misalnya ini kita return-nya false. Nah,
+seperti ini.
+Oke, ya. Selesai ya. Nah, jadi kita
+tinggal panggil aja oh tapi biar
+teman-teman tahu benar enggak sih jumlah
+tahapannya ada berapa gitu ya saya akan
+coba tambahkan di sini ya jumlah
+tahapannya saya akan print misalnya eh
+tahapan yang ke berapa gitu ya di sini
+kita akan mulai dari eh i sama dengan
+satu nol misalnya ya
+satu deh tahapannya jadi ini tahapan
+yang ke i misalnya nah seperti ini jadi
+kita pengen tahu udah berapa tahapan sih
+ya jumlahnya gitu ya jadi seperti ini
+nah jadi di sini kita lakukan iterasi ya
+dari jadi perulangan ya jadi dari semua
+card names ya kita ambil satu persatu ya
+dari card itu pertama sampai terakhir
+lalu kita print ya jumlah tahapannya
+sudah berapa kali nih kalau ternyata
+kartunya itu sama ya dengan nama yang
+kita cari maka kita akan return kan true
+ya berarti ada kalau tidak berarti kita
+return kan false berarti tidak ada oke
+kita cari nih ya jadi kita akan coba
+print ya
+ini find name misal aja saya akan
+mencari yang tidak ada dulu misalnya
+misal aja ya eh Wowo misalnya ya simpel
+kayak gini ya nah saya akan coba
+jalankan
+yang terjadi oh sorry tahapannya ini
+masih satu ya saya akan naikkan dulu i
+plus sama dengan satu ya nah kita akan
+coba jalankan lagi
+nah lihat
+jadi dia tahapan satu tahapan dua
+tahapan tiga tahapan empat tahapan lima
+dan hasilnya adalah false tidak ketemu
+nah jadi seperti itu jadi jumlahnya saya
+mencari lima kali jadi melakukan lima
+tahapan nah padahal di sini datanya ada
+lima juga nah gimana kalau saya nyari
+misal aja saya nyari Rani ya
+saya akan coba Rani nah lihat dia lima
+tahapan juga walaupun terakhirnya adalah
+nemu gimana saya kalau saya nyari Eko ya
+nah ini kebetulan satu tahapan oh kalau
+gitu berarti
+bisa satu dong ya bisa makanya tadi saya
+bilang ya sebenarnya itu adalah maksimal
+jumlah tahapannya nah jadi teman-teman
+tuh jangan nyari yang
+paling optimal dulu gitu ya, nyari oh
+udah pasti datanya di yang paling
+pertama, enggak pada kenyataannya nanti
+bisa aja data tuh ada di tengah, ada di
+belakang, ada di akhir gitu ya. Makanya
+kita bilang maksimalnya itu jumlahnya
+adalah n. Jadi kalau saya nyari yang
+tidak ada yang paling simpel gitu ya,
+misalnya Wowo kayak tadi, kalau saya
+running ya hasilnya adalah enggak ketemu
+di sini ya, dan kita akan ada lima
+tahapan. Bayangkan kalau ini jumlahnya
+ada 1 juta data.
+Kalau teman-teman pengen tahu ya, di
+e-commerce itu produknya itu bisa
+belasan juta.
+Ya.
+History ordernya contohnya itu bisa
+miliaran gitu ya. Bahkan kalau
+teman-teman baca contohnya di artikelnya
+Grab, itu sehari mereka jutaan order
+loh. Ya. Teman-teman bisa bayangin loh,
+sehari loh, berarti setahun tuh bisa
+ratusan juta. Kalau teman-teman mencari
+data harus satu-satu seperti itu, gitu
+ya.
+Ya nanti kapan selesainya gitu ya, kalau
+teman-teman mau mencari datanya. Nah,
+jadi ini adalah salah satu big O
+notation-nya yang kedua ya, yaitu adalah
+big O yang n.
+Oke, sekarang kita bahas yang big O yang
+n kuadrat ya. Nah, jadi ini adalah salah
+satu yang harusnya teman-teman hindari
+ya. Jadi kalau teman-teman nanti bikin
+kode ya atau algoritma yang
+tahapannya jumlahnya sampai n kuadrat,
+itu saya tidak rekomendasikan
+teman-teman gunakan. Kalaupun
+teman-teman terpaksa, itu pastikan
+jumlah datanya itu tidak terlalu banyak.
+Nah, jadi simpelnya adalah semakin
+banyak data, maka jumlahnya adalah
+pangkat dua. Jadi kalau misalnya ada
+satu data, ya itu total tahapannya satu
+pangkat dua. Kalau jumlahnya dua data,
+berarti dua pangkat dua. Jumlahnya tiga
+data, tiga pangkat dua, dan seterusnya.
+Ya. Jadi semuanya tuh selalu eh totalnya
+tuh lumayan kompleks ya. Contoh kalau
+teman-teman punya 10 data aja, berarti
+10 pangkat dua, berarti 10 * 10,
+totalnya 100 tahapan. Jadi itu sangat
+kompleks ya. Nah, kita akan coba nih
+praktekkan ya. Jadi seperti yang sudah
+dijelaskan sama Agiska contohnya
+misalnya kita akan nyari data apakah ada
+data yang sama atau tidak di dua
+tumpukan kartu misalnya ya. Jadi di sini
+misal saja kita punya di sini kita buat
+file baru big O yang N kuadrat ya, N2
+lah di sini tulisnya. Oke. Jadi kita
+akan misal saja ya. Jadi teman-teman
+punya sebuah function ya.
+Di sini find duplicate misalnya ya. Nah,
+di sini teman-teman punya
+card names yang satu ya sama card names
+yang dua. Jadi di sini dua-duanya adalah
+ini ya
+kartu ya. Yang biasa kita lakukan adalah
+kita akan iterasi dari kartu yang
+tumpukan pertama dulu ya. Kita akan
+iterasi satu persatu ya dan tiap satu
+kartunya itu kita akan cek apakah ada di
+tumpukan yang kedua atau tidak. Jadi
+kita akan cek satu. Jadi dari satu data
+dicek 10 kali. Misal kita punya 10, di
+sini punya 10. Dari satu kita cek 10
+kali, yang kedua kita cek 10 kali, yang
+ketiga cek 10 kali, akhirnya totalnya
+kalau 10 data di
+kiri ya, berarti kita akan
+10 * 10, 100 kali melakukan pengecekan.
+Bayangkan kalau ada
+di sini 1.000 data, 1.000 data ya. Jadi
+itu sudah kayak 1.000 dikali 1.000,
+sejuta kali pengecekan.
+Kompleks kan. Jadi sangat-sangat kalau
+di dunia nyata itu sangat-sangat lambat.
+Oke. Jadi ini contohnya ya. Jadi
+misalnya kita ya, kita akan
+simpan dulu misalnya
+duplicate
+cards ya sama dengan 0 di sini ya. Nah,
+kita akan lakukan
+iterasi di sini contohnya sudah ada di
+sini ya. Nah, di sini jadi kita akan
+iterasi dari card yang pertama ya, dari
+card names yang pertama lalu kita akan
+iterasi dari card names yang kedua ya.
+Lalu kita cek kalau card name yang
+pertama itu sama dengan card name yang
+ada di yang kedua, maka kita akan
+tambahkan ke duplikat ini. Nah, nanti di
+sini kita akan eh return-kan yang
+duplikat card-nya. Jadi, kita bisa
+dapatin nih, oh ini loh yang
+duplikatnya. Nah, seperti itu. Nah, biar
+lebih enak ya, kita akan coba tambahkan
+di sini ya, eh i = 1, lalu kita akan
+coba tambahkan di sini tahapan ya, lalu
+di sini kita akan tambahkan i + 1. Kita
+pengin tahu ada berapa jumlah tahapan
+ya.
+Nah, misal aja ya, kita punya nih, misal
+aja eh card name 1 misalnya ya. Nah, di
+sini ada
+ini, lalu card names 2,
+ini dua-duanya sama ya. Nah, berarti
+totalnya kan berarti kalau dicek ya
+tiga-tiganya tuh berarti harusnya ada eh
+eh sori, lima-limanya tuh berarti
+harusnya sama ya. Nah, kita akan coba
+nih di sini ya. Jadi, di sini saya akan
+coba eh duplikat
+card sama dengan find duplikat ya dari
+card name 1 dan card name 2. Kita akan
+coba lihat hasilnya seperti apa.
+Nah, lihat ya.
+Totalnya tahapan nya ada 25 tahapan,
+teman-teman. Bisa lihat kan? Ini saya
+coba print ya, eh
+duplikat cards-nya pengin tahu. Nah, ini
+yang duplikatnya Eko, Budi, Joko,
+Agiskarani ya memang ya karena memang
+dua-duanya ini kartunya sama gitu ya.
+Tapi kalau teman-teman perhatikan ada 25
+tahapan. Gimana kalau kita di sini agak
+bedakan? Ini cuma
+misalnya dua gitu ya.
+Eko dan Wowo misalnya yang enggak ada.
+Kita coba running lagi.
+Nah, hasilnya dia 10 tahapan. Karena
+apa? Karena 2 dikali 5 ya. Nah, ya ini
+yang duplikatnya cuma ada Eko. Lalu
+semakin nambah berarti kan tadi oh kalau
+ada eh ini berarti cuma 2 dikali 5.
+Kalau nambah satu data aja misalnya Budi
+di sini ya,
+Saya coba running lagi, dia jadi 15
+data. Saya tambah lagi misalnya Agiska,
+ya.
+Jadi 20 data, misalnya ya. Lalu saya
+tambahkan lagi misalnya Wiwi, misalnya.
+Jadi 25 data. Saya tambahkan lagi
+misalnya ya, di sini jadi misalnya eee
+Ratu, misalnya ya.
+Total jadi 30. Saya tambahkan lagi di
+sini, misalnya ya. Ini Ratu.
+Jadi 36, naik terus, ya.
+Nah, jadi datanya naik satu tapi
+tahapannya terus, ya. Naik secara eee
+eksponensial. Nah, jadi itu yang
+berbahaya ketika teman-teman menggunakan
+yang big O yang N kuadrat ini. Makanya
+walaupun ini mungkin
+eee solusi ya, solusi juga sebenarnya
+ya, algoritma juga ya, konsisten ya.
+Tapi kalau teman-teman menghadapi yang
+seperti ini, sebisa mungkin teman-teman
+harus hindari ya. Kecuali memang
+teman-teman terpaksa banget. Kalau
+terpaksa banget teman-teman kalau bisa
+batasin jumlah
+datanya. Jangan terlalu banyak. Ini baru
+6 dan 6 data itu jumlahnya 36 tahapan,
+ya. Kalau 10 dan 10 data itu jumlahnya
+berarti 100 tahapan, ya. Kalau 10 dan
+100 sudah 1.000 dan seterusnya. Jadi
+itulah berbahayanya yang N
+pangkat dua.
+Oke, [mendengus] sekarang yang terakhir
+nih, ya. Tentang big O yang Nah, jadi
+big O yang log N ini itu sederhananya
+ya, kalau saya jelaskan itu ketika
+tahapan eh sori, ketika jumlah datanya
+itu bertambah, maka jumlah tahapannya
+itu hanya naik sedikit, ya. Nah,
+biasanya sih akan dihilangkan setengah
+dari datanya. Nah, seperti yang tadi
+sebelumnya eh sudah dijelaskan sama
+Agiska, ya. Nah, kita akan coba
+praktekkan tuh, ya. Namanya adalah
+binary search, ya. Jadi
+mencari tapi kita akan hilangkan
+setengah datanya terus-menerus sampai
+kita dapat datanya. Tapi salah satu
+aturannya ya, teman-teman bisa mencapai
+ini. Contohnya data yang harus
+teman-teman punya itu datanya berurut.
+Misal teman-teman tadi ya punya kartu
+nama tuh. Kalau kartu namanya acak,
+teman-teman kan enggak bisa potong
+setengah kartunya gitu ya, dibuang ya
+setengahnya, teman-teman nyari di yang
+setengah lainnya. Itu enggak bisa.
+Kecuali teman-teman sudah urutkan
+hurufnya dari A sampai Z. Itu gampang,
+teman-teman tinggal potong di tengah
+nemu huruf apa gitu ya. Oh, kalau
+ternyata hurufnya kurang gitu ya,
+berarti teman-teman tinggal ambil di
+yang
+bagian depannya. Kalau ternyata lebih,
+ya teman-teman tinggal ambil yang bagian
+belakangnya. Jadi sesederhana itu. Nah,
+otomatis kan selanjutnya kita potong
+lagi dan seterusnya. Jadi itu ya.
+Makanya jumlah tahapannya nanti tidak
+akan sebanyak yang N atau juga yang N
+kuadrat. Kita akan langsung praktikkan
+aja nih. Jadi di sini misalnya saya buat
+lagi big O log N ya. Nah, di sini.
+Nah, sama ya. Kita akan punya misalnya
+card names ya. Nah, ini contohnya kita
+punya ya Eko, Budi, Joko, Ratu dan
+lain-lain gitu ya. Misalnya Agus gitu ya
+dan lain-lain gitu ya.
+Nah, misalnya ee Ruli dan lain-lain.
+Nah, syarat yang paling pertama yaitu
+adalah card name-nya itu harus berurut
+dulu. Nah, ini kan belum berurut ya.
+Harusnya kan Agus itu A dari depan. Nah,
+kita bisa gunakan contohnya sort ya.
+Nah, seperti ini. Jadi saya akan coba
+print dulu untuk memastikan sudah
+berurut. Nah, lihat di sini ya. Agiska,
+Agus, Budi, Eko dan seterusnya. Ini
+sudah berurut nih. Nah, kita akan coba
+buat berarti ya. Jadi kita buat misalnya
+def
+ee find ee name ya. Di sini namanya ya.
+Nah,
+di sini yang kita lakukan berarti bukan
+lagi teman-teman mencari dari yang
+pertama sampai yang terakhir. Nah,
+kenapa? Karena kalau teman-teman mencari
+dari yang pertama sampai yang terakhir,
+maka nanti dapatnya walaupun sudah
+berurut ya, itu ujung-ujungnya adalah ya
+jumlahnya N juga. Kita coba deh ya. Kita
+hapus dulu ini dev eh misalnya find eh
+name sequential gitu ya. Ini name gitu
+ya. Nah, teman-teman tambahkan seperti
+ini ya. Sama seperti yang tadi di awal.
+Ini kita tambahkan lagi ya. Kita coba
+nih ya. Kita cari find name Rani
+misalnya ya. Coba coba Rani. Nah, lihat
+totalnya jadi 6. Kalau saya eh cari yang
+Ruli
+totalnya 8 ya. Jadi tahapannya itu tetap
+sejumlah datanya. Kalau saya cari yang
+enggak ada misalnya Wowo gitu ya.
+Totalnya 8 juga ya. Nah, jadi seperti
+itu. Nah, kita enggak mau. Kita karena
+kita sudah berurut ya ukuran kartunya.
+Jadi saya pengin ya sudah daripada saya
+harus nyari satu persatu, saya bisa
+potong tengahnya aja. Nanti saya cek
+gitu ya. Apakah datanya di key eh di
+awal atau di akhir gitu ya. Nanti saya
+cek lagi, saya potong lagi dan
+seterusnya. Jadi ini kita tidak akan
+menggunakan yang ini ya. Jadi kita akan
+gunakan dev misalnya find name ya. Di
+sini name-nya. Nah, jadi di sini kita
+akan eh simpel ya. Kita akan gunakan
+misalnya
+Jadi kita harus gunakan Jadi biasanya
+itu kiri atau titik awal sama titik
+akhirnya. Jadi kirinya berapa atau
+min-nya berapa, max-nya berapa. Nanti
+kita ambil tengahnya. Nanti kalau
+tengahnya oh dapatnya adalah di kiri ya.
+Maka kita akan geser yang max-nya itu ke
+tengah. Nah, jadi seperti itu. Jadi
+kalau saya gambarkan misalnya misalnya
+tadinya ya. Jadi misalnya eh max-nya
+misalnya min-nya tadinya kan min-nya
+sama dengan 1 gitu ya. Misalnya max-nya
+adalah eh 10 gitu ya. Nanti kan
+length-nya eh sorry tengahnya gitu ya.
+Center-nya itu kan berarti min max
+dibagi 2 gitu ya. Lalu ternyata ketika
+saya cek, oh ternyata datanya itu ada di
+awal. Ya berarti saya tinggal ganti
+max-nya adalah center, seperti itu.
+Nanti saya bikin lagi center-nya eh sama
+min max lagi. Oh ternyata ada di
+belakang, ya saya ganti berarti min-nya
+yang jadi center dan seterusnya sampai
+akhirnya dia nemu datanya. Jadi sesimpel
+kayak gitu aja. Jadi saya tinggal geser
+aja dari yang tadinya panjang ya, saya
+geser, oh nemu nih ya. Saya geser lagi,
+oh nemu nih. Saya geser lagi nemu terus
+sampai akhirnya datanya sama di sini di
+tengah dan kita dapat datanya. Jadi
+sesimpel kayak gitu ya. Jadi simpel
+banget. Oke, jadi kita buat ya. Jadi di
+sini min sama dengan nol ya. Lalu kita
+bikin max-nya adalah ya jumlah totalnya
+dikurang satu ya. Kenapa dikurang satu?
+Karena memang itu kan ya kalau ini ya
+list atau array ya itu kan dimulai dari
+nol ya diakhiri dengan panjang minus
+satu. Oke.
+Jadi yang saya kita lakukan adalah kita
+akan cari ya. Jadi kita akan ambil
+tengahnya dulu. Jadi kita
+buat center sama dengan ini ya. Jadi
+kita cek ya. Jadi gimana ceknya? Kita
+menggunakan perulangan sebenarnya while
+ya. Min kurang dari max, kita ambil dulu
+center-nya ya. Oke, sorry. Nah, seperti
+ini.
+Nah, kita akan coba
+cek ya. Kalau ya namanya itu sama dengan
+yang ada di center. Jadi tengahnya tuh
+benar enggak namanya gitu ya. Nah, maka
+kita akan return-kan
+dapat gitu ya. Nah, tapi kalau tidak ya,
+kita cek ya.
+Kalau ternyata namanya itu kurang dari
+ya,
+artinya
+max-nya kita geser ke tengah. Nah, kalau
+ternyata kebalikannya lebih dari, kita
+geser min-nya ke
+center. Nah, jadi seperti itu. Jadi
+sesimpel kayak gini doang ya. Nah, nanti
+kita return-kan false misalnya kalau
+enggak nemu sama sekali. Udah.
+Simpel kan? Kalau teman-teman
+perhatikan, lihat enggak ada yang aneh
+ya. Nah, jadi cuma kayak gini doang.
+Oke, nah selanjutnya yang perlu saya
+tambahkan adalah jumlah tahapan di sini,
+ya. Jadi, saya akan tambahkan i
+= 1, ya.
+Lalu di sini saya tambahkan di sini deh,
+ya.
+Print tahapan i + 1.
+Kelihatannya kayaknya wah, ini lebih
+kompleks, ya. Memang sih, kalau
+diperhatikan lebih kompleks daripada
+sequential. Tapi, teman-teman bisa lihat
+nanti jumlah tahapannya. Oke, kita akan
+coba find name, ya. Rani. Ya, kita coba
+running. Nah, lihat.
+Rani itu cuma dua tahapan doang. Padahal
+Rani itu ada di sini.
+Kenapa cuma dua tahapan? Karena yang
+pertama, ya, dipotong di tengah, ya, di
+sini, ya. Misalnya di sini ini dipotong
+nih.
+Akhirnya dicek ya, oh Rani itu ternyata
+ada di sebelah kanan. Maka, yang min-nya
+yang ada di kiri sini itu dipindah ke
+sini. Lalu dipotong di tengah lagi,
+kebetulan Rani namanya. Sama gitu, ya.
+Nah, ya sudah dapat. Jadi, cuma dua
+tahapan doang. Nah, saya akan cari yang
+tidak ada, ya, yaitu Wowo. Kita lihat.
+Saya coba running.
+Cuma maksimal empat tahapan, ya. Jadi,
+kan dia sudah dipotong ke tengah, lalu
+dipotong lagi enggak ada, dipotong lagi
+enggak ada. Ya sudah, ini sudah terakhir
+nih, ya. Ya berarti memang enggak ada
+sama sekali. Sesimpel kayak gitu. Nah,
+saya cari lagi nih contohnya Ruli.
+Ya.
+Running.
+Maksimal empat tahapan doang. Nah, jadi
+saya coba tambahkan lagi di sini, ya.
+Jadi, datanya saya coba tambahkan lagi
+nih. Nah, saya akan coba tambahin.
+Misalnya eh AAA gitu, ya, BBB
+CCC
+DDD dan seterusnya.
+Saya coba jalankan. Nah, lihat maksimal
+cuma empat tahapan karena langsung saya
+potong tengah, potong lagi, potong lagi,
+dapat. Sudah gitu doang. Jadi, kalau
+saya tambah Wowo gitu, ya, yang enggak
+ada.
+Empat tahapan.
+Empat tahapan selesai. Jadi, bayangin.
+Jadi, yang tadi dijelaskan sama Agiska
+ya, ketika datanya pun semakin besar ya,
+karena kita selalu potong setengahnya,
+lalu potong lagi, potong lagi sampai
+terakhir nyisa cuma satu data dan kalau
+enggak ketemu ya dibilangnya enggak
+ketemu, kita bisa lihat hasilnya. Ya,
+tahapannya itu kecil sekali. Nah,
+makanya ya,
+kalau bisa teman-teman kalau tidak bisa
+mengguna mendapatkan yang
+O satu ini, minimal kalau bisa sih
+teman-teman yang dapatnya yang log N ini
+ketika teman-teman bikin algoritma
+seperti ini. Kelihatannya memang lebih
+kompleks memang kelihatannya ya,
+kelihatannya seperti lebih kompleks tapi
+kalau teman-teman ngerti konsepnya ya,
+cuma potong tengah, geser, potong
+tengah, geser, potong tengah itu
+teman-teman sebenarnya gampang ya.
+Makanya saya bilang ya, zaman sekarang
+zamannya AI itu enggak cuma ha bisanya
+pipe coding doang. Teman-teman harus
+ngerti secara algoritma dasarnya.
+Bayangkan kalau teman-teman enggak
+ngerti seperti ini, teman-teman nanti
+enggak tahu ya, apakah
+kodenya itu efisien, bagus atau enggak.
+Nah, jadi ini adalah big O notation.

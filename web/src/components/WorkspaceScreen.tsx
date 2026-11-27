@@ -1,16 +1,28 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
 import ConceptBoard from "@/components/ConceptBoard";
-import { boardToMap, countPropositions, unusedParts } from "@/lib/board";
+import ReferenceMap from "@/components/ReferenceMap";
+import ReportWrongMap from "@/components/ReportWrongMap";
+import { isDiagnosisResponse } from "@/lib/api";
+import { boardToMap, countPropositions } from "@/lib/board";
+import { propositionsOf } from "@/lib/map";
+import { mapDelta } from "@/lib/result";
 import { store } from "@/lib/store";
 import type { DiagnosisResponse, Verdict } from "@/lib/types";
 
 /**
- * Screen 02 — Board.
+ * Screen 03 — Board.
  *
- * The learner only ever sees the PARTS here. The goal map stays hidden until
- * they ask for a check, because showing it while drawing would let them copy it
- * and make the diagnosis meaningless.
+ * The learner sees the PARTS, not the answer, while drawing. The reference map
+ * is one click away on purpose: hiding it would make "check my map" a guessing
+ * game, but opening it before a check is recorded on the attempt, because a
+ * score after copying the answer is not a diagnosis.
+ *
+ * Three attempts maximum, and the same attempt list is what makes the
+ * iteration-1 → iteration-n delta a stored number instead of a memory.
  */
+
+const MAX_ATTEMPTS = 3;
+const PASS_SCORE = 0.8;
 
 const verdictClass: Record<Verdict, string> = {
 	correct: "border border-edge-correct/40 bg-edge-correct/10 text-edge-correct",
@@ -22,19 +34,24 @@ export default function WorkspaceScreen() {
 	const [diagnosis, setDiagnosis] = createSignal<DiagnosisResponse | null>(null);
 	const [busy, setBusy] = createSignal(false);
 	const [error, setError] = createSignal<string | null>(null);
-	const [showGoal, setShowGoal] = createSignal(false);
+	const [showReference, setShowReference] = createSignal(false);
 
 	const extraction = createMemo(() => store.extraction());
-	const remaining = createMemo(() =>
-		extraction() ? unusedParts(store.board(), extraction()!.kit) : { concepts: [], links: [] },
-	);
+	const reference = createMemo(() => (extraction() ? propositionsOf(extraction()!.map) : []));
 	const drawn = createMemo(() =>
 		extraction() ? countPropositions(store.board(), extraction()!.kit) : 0,
 	);
+	const used = createMemo(() => store.attempts().length);
+	const maxed = createMemo(() => used() >= MAX_ATTEMPTS);
+	const delta = createMemo(() => mapDelta(store.attempts()));
+	const passed = createMemo(() => {
+		const attempts = store.attempts();
+		return attempts.length > 0 && attempts[attempts.length - 1]!.score >= PASS_SCORE;
+	});
 
 	async function check() {
 		const ex = extraction();
-		if (!ex) return;
+		if (!ex || maxed()) return;
 		setBusy(true);
 		setError(null);
 		try {
@@ -44,9 +61,25 @@ export default function WorkspaceScreen() {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ goalMap: ex.map, learnerMap }),
 			});
-			const json = await res.json();
-			if (!res.ok) throw new Error(json.error ?? `request failed (${res.status})`);
-			setDiagnosis(json as DiagnosisResponse);
+			const json: unknown = await res.json().catch(() => null);
+			if (!res.ok) {
+				const message =
+					json && typeof json === "object" && "error" in json && typeof json.error === "string"
+						? json.error
+						: `request failed (${res.status})`;
+				throw new Error(message);
+			}
+			if (!isDiagnosisResponse(json)) throw new Error("diagnosis reply was malformed");
+			setDiagnosis(json);
+			store.addAttempt({
+				iteration: used() + 1,
+				score: json.score,
+				correct: json.correct,
+				missing: json.missing,
+				excessive: json.excessive,
+				at: Date.now(),
+				referenceViewed: store.referenceViewed(),
+			});
 		} catch (e) {
 			setError(e instanceof Error ? e.message : "diagnosis failed");
 		} finally {
@@ -78,19 +111,31 @@ export default function WorkspaceScreen() {
 						<div>
 							<h1 class="text-xl font-semibold tracking-tight">Rebuild the map</h1>
 							<p class="text-xs text-muted-foreground">
-								{ex().kit.concepts.length} concepts and {ex().kit.links.length} links are in the
-								tray. Place them, then connect concept → link → concept.
+								Every part is already on the canvas. Drag empty space to pan, scroll to zoom,
+								then connect concept → link → concept. {used()} of {MAX_ATTEMPTS} attempts used.
 							</p>
 						</div>
 						<div class="flex items-center gap-2">
 							<span class="font-mono text-[11px] text-muted-foreground">
-								{store.board().nodes.length}/{ex().kit.concepts.length + ex().kit.links.length}{" "}
-								placed · {drawn()} propositions
+								{drawn()} propositions drawn
 							</span>
 							<button
 								type="button"
+								onClick={() => {
+									setShowReference((value) => !value);
+									store.setReferenceViewed(true);
+								}}
+								aria-pressed={showReference()}
+								class="h-9 border border-border px-3 text-xs hover:bg-accent"
+								classList={{ "bg-accent": showReference() }}
+								title="Show the map this session is scored against"
+							>
+								{showReference() ? "Hide reference map" : "Show reference map"}
+							</button>
+							<button
+								type="button"
 								onClick={() => void check()}
-								disabled={busy() || store.board().nodes.length === 0}
+								disabled={busy() || store.board().nodes.length === 0 || maxed()}
 								class="h-9 bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50"
 							>
 								{busy() ? "Checking…" : "Check my map"}
@@ -98,17 +143,103 @@ export default function WorkspaceScreen() {
 						</div>
 					</header>
 
+					<Show when={ex().fallback}>
+						<div class="mb-3 border border-warning/50 bg-warning/10 p-3 text-xs">
+							<strong class="text-foreground">Fallback map.</strong> The AI draft could not be repaired
+							after three attempts, so this map was built automatically from the transcript's own
+							terms. It is a rough sketch, not a diagnosis-ready reference — treat the score
+							accordingly.
+						</div>
+					</Show>
+
+					<Show when={showReference()}>
+						<section class="mb-3 border border-warning/40 bg-warning/5">
+							<div class="flex flex-wrap items-center justify-between gap-2 border-b border-warning/30 px-3 py-2">
+								<div>
+									<h2 class="text-xs font-semibold">
+										Reference map · {reference().length} propositions
+									</h2>
+									<p class="text-[11px] text-muted-foreground">
+										Generated by AI, not verified by a lecturer.
+										<Show when={used() === 0}>
+											{" "}
+											Opened before checking — a score after this measures copying, not
+											understanding.
+										</Show>
+									</p>
+								</div>
+								<button
+									type="button"
+									onClick={() => setShowReference(false)}
+									class="h-7 border border-border bg-card px-2 text-[11px] hover:bg-accent"
+								>
+									Close
+								</button>
+							</div>
+							<div class="p-3">
+								<ReferenceMap map={ex().map} />
+								<details class="mt-2">
+									<summary class="cursor-pointer text-[11px] text-muted-foreground">
+										Propositions as text ({reference().length}){diagnosis() ? ", with verdicts" : ""}
+									</summary>
+									<Show
+										when={diagnosis()}
+										fallback={
+											<ul class="mt-1 max-h-48 space-y-0.5 overflow-auto font-mono text-[11px]">
+												<For each={reference()}>
+													{(item) => <li class="text-muted-foreground">{item.text}</li>}
+												</For>
+											</ul>
+										}
+									>
+										{(d) => (
+											<ul class="mt-1 max-h-48 space-y-1 overflow-auto">
+												<For each={d().items}>
+													{(item) => (
+														<li class="flex items-start gap-2 font-mono text-[11px]">
+															<span
+																class={`mt-0.5 shrink-0 px-1 text-[10px] ${verdictClass[item.verdict]}`}
+															>
+																{item.verdict}
+															</span>
+															<span>{item.proposition.text}</span>
+														</li>
+													)}
+												</For>
+											</ul>
+										)}
+									</Show>
+								</details>
+							</div>
+						</section>
+					</Show>
+
 					<Show when={error()}>
-						{(e) => (
+						{(message) => (
 							<div class="mb-3 border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive">
-								{e()}
+								{message()}
 							</div>
 						)}
+					</Show>
+
+					<Show when={maxed()}>
+						<div class="mb-3 border border-warning/40 bg-warning/10 p-3 text-xs">
+							{MAX_ATTEMPTS} attempts used. The last stored score stays as the result of this step
+							— move on to the post-test.
+							<button
+								type="button"
+								onClick={() => store.setStep(3)}
+								class="ml-2 border border-border bg-card px-2 py-0.5 hover:bg-accent"
+							>
+								Go to the post-test →
+							</button>
+						</div>
 					</Show>
 
 					<ConceptBoard
 						kit={ex().kit}
 						board={store.board()}
+						material={ex().transcript}
 						onChange={(next) => {
 							store.setBoard(next);
 							// A stale result must never outlive the map it described.
@@ -116,12 +247,47 @@ export default function WorkspaceScreen() {
 						}}
 					/>
 
-					<Show when={remaining().concepts.length + remaining().links.length > 0}>
-						<p class="mt-2 text-[11px] text-muted-foreground">
-							{remaining().concepts.length} concepts and {remaining().links.length} links still
-							unused. You can check with an incomplete map — missing parts are part of what the
-							diagnosis reports.
-						</p>
+					<p class="mt-2 text-[11px] text-muted-foreground">
+						Parts stay on the canvas — a part you do not connect simply counts as unused in the
+						diagnosis. To remove a connection, click it once to select it, then press Delete.
+					</p>
+
+					{/* ---- attempts ---- */}
+					<Show when={used() > 0}>
+						<section class="mt-4 border border-border bg-card">
+							<h2 class="border-b border-border p-3 text-xs font-semibold">Attempts</h2>
+							<ul class="divide-y divide-border">
+								<For each={store.attempts()}>
+									{(attempt) => (
+										<li class="flex flex-wrap items-center gap-3 px-3 py-2 font-mono text-[11px]">
+											<span class="text-muted-foreground">#{attempt.iteration}</span>
+											<span class="tabular-nums">{Math.round(attempt.score * 100)}%</span>
+											<span class="text-edge-correct">{attempt.correct} matched</span>
+											<span class="text-edge-missing">{attempt.missing} missing</span>
+											<span class="text-edge-excessive">{attempt.excessive} excessive</span>
+											<Show when={attempt.referenceViewed}>
+												<span class="border border-warning/50 bg-warning/10 px-1.5 text-[10px]">
+													reference viewed
+												</span>
+											</Show>
+											<span class="ml-auto text-muted-foreground">
+												{new Date(attempt.at).toLocaleTimeString()}
+											</span>
+										</li>
+									)}
+								</For>
+							</ul>
+							<Show when={delta() && used() > 1}>
+								<p class="border-t border-border px-3 py-2 text-[11px] text-muted-foreground">
+									Iteration 1 → {used()}:{" "}
+									<strong class="text-foreground">
+										{Math.round(delta()!.first * 100)}% → {Math.round(delta()!.latest * 100)}% (
+										{delta()!.delta >= 0 ? "+" : ""}
+										{Math.round(delta()!.delta * 100)} points)
+									</strong>
+								</p>
+							</Show>
+						</section>
 					</Show>
 
 					{/* ---- diagnosis ---- */}
@@ -136,7 +302,7 @@ export default function WorkspaceScreen() {
 										</p>
 									</div>
 									<span class="border border-warning/40 bg-warning/10 px-2 py-1 text-[10px]">
-										Reference map generated by AI, not verified by a lecturer
+										{d().disclaimer}
 									</span>
 								</div>
 
@@ -149,7 +315,7 @@ export default function WorkspaceScreen() {
 													value: `${Math.round(d().score * 100)}%`,
 													cls: "text-foreground",
 												},
-												{ label: "Correct", value: String(d().correct), cls: "text-edge-correct" },
+												{ label: "Matched", value: String(d().correct), cls: "text-edge-correct" },
 												{ label: "Missing", value: String(d().missing), cls: "text-edge-missing" },
 												{
 													label: "Excessive",
@@ -158,11 +324,11 @@ export default function WorkspaceScreen() {
 												},
 											]}
 										>
-											{(s) => (
+											{(stat) => (
 												<div class="border border-border p-2">
-													<div class={`font-mono text-xl tabular-nums ${s.cls}`}>{s.value}</div>
+													<div class={`font-mono text-xl tabular-nums ${stat.cls}`}>{stat.value}</div>
 													<div class="text-[10px] uppercase tracking-wider text-muted-foreground">
-														{s.label}
+														{stat.label}
 													</div>
 												</div>
 											)}
@@ -189,48 +355,56 @@ export default function WorkspaceScreen() {
 										</ul>
 									</div>
 
-									<div class="flex flex-wrap gap-2">
-										<button
-											type="button"
-											onClick={() => setShowGoal((v) => !v)}
-											class="h-8 border border-border px-3 text-xs hover:bg-accent"
-										>
-											{showGoal() ? "Hide" : "Show"} the reference map
-										</button>
-										<button
-											type="button"
-											onClick={() => void check()}
-											class="h-8 border border-border px-3 text-xs hover:bg-accent"
-										>
-											Re-check
-										</button>
+									<div class="flex flex-wrap items-center gap-2">
+										<Show when={!maxed()}>
+											<button
+												type="button"
+												onClick={() => void check()}
+												class="h-8 border border-border px-3 text-xs hover:bg-accent"
+											>
+												Re-check
+											</button>
+										</Show>
+										<ReportWrongMap
+											context={{
+												model: ex().model,
+												promptVersion: ex().promptVersion,
+												iteration: used(),
+												score: d().score,
+												totalGoalPropositions: d().totalGoalPropositions,
+											}}
+										/>
+										<Show when={passed()}>
+											<button
+												type="button"
+												onClick={() => store.setStep(3)}
+												class="ml-auto h-8 bg-primary px-3 text-xs font-medium text-primary-foreground"
+											>
+												≥80% — continue to post-test →
+											</button>
+										</Show>
 									</div>
 
-									<Show when={showGoal()}>
-										<div class="border border-border bg-muted/30 p-3">
-											<div class="mb-2 text-[10px] uppercase tracking-wider text-muted-foreground">
-												Reference map · {ex().map.nodes.filter((n) => n.type === "concept").length}{" "}
-												concepts
-											</div>
-											<ul class="space-y-0.5 font-mono text-[11px]">
-												<For each={d().items.filter((i) => i.verdict !== "excessive")}>
-													{(i) => <li class="text-muted-foreground">{i.proposition.text}</li>}
-												</For>
-											</ul>
-										</div>
-									</Show>
+									<div class="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+										<p class="text-[11px] text-muted-foreground">
+											Reading the result: <strong class="text-foreground">missing</strong> = a relation
+											in the material you did not draw.{" "}
+											<strong class="text-foreground">excessive</strong> = a relation you drew that
+											the material never states — the most useful misconception signal. Excessive
+											relations do not lower the score.
+										</p>
+										<button
+											type="button"
+											onClick={() => store.setStep(3)}
+											class="ml-auto h-8 border border-border px-3 text-xs hover:bg-accent"
+										>
+											Post-test →
+										</button>
+									</div>
 								</div>
 							</section>
 						)}
 					</Show>
-
-					<p class="mt-4 text-[11px] text-muted-foreground">
-						Reading the result: <strong class="text-foreground">missing</strong> = a relation in
-						the material you did not draw.{" "}
-						<strong class="text-foreground">excessive</strong> = a relation you drew that the
-						material never states — the most useful misconception signal. Excessive relations do
-						not lower the score.
-					</p>
 				</div>
 			)}
 		</Show>

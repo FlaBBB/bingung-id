@@ -1,6 +1,10 @@
-import { Show, createSignal } from "solid-js";
+import { Show, createSignal, onMount } from "solid-js";
+import { bigO } from "@/fixtures/big-o";
+import { demo } from "@/fixtures/demo";
+import type { DemoFixture } from "@/fixtures/types";
+import { isExtractResponse } from "@/lib/api";
+import { isRecord } from "@/lib/guards";
 import { store } from "@/lib/store";
-import type { ExtractResponse } from "@/lib/types";
 
 /**
  * Screen 01 — Source.
@@ -25,7 +29,22 @@ export default function SourceScreen() {
 	const [busy, setBusy] = createSignal(false);
 	const [error, setError] = createSignal<string | null>(null);
 	const [fileName, setFileName] = createSignal<string | null>(null);
+	const [limit, setLimit] = createSignal(60_000);
 	let fileInput: HTMLInputElement | undefined;
+
+	// The server owns the ceiling; showing it here stops a 29k paste from
+	// failing only after the round trip.
+	onMount(async () => {
+		try {
+			const res = await fetch("/api/health");
+			const json: unknown = await res.json();
+			if (isRecord(json) && isRecord(json.limits) && typeof json.limits.maxTranscriptChars === "number") {
+				setLimit(json.limits.maxTranscriptChars);
+			}
+		} catch {
+			// keep the default; the server still validates
+		}
+	});
 
 	async function ingest(text: string) {
 		setBusy(true);
@@ -36,14 +55,22 @@ export default function SourceScreen() {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ transcript: text }),
 			});
-			const json = (await res.json()) as ExtractResponse & { error?: string };
-			if (!res.ok) throw new Error(json.error ?? `request failed (${res.status})`);
+			const json: unknown = await res.json().catch(() => null);
+			if (!res.ok) {
+				const message = isRecord(json) && typeof json.error === "string" ? json.error : `request failed (${res.status})`;
+				throw new Error(message);
+			}
+			if (!isExtractResponse(json)) throw new Error("extraction reply was malformed");
 
 			if (!json.map || !json.kit) {
-				throw new Error(`Draft rejected: ${json.problems.join("; ") || "unknown reason"}`);
+				const attempts = json.attempts ?? 1;
+				const detail = json.problems.join("; ") || "unknown reason";
+				throw new Error(
+					`The AI drafter was rejected after ${attempts} attempt(s) — a model failure, not your transcript. Press Build again. (${detail})`,
+				);
 			}
 
-			store.setExtraction({
+			store.beginSession({
 				transcript: text,
 				draft: json.draft,
 				map: json.map,
@@ -51,8 +78,8 @@ export default function SourceScreen() {
 				model: json.model,
 				promptVersion: json.promptVersion,
 				durationMs: json.durationMs,
+				fallback: json.fallback === true,
 			});
-			store.setStep(1);
 		} catch (e) {
 			setError(e instanceof Error ? e.message : "extraction failed");
 		} finally {
@@ -73,15 +100,32 @@ export default function SourceScreen() {
 		setError(null);
 	}
 
-	const ready = () => transcript().trim().length >= 40;
+	const length = () => transcript().trim().length;
+	const overLimit = () => length() > limit();
+	const ready = () => length() >= 40 && !overLimit();
+
+	/** No API key, no network: the same flow with a stored extraction and sample items. */
+	function loadFixture(fixture: DemoFixture) {
+		store.beginSession({
+			transcript: fixture.transcript,
+			draft: fixture.draft,
+			map: fixture.map,
+			kit: fixture.kit,
+			model: fixture.model,
+			promptVersion: fixture.promptVersion,
+			durationMs: fixture.durationMs,
+		});
+		store.setItems(fixture.items);
+		store.setItemsOrigin("fixture");
+	}
 
 	return (
 		<div class="mx-auto max-w-3xl px-4 py-10">
 			<header class="mb-6">
 				<h1 class="text-2xl font-semibold tracking-tight">Give it material</h1>
 				<p class="mt-1 text-sm text-muted-foreground">
-					Paste a transcript or drop a .txt. The system builds the reference map and the kit for
-					you — you go straight to the board afterwards.
+					Paste a transcript or drop a .txt. The system builds the reference map, the kit, and five
+					diagnostic questions for you — then you take the pre-test.
 				</p>
 			</header>
 
@@ -136,14 +180,44 @@ export default function SourceScreen() {
 							}}
 						/>
 
-						<span class="ml-auto font-mono text-[11px] text-muted-foreground">
-							<Show when={fileName()} fallback={`${transcript().trim().length} chars`}>
-								{fileName()} · {transcript().trim().length} chars
+						<button
+							type="button"
+							onClick={() => loadFixture(demo)}
+							class="h-9 border border-border px-3 text-sm hover:bg-accent"
+						>
+							Load offline demo
+						</button>
+
+						<button
+							type="button"
+							onClick={() => loadFixture(bigO)}
+							title={`${bigO.source?.title ?? "Big O course"} — ${bigO.source?.channel ?? "YouTube"}`}
+							class="h-9 border border-border px-3 text-sm hover:bg-accent"
+						>
+							Load Big O course (YouTube)
+						</button>
+
+						<span
+							class="ml-auto font-mono text-[11px]"
+							classList={{
+								"text-destructive": overLimit(),
+								"text-muted-foreground": !overLimit(),
+							}}
+						>
+							<Show when={fileName()} fallback={`${length()} / ${limit()} chars`}>
+								{fileName()} · {length()} / {limit()} chars
 							</Show>
 						</span>
 					</div>
 
-					<Show when={!ready() && transcript().length > 0}>
+					<Show when={overLimit()}>
+						<p class="text-[11px] text-destructive">
+							That is {length() - limit()} characters over the {limit()} limit. Split the lecture or
+							raise <span class="font-mono">MAX_TRANSCRIPT_CHARS</span> on the server.
+						</p>
+					</Show>
+
+					<Show when={!overLimit() && length() > 0 && length() < 40}>
 						<p class="text-[11px] text-muted-foreground">
 							A little more text is needed — at least 40 characters.
 						</p>
@@ -161,6 +235,23 @@ export default function SourceScreen() {
 						<strong class="text-foreground">Supported:</strong> pasted text, .txt, .md.{" "}
 						<strong class="text-foreground">Not yet:</strong> audio recording, PDF.
 					</div>
+
+					<Show when={bigO.source}>
+						{(source) => (
+							<p class="text-[11px] text-muted-foreground">
+								Big O course transcript adapted from{" "}
+								<a
+									href={source().url}
+									target="_blank"
+									rel="noreferrer"
+									class="underline underline-offset-2 hover:text-foreground"
+								>
+									{source().title} — {source().channel}
+								</a>{" "}
+								(YouTube). Test items written by the team for the offline demo.
+							</p>
+						)}
+					</Show>
 				</div>
 			</div>
 
@@ -168,7 +259,7 @@ export default function SourceScreen() {
 				{(ex) => (
 					<div class="mt-3 flex items-center justify-between border border-border bg-card px-3 py-2 text-xs">
 						<span class="text-muted-foreground">
-							Map ready · {ex().draft.concepts.length} concepts · {ex().kit.links.length} links ·{" "}
+							Last build · {ex().draft.concepts.length} concepts · {ex().kit.links.length} links ·{" "}
 							{ex().model}
 						</span>
 						<button
@@ -176,7 +267,7 @@ export default function SourceScreen() {
 							onClick={() => store.setStep(1)}
 							class="h-7 border border-border px-2 hover:bg-accent"
 						>
-							Go to board →
+							Go to pre-test →
 						</button>
 					</div>
 				)}

@@ -15,6 +15,12 @@ export type Kit = {
 
 export type ExtractResponse = {
 	draft: DraftMap;
+	/** Relations the server dropped because the transcript does not support them. */
+	dropped?: number;
+	/** How many model passes the repair loop used before the draft was accepted. */
+	attempts?: number;
+	/** True when the model never produced a usable draft and the extractive map was used. */
+	fallback?: boolean;
 	map: ConceptMap | null;
 	kit: Kit | null;
 	problems: string[];
@@ -41,28 +47,53 @@ export type DiagnosisResponse = {
 };
 
 /**
- * Compose propositions client-side so the kit screen can preview counts without
- * a round-trip. Mirrors server/src/lib/kit.ts — the server remains the authority.
+ * Test items. Mirrors server/src/lib/types.ts — the server stays the authority
+ * for parsing and scoring; these types only describe the wire shape.
  */
-export function composePropositions(map: ConceptMap): Proposition[] {
-	const label = new Map(map.nodes.map((n) => [n.id, n.label]));
-	const conceptIds = new Set(map.nodes.filter((n) => n.type === "concept").map((n) => n.id));
-	const linkIds = map.nodes.filter((n) => n.type === "link").map((n) => n.id);
+export type TestOption = {
+	id: string;
+	text: string;
+	correct: boolean;
+	misconception?: string;
+	explanation?: string;
+};
 
-	const out: Proposition[] = [];
-	for (const linkId of linkIds) {
-		const inbound = map.edges.filter((e) => e.target === linkId && conceptIds.has(e.source));
-		const outbound = map.edges.filter((e) => e.source === linkId && conceptIds.has(e.target));
-		for (const i of inbound) {
-			for (const o of outbound) {
-				out.push({
-					sourceId: i.source,
-					linkId,
-					targetId: o.target,
-					text: `${label.get(i.source)} --${label.get(linkId)}--> ${label.get(o.target)}`,
-				});
-			}
-		}
-	}
-	return out;
-}
+export type TestForm = { stem: string; options: TestOption[] };
+export type TestItem = { id: string; topic: string; pre: TestForm; post: TestForm };
+
+export type ItemsResponse = {
+	items: TestItem[] | null;
+	problems: string[];
+	model: string;
+	promptVersion: string;
+	durationMs: number;
+	disclaimer: string;
+};
+
+export type Confidence = "confident" | "unsure";
+export type AnswerCell = "mastery" | "lucky" | "misconception" | "unknown";
+
+export type TestItemResult = {
+	itemId: string;
+	topic: string;
+	cell: AnswerCell;
+	correct: boolean;
+	chosen: TestOption;
+	correctOption: TestOption;
+	feedback: string | null;
+};
+
+export type TestScore = {
+	form: "pre" | "post";
+	items: TestItemResult[];
+	correct: number;
+	total: number;
+	mastery: number;
+	lucky: number;
+	misconception: number;
+	unknown: number;
+	disclaimer: string;
+	basis: string;
+};
+
+export type CandidateAnswer = { itemId: string; optionId: string; confidence: Confidence };
