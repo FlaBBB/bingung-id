@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buildKit, composePropositions, draftToMap, validateDraft } from "@/lib/kit.ts";
+import { buildKit, composePropositions, draftToMap, pruneUngrounded, validateDraft } from "@/lib/kit.ts";
 import { diagnose } from "@/lib/diagnosis.ts";
 import type { DraftMap } from "@/lib/types.ts";
 
@@ -50,6 +50,117 @@ describe("kit generation", () => {
 			],
 		};
 		expect(validateDraft(bad).some((p) => p.includes("unknown concepts"))).toBe(true);
+	});
+
+	test("a usable draft passes the whole gate", () => {
+		const good: DraftMap = {
+			concepts: [
+				{ key: "c1", label: "inheritance" },
+				{ key: "c2", label: "subclass" },
+				{ key: "c3", label: "superclass" },
+			],
+			propositions: [
+				{ concept: "c2", link: "mewarisi", to: "c3" },
+				{ concept: "c1", link: "membuat", to: "c2" },
+				{ concept: "c1", link: "mengandalkan", to: "c3" },
+			],
+		};
+		expect(validateDraft(good)).toEqual([]);
+	});
+
+	test("duplicate labels are rejected — the scorer compares propositions by label", () => {
+		const bad: DraftMap = {
+			concepts: [
+				{ key: "c1", label: "subclass" },
+				{ key: "c2", label: "subclass" },
+				{ key: "c3", label: "superclass" },
+			],
+			propositions: [
+				{ concept: "c1", link: "mewarisi", to: "c3" },
+				{ concept: "c2", link: "mewarisi", to: "c3" },
+			],
+		};
+		expect(validateDraft(bad).some((p) => p.includes("duplicate concept label"))).toBe(true);
+	});
+
+	test("a concept in no proposition is flagged instead of parked silently", () => {
+		const bad: DraftMap = {
+			concepts: [
+				{ key: "c1", label: "a" },
+				{ key: "c2", label: "b" },
+				{ key: "c3", label: "c" },
+				{ key: "c4", label: "orphan" },
+			],
+			propositions: [
+				{ concept: "c1", link: "x", to: "c2" },
+				{ concept: "c2", link: "y", to: "c3" },
+			],
+		};
+		const problems = validateDraft(bad);
+		expect(problems.some((p) => p.includes("no proposition") && p.includes("orphan"))).toBe(true);
+	});
+
+	test("a repeated triple is a duplicate, not extra evidence", () => {
+		const bad: DraftMap = {
+			concepts: [
+				{ key: "c1", label: "a" },
+				{ key: "c2", label: "b" },
+				{ key: "c3", label: "c" },
+			],
+			propositions: [
+				{ concept: "c1", link: "x", to: "c2" },
+				{ concept: "c1", link: "X", to: "c2" },
+				{ concept: "c2", link: "y", to: "c3" },
+			],
+		};
+		expect(validateDraft(bad).some((p) => p.includes("duplicate proposition"))).toBe(true);
+	});
+
+	test("a sentence inside a concept box is rejected", () => {
+		const bad: DraftMap = {
+			concepts: [
+				{ key: "c1", label: "inheritance membuat subclass mewarisi method superclass" },
+				{ key: "c2", label: "reuse" },
+				{ key: "c3", label: "duplikasi" },
+			],
+			propositions: [
+				{ concept: "c1", link: "bertujuan", to: "c2" },
+				{ concept: "c2", link: "mengurangi", to: "c3" },
+			],
+		};
+		expect(validateDraft(bad).some((p) => p.includes("read like sentences"))).toBe(true);
+	});
+
+	test("a concept that is the same idea twice is rejected", () => {
+		const bad: DraftMap = {
+			concepts: [
+				{ key: "c1", label: "Big O" },
+				{ key: "c2", label: "Big O notation" },
+				{ key: "c3", label: "tahapan" },
+				{ key: "c4", label: "jumlah data" },
+			],
+			propositions: [
+				{ concept: "c1", link: "mengukur", to: "c3" },
+				{ concept: "c2", link: "mengukur", to: "c4" },
+			],
+		};
+		expect(validateDraft(bad).some((p) => p.includes("near-duplicate"))).toBe(true);
+	});
+
+	test("draftToMap drops a repeated triple", () => {
+		const map = draftToMap({
+			concepts: [
+				{ key: "c1", label: "a" },
+				{ key: "c2", label: "b" },
+				{ key: "c3", label: "c" },
+			],
+			propositions: [
+				{ concept: "c1", link: "x", to: "c2" },
+				{ concept: "c1", link: "x", to: "c2" },
+				{ concept: "c2", link: "y", to: "c3" },
+			],
+		});
+		expect(composePropositions(map)).toHaveLength(2);
 	});
 });
 
@@ -108,5 +219,73 @@ describe("diagnosis", () => {
 
 		const result = diagnose(goal, learner);
 		expect(result.excessive).toBe(1);
+	});
+});
+
+describe("grounding", () => {
+	const transcript =
+		"Tujuan inheritance sebenarnya untuk reuse kode. Subclass mewarisi atribut dan method dari superclass.";
+
+	test("a relation whose concepts occur in the transcript is kept", () => {
+		const draft: DraftMap = {
+			concepts: [
+				{ key: "c1", label: "inheritance" },
+				{ key: "c2", label: "reuse kode" },
+				{ key: "c3", label: "subclass" },
+				{ key: "c4", label: "superclass" },
+			],
+			propositions: [
+				{ concept: "c1", link: "bertujuan", to: "c2" },
+				{ concept: "c3", link: "mewarisi dari", to: "c4" },
+			],
+		};
+		const grounded = pruneUngrounded(draft, transcript);
+		expect(grounded.dropped).toEqual([]);
+		expect(grounded.draft.propositions).toHaveLength(2);
+	});
+
+	test("an invented concept removes its relations and the concept itself", () => {
+		const draft: DraftMap = {
+			concepts: [
+				{ key: "c1", label: "inheritance" },
+				{ key: "c2", label: "reuse kode" },
+				{ key: "c3", label: "kuantum" },
+			],
+			propositions: [
+				{ concept: "c1", link: "bertujuan", to: "c2" },
+				{ concept: "c1", link: "menyebabkan", to: "c3" },
+			],
+		};
+		const grounded = pruneUngrounded(draft, transcript);
+		expect(grounded.dropped).toHaveLength(1);
+		expect(grounded.draft.concepts.map((c) => c.key)).toEqual(["c1", "c2"]);
+	});
+
+	test("a paraphrase is kept only when its evidence is verbatim", () => {
+		const draft: DraftMap = {
+			concepts: [
+				{ key: "c1", label: "pewarisan atribut" },
+				{ key: "c2", label: "method superclass" },
+				{ key: "c3", label: "kelas turunan" },
+			],
+			propositions: [
+				{
+					concept: "c1",
+					link: "mencakup",
+					to: "c2",
+					evidence: "Subclass mewarisi atribut dan method dari superclass",
+				},
+				{
+					concept: "c1",
+					link: "sama dengan",
+					to: "c3",
+					evidence: "pewarisan atribut identik dengan kelas turunan",
+				},
+			],
+		};
+		const grounded = pruneUngrounded(draft, transcript);
+		expect(grounded.draft.propositions).toHaveLength(1);
+		expect(grounded.dropped).toHaveLength(1);
+		expect(grounded.draft.propositions[0]!.evidence).toContain("Subclass");
 	});
 });

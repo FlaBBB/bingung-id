@@ -1,4 +1,4 @@
-import type { ConceptMap, DraftMap, Proposition } from "@/lib/types.ts";
+import type { ConceptMap, DraftConcept, DraftMap, DraftProposition, Proposition } from "@/lib/types.ts";
 
 /**
  * Kit-Build: derive a kit from a goal map.
@@ -58,6 +58,7 @@ export function draftToMap(draft: DraftMap): ConceptMap {
 
 	const edges: ConceptMap["edges"] = [];
 	const linkByLabel = new Map<string, string>();
+	const seenTriples = new Set<string>();
 
 	for (const p of draft.propositions) {
 		const source = conceptId.get(p.concept);
@@ -66,6 +67,10 @@ export function draftToMap(draft: DraftMap): ConceptMap {
 		if (!source || !target) continue;
 
 		const linkKey = p.link.trim().toLowerCase();
+		const triple = `${source}|${linkKey}|${target}`;
+		if (seenTriples.has(triple)) continue;
+		seenTriples.add(triple);
+
 		let linkId = linkByLabel.get(linkKey);
 		if (!linkId) {
 			linkId = `l${linkByLabel.size + 1}`;
@@ -77,6 +82,92 @@ export function draftToMap(draft: DraftMap): ConceptMap {
 	}
 
 	return { nodes, edges };
+}
+
+/**
+ * Drop every proposition the transcript does not support.
+ *
+ * Evidence is checked first (verbatim span, so punctuation and casing are
+ * normalised away); when the model omitted evidence, both concept labels must
+ * still occur in the transcript. This is the cheap, deterministic guard against
+ * the invented relations that automatic map extraction is known for.
+ */
+export function pruneUngrounded(
+	draft: DraftMap,
+	transcript: string,
+): { draft: DraftMap; dropped: string[] } {
+	const source = transcript.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+	const labels = new Map(draft.concepts.map((concept) => [concept.key, concept.label]));
+	const dropped: string[] = [];
+
+	const propositions = draft.propositions.filter((proposition) => {
+		const labelOf = (key: string) => labels.get(key) ?? key;
+		const description = `${labelOf(proposition.concept)} --${proposition.link}--> ${labelOf(proposition.to)}`;
+
+		const evidence = (proposition.evidence ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+		const evidenceOk = evidence.length >= 12 && source.includes(evidence);
+		const from = labelOf(proposition.concept).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+		const to = labelOf(proposition.to).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+		const labelsOk = from.length > 0 && to.length > 0 && source.includes(from) && source.includes(to);
+
+		if (evidenceOk || labelsOk) return true;
+		dropped.push(description);
+		return false;
+	});
+
+	const used = new Set(propositions.flatMap((proposition) => [proposition.concept, proposition.to]));
+	return {
+		draft: { concepts: draft.concepts.filter((concept) => used.has(concept.key)), propositions },
+		dropped,
+	};
+}
+const normaliseLabel = (label: string) => label.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/**
+ * Repair what can be repaired without the model: the same idea labelled twice,
+ * repeated triples, self-links, empty labels, concepts nobody uses.
+ *
+ * A rejection is a last resort, not the first answer. This runs before the
+ * quality gate so the gate only sees problems a model can actually fix.
+ */
+export function normaliseDraft(draft: DraftMap): DraftMap {
+	const kept: DraftConcept[] = [];
+	const keyMap = new Map<string, string>();
+
+	for (const concept of draft.concepts) {
+		const label = concept.label.trim();
+		if (!label) continue;
+		const normalised = normaliseLabel(label);
+		const twin = kept.find((candidate) => {
+			const other = normaliseLabel(candidate.label);
+			if (other === normalised) return true;
+			if (other.length < 4 || normalised.length < 4) return false;
+			return other.includes(normalised) || normalised.includes(other);
+		});
+		if (twin) {
+			keyMap.set(concept.key, twin.key);
+		} else {
+			kept.push({ key: concept.key, label });
+			keyMap.set(concept.key, concept.key);
+		}
+	}
+
+	const seen = new Set<string>();
+	const propositions: DraftProposition[] = [];
+	for (const proposition of draft.propositions) {
+		const from = keyMap.get(proposition.concept);
+		const to = keyMap.get(proposition.to);
+		const link = proposition.link.trim();
+		if (!from || !to || link === "" || from === to) continue;
+
+		const triple = `${from}|${link.toLowerCase()}|${to}`;
+		if (seen.has(triple)) continue;
+		seen.add(triple);
+		propositions.push({ concept: from, link, to, evidence: proposition.evidence });
+	}
+
+	const used = new Set(propositions.flatMap((proposition) => [proposition.concept, proposition.to]));
+	return { concepts: kept.filter((concept) => used.has(concept.key)), propositions };
 }
 
 /** Quality gate. Returns problems that block freezing a draft into a map. */
@@ -94,6 +185,60 @@ export function validateDraft(draft: DraftMap): string[] {
 
 	const selfLoop = draft.propositions.filter((p) => p.concept === p.to);
 	if (selfLoop.length > 0) problems.push(`${selfLoop.length} self-referencing proposition(s)`);
+
+	// Duplicate labels make two different ideas indistinguishable to the scorer,
+	// which compares propositions by label.
+	const labels = draft.concepts.map((concept) => concept.label.trim().toLowerCase());
+	const duplicateLabels = labels.filter((label, index) => labels.indexOf(label) !== index);
+	if (duplicateLabels.length > 0) {
+		problems.push(`duplicate concept label(s): ${[...new Set(duplicateLabels)].join(", ")}`);
+	}
+
+	// A concept nobody relates is a parked word, not part of the map.
+	const used = new Set(
+		draft.propositions.flatMap((proposition) => [proposition.concept, proposition.to]),
+	);
+	const orphans = draft.concepts.filter((concept) => !used.has(concept.key));
+	if (orphans.length > 0) {
+		problems.push(`${orphans.length} concept(s) appear in no proposition: ${orphans.map((o) => o.label).join(", ")}`);
+	}
+
+	// A concept labelled "Big O" next to "Big O notation" is the same idea twice;
+	// coreference failure is the most common concept-level error in automatic
+	// map extraction (Galletti et al., LDK 2025).
+	const normalised = draft.concepts.map((concept) =>
+		concept.label.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ""),
+	);
+	const nearDuplicates: string[] = [];
+	for (let i = 0; i < normalised.length; i += 1) {
+		for (let j = i + 1; j < normalised.length; j += 1) {
+			const a = normalised[i]!;
+			const b = normalised[j]!;
+			if (a === b || a.length < 4 || b.length < 4) continue;
+			if (a.includes(b) || b.includes(a)) {
+				nearDuplicates.push(`${draft.concepts[i]!.label} / ${draft.concepts[j]!.label}`);
+			}
+		}
+	}
+	if (nearDuplicates.length > 0) {
+		problems.push(`near-duplicate concept label(s): ${nearDuplicates.join(", ")}`);
+	}
+
+	const seen = new Set<string>();
+	const duplicates: string[] = [];
+	for (const proposition of draft.propositions) {
+		const key = `${proposition.concept}|${proposition.link.trim().toLowerCase()}|${proposition.to}`;
+		if (seen.has(key)) duplicates.push(key);
+		seen.add(key);
+	}
+	if (duplicates.length > 0) {
+		problems.push(`${duplicates.length} duplicate proposition(s)`);
+	}
+
+	const sentences = draft.concepts.filter((concept) => concept.label.trim().split(/\s+/).length > 5);
+	if (sentences.length > 0) {
+		problems.push(`concept label(s) read like sentences: ${sentences.map((c) => c.label).join(", ")}`);
+	}
 
 	return problems;
 }
