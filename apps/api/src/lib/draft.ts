@@ -51,6 +51,49 @@ export function classifyProblems(problems: string[]): DraftFeedback {
 	};
 }
 
+const normalise = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/**
+ * Drop propositions whose cited sentence cannot support them.
+ *
+ * The sentence must mention at least one of the two concepts, and either the link
+ * verb or both concepts. `pruneUngrounded` only proves the sentence exists somewhere
+ * in the transcript; a real lecture can mention both words in unrelated sentences.
+ * Pruning here is deterministic and cheap: sending the relation back for repair costs
+ * a slow round trip and usually fails the same way.
+ */
+export function pruneWeakEvidence(draft: DraftMap): { draft: DraftMap; dropped: string[] } {
+	const labels = new Map(draft.concepts.map((concept) => [concept.key, concept.label]));
+	const dropped: string[] = [];
+
+	const propositions = draft.propositions.filter((proposition) => {
+		const evidence = normalise(proposition.evidence ?? "");
+		if (evidence === "") return true;
+
+		const from = normalise(labels.get(proposition.concept) ?? "");
+		const to = normalise(labels.get(proposition.to) ?? "");
+		const mentionsConcept = (from !== "" && evidence.includes(from)) || (to !== "" && evidence.includes(to));
+		const supported =
+			evidence.includes(normalise(proposition.link)) ||
+			(from !== "" && to !== "" && evidence.includes(from) && evidence.includes(to));
+
+		if (mentionsConcept && supported) return true;
+		dropped.push(`${labels.get(proposition.concept)} --${proposition.link}--> ${labels.get(proposition.to)}`);
+		return false;
+	});
+
+	const used = new Set(propositions.flatMap((proposition) => [proposition.concept, proposition.to]));
+	return {
+		draft: {
+			concepts: draft.concepts.filter((concept) => used.has(concept.key)),
+			propositions,
+			...(draft.root && used.has(draft.root) ? { root: draft.root } : {}),
+			...(draft.focusQuestion ? { focusQuestion: draft.focusQuestion } : {}),
+		},
+		dropped,
+	};
+}
+
 /**
  * Up to MAX_DRAFT_ATTEMPTS model passes. Each pass is repaired deterministically, then
  * judged by the basic gate (validateDraft: the map must be buildable) and by the quality
@@ -79,16 +122,18 @@ export async function draftWithRepair(transcript: string, drafter: Drafter): Pro
 			continue;
 		}
 		const grounded = pruneUngrounded(normaliseDraft(raw), transcript);
-		const basic = validateDraft(grounded.draft);
-		const problems = [...basic, ...qualityProblems(grounded.draft, transcript)];
+		const weak = pruneWeakEvidence(grounded.draft);
+		const dropped = [...grounded.dropped, ...weak.dropped];
+		const basic = validateDraft(weak.draft);
+		const problems = [...basic, ...qualityProblems(weak.draft, transcript)];
 		if (problems.length === 0) {
-			return { draft: grounded.draft, dropped: grounded.dropped, problems, attempts: attempt };
+			return { draft: weak.draft, dropped, problems, attempts: attempt };
 		}
 		if (basic.length === 0 && (!best || problems.length < best.problems.length)) {
-			best = { draft: grounded.draft, dropped: grounded.dropped, problems };
+			best = { draft: weak.draft, dropped, problems };
 		}
 		lastProblems = problems;
-		lastDropped = grounded.dropped;
+		lastDropped = dropped;
 		feedback = classifyProblems(problems);
 	}
 

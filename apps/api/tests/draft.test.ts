@@ -3,6 +3,7 @@ import {
 	classifyProblems,
 	DraftReplyError,
 	draftWithRepair,
+	pruneWeakEvidence,
 	type Drafter,
 	type DraftFeedback,
 } from "@/lib/draft.ts";
@@ -195,6 +196,45 @@ describe("repair loop", () => {
 			throw new Error("upstream 503");
 		};
 		await expect(draftWithRepair(transcript, down)).rejects.toThrow("upstream 503");
+	});
+
+	test("a sentence that names neither concept is pruned, not repaired", () => {
+		const draft: DraftMap = {
+			concepts: [
+				{ key: "c1", label: "inheritance" },
+				{ key: "c2", label: "reuse kode" },
+				{ key: "c3", label: "subclass" },
+			],
+			propositions: [
+				{
+					concept: "c1",
+					link: "bertujuan",
+					to: "c2",
+					evidence: "Tujuan inheritance sebenarnya untuk reuse kode",
+				},
+				{
+					concept: "c3",
+					link: "mewarisi",
+					to: "c1",
+					evidence: "Jadi teman-teman harus semangat belajarnya ya",
+				},
+			],
+		};
+		const pruned = pruneWeakEvidence(draft);
+		expect(pruned.draft.propositions).toHaveLength(1);
+		expect(pruned.dropped).toHaveLength(1);
+	});
+
+	test("a throwing drafter becomes repair feedback, not a failed request", async () => {
+		let calls = 0;
+		const drafter: Drafter = async () => {
+			calls += 1;
+			if (calls === 1) throw new Error("proposition 1 references a concept outside the extracted set");
+			return fullDraft();
+		};
+		const result = await draftWithRepair(transcript, drafter);
+		expect(result.attempts).toBe(2);
+		expect(result.problems).toEqual([]);
 	});
 
 	test("ungrounded relations are dropped before the draft is judged", async () => {
