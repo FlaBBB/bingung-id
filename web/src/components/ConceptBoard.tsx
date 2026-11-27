@@ -6,6 +6,7 @@ import {
 	kindOf,
 	labelOf,
 } from "@/lib/board";
+import { curvePath, edgeEndpoints, type Box } from "@/lib/edges";
 import { layoutBoard } from "@/lib/layout";
 import type { Kit } from "@/lib/types";
 
@@ -32,6 +33,7 @@ type Props = {
 const NODE_W = 116;
 const NODE_H = 34;
 const LINK_MAX_W = 190;
+const LINK_H = 26;
 
 export default function ConceptBoard(props: Props) {
 	const [pending, setPending] = createSignal<string | null>(null);
@@ -47,6 +49,12 @@ export default function ConceptBoard(props: Props) {
 		concepts: props.kit.concepts.filter((c) => !placed().has(c.id)),
 		links: props.kit.links.filter((l) => !placed().has(l.id)),
 	}));
+
+	/** Rendered width of a link pill, approximated from its label length. */
+	function linkWidth(id: string): number {
+		const label = labelOf(id, props.kit);
+		return Math.min(LINK_MAX_W, Math.max(56, label.length * 6.2 + 20));
+	}
 
 	const centres = createMemo(() => {
 		const m = new Map<string, { x: number; y: number }>();
@@ -329,27 +337,72 @@ export default function ConceptBoard(props: Props) {
 					</Show>
 
 					{/* edges */}
-					<svg class="pointer-events-none absolute inset-0 size-full">
+					<svg class="pointer-events-none absolute inset-0 size-full overflow-visible">
+						<defs>
+							<marker
+								id="arrow-closed"
+								viewBox="0 0 10 10"
+								refX="9"
+								refY="5"
+								markerWidth="7"
+								markerHeight="7"
+								orient="auto-start-reverse"
+								markerUnits="strokeWidth"
+							>
+								<path d="M 0 0 L 10 5 L 0 10 z" fill="var(--color-edge-correct)" />
+							</marker>
+							<marker
+								id="arrow-open"
+								viewBox="0 0 10 10"
+								refX="9"
+								refY="5"
+								markerWidth="7"
+								markerHeight="7"
+								orient="auto-start-reverse"
+								markerUnits="strokeWidth"
+							>
+								<path d="M 0 0 L 10 5 L 0 10 z" fill="var(--color-edge-neutral)" />
+							</marker>
+						</defs>
+
 						<For each={props.board.edges}>
 							{(edge) => {
-								const a = () => centres().get(edge.source);
-								const b = () => centres().get(edge.target);
+								const boxOf = (id: string): Box | null => {
+									const p = centres().get(id);
+									if (!p) return null;
+									const isLink = kindOf(id, props.kit) === "link";
+									const w = isLink ? linkWidth(id) : NODE_W;
+									const h = isLink ? LINK_H : NODE_H;
+									return { x: p.x - w / 2, y: p.y - h / 2, w, h };
+								};
+								const geom = () => {
+									const a = boxOf(edge.source);
+									const b = boxOf(edge.target);
+									if (!a || !b) return null;
+									return edgeEndpoints(a, b);
+								};
 								const status = () => fragmentStatus(edge, props.kit);
+								const colour = () =>
+									status() === "closed"
+										? "var(--color-edge-correct)"
+										: "var(--color-edge-neutral)";
+
 								return (
-									<Show when={a() && b()}>
-										<line
-											x1={a()!.x}
-											y1={a()!.y}
-											x2={b()!.x}
-											y2={b()!.y}
-											stroke={
-												status() === "closed"
-													? "var(--color-edge-correct)"
-													: "var(--color-edge-neutral)"
-											}
-											stroke-width={2}
-											stroke-dasharray={status() === "open" ? "4 4" : undefined}
-										/>
+									<Show when={geom()}>
+										{(g) => {
+											return (
+												<g>
+													<path
+														d={curvePath(g(), 14)}
+														fill="none"
+														stroke={colour()}
+														stroke-width={2}
+														stroke-dasharray={status() === "open" ? "5 4" : undefined}
+														marker-end={status() === "closed" ? "url(#arrow-closed)" : "url(#arrow-open)"}
+													/>
+												</g>
+											);
+										}}
 									</Show>
 								);
 							}}
@@ -380,6 +433,8 @@ export default function ConceptBoard(props: Props) {
 											? {
 													left: `${node.x}px`,
 													top: `${node.y}px`,
+													width: `${linkWidth(node.id)}px`,
+													height: `${LINK_H}px`,
 													"max-width": `${LINK_MAX_W}px`,
 													transform: "translate(-50%, -50%)",
 												}
