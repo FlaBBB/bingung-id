@@ -38,6 +38,8 @@ const LINK_H = 26;
 export default function ConceptBoard(props: Props) {
 	const [pending, setPending] = createSignal<string | null>(null);
 	const [hover, setHover] = createSignal<string | null>(null);
+	/** Persistent selection: the delete affordance must not depend on hover. */
+	const [selected, setSelected] = createSignal<string | null>(null);
 	const [notice, setNotice] = createSignal<string | null>(null);
 	// Canvas view: zoom factor and pan offset, applied as a CSS transform.
 	const [view, setView] = createSignal({ zoom: 1, x: 0, y: 0 });
@@ -240,6 +242,7 @@ export default function ConceptBoard(props: Props) {
 	}
 
 	function onNodeClick(id: string) {
+		setSelected(id);
 		const cur = pending();
 		if (!cur) {
 			setPending(id);
@@ -256,7 +259,20 @@ export default function ConceptBoard(props: Props) {
 	// Cancel a pending connection on Escape.
 	onMount(() => {
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") setPending(null);
+			if (e.key === "Escape") {
+				setPending(null);
+				setSelected(null);
+				return;
+			}
+			const tag = (e.target as HTMLElement | null)?.tagName;
+			if (tag === "INPUT" || tag === "TEXTAREA") return;
+			if (e.key === "Delete" || e.key === "Backspace") {
+				const id = selected() ?? hover();
+				if (!id) return;
+				e.preventDefault();
+				removeNode(id);
+				setSelected(null);
+			}
 		};
 		window.addEventListener("keydown", onKey);
 		onCleanup(() => window.removeEventListener("keydown", onKey));
@@ -337,7 +353,7 @@ export default function ConceptBoard(props: Props) {
 					</Show>
 
 					{/* edges */}
-					<svg class="pointer-events-none absolute inset-0 size-full overflow-visible">
+					<svg class="absolute inset-0 size-full overflow-visible">
 						<defs>
 							<marker
 								id="arrow-closed"
@@ -392,11 +408,25 @@ export default function ConceptBoard(props: Props) {
 										{(g) => {
 											return (
 												<g>
+													{/* fat invisible hit area: a 2px line is impossible to click */}
+													<path
+														d={curvePath(g(), 14)}
+														fill="none"
+														stroke="transparent"
+														stroke-width={16}
+														class="cursor-pointer"
+														style={{ "pointer-events": "stroke" }}
+														onClick={(ev) => {
+															ev.stopPropagation();
+															removeEdge(edge.id);
+														}}
+													/>
 													<path
 														d={curvePath(g(), 14)}
 														fill="none"
 														stroke={colour()}
 														stroke-width={2}
+														style={{ "pointer-events": "none" }}
 														stroke-dasharray={status() === "open" ? "5 4" : undefined}
 														marker-end={status() === "closed" ? "url(#arrow-closed)" : "url(#arrow-open)"}
 													/>
@@ -452,6 +482,7 @@ export default function ConceptBoard(props: Props) {
 										"border border-border bg-card": !isLink(),
 										"ring-2 ring-primary": isPending(),
 										"ring-1 ring-primary/40": hover() === node.id && !isPending(),
+										"ring-2 ring-destructive/60": selected() === node.id,
 									}}
 								>
 									{labelOf(node.id, props.kit)}
@@ -529,14 +560,16 @@ export default function ConceptBoard(props: Props) {
 					</Show>
 
 					<div class="ml-auto flex gap-1">
-						<Show when={hover()}>
-							<button
-								type="button"
-								onClick={() => removeNode(hover()!)}
-								class="border border-destructive/40 px-2 py-0.5 text-[11px] text-destructive"
-							>
-								Remove "{labelOf(hover()!, props.kit)}"
-							</button>
+						<Show when={hover() ?? selected()}>
+							{(target) => (
+								<button
+									type="button"
+									onClick={() => removeNode(target())}
+									class="border border-destructive/40 px-2 py-0.5 text-[11px] text-destructive hover:bg-destructive/5"
+								>
+									Remove "{labelOf(target(), props.kit)}"
+								</button>
+							)}
 						</Show>
 					</div>
 				</div>
