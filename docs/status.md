@@ -15,7 +15,8 @@ Legend: 🟢 built & verified · 🟡 partial / mock · 🔴 not started · ⚪ 
 | API | **ElysiaJS 1.4** | typed route + body validation, tiny footprint |
 | Frontend | **SolidJS 1.9 + Vite 6** | fine-grained reactivity, no VDOM |
 | Styling | **Tailwind v4** | tokens adapted from kitbuild-cf (MIT, see NOTICE) |
-| LLM | Mistral `mistral-medium-latest` via OpenAI-compatible API | drafting only, 45 s timeout |
+| LLM | Mistral API, default `deepseek-v4-1-flash-1017` via OpenAI-compatible endpoint | drafting only, 150 s timeout |
+| Reasoning | effort `max` for reasoning, `low` for JSON drafting (`LLM_JSON_EFFORT`) | max effort spends the whole budget thinking and emits no JSON |
 | Storage (L1) | **localStorage**, versioned keys | no database yet; reload keeps the session |
 
 ## Verified working (2026-11-27, this build)
@@ -80,7 +81,7 @@ Evidence column says *how* it was checked, not that it "should" work.
 - **Scoring integrity is client-carried in L1.** The goal map travels from the browser to `/api/diagnose`, so a learner with devtools can score themselves against an edited map. Acceptable for self-study; L2 must score server-side against a frozen goal map.
 - **One browser, one session.** No accounts, no sharing, no aggregate view.
 - **Report sink is a local JSONL file** (`.reports/`, gitignored). Nothing emails or triages it.
-- `deepseek-v4-1-flash-1017` returns empty content for these JSON tasks (budget spent on reasoning); `mistral-medium-latest` is the default.
+- `deepseek-v4-1-flash-1017` with `reasoning_effort=max` spends the entire completion budget on reasoning and returns no text for these JSON prompts (measured: 16 000 reasoning tokens, 0 characters). JSON drafting therefore runs at `LLM_JSON_EFFORT=low` (~8–10k reasoning tokens, 20–30 s), and `chatJson` degrades from the configured effort once more if a call still truncates.
 
 ## Decision log
 
@@ -99,3 +100,4 @@ Evidence column says *how* it was checked, not that it "should" work.
 | 2026-11-27 | Reference map is drawn as a left-to-right diagram with straight edges; the board also dropped curved edges | curved edges measurably slow path tracing (Xu 2012; Couch 2015; Holten & van Wijk 2009) while straight links with a small arrowhead are read fastest (Okoe & Jianu 2015); hierarchy reads best top-to-bottom/left-to-right with few crossings (Purchase 1997; Ware 2002; Burch 2021 survey) |
 | 2026-11-27 | Extraction gate rejects duplicate concept labels, orphan concepts, duplicate triples, and sentence-length labels | a map is read as propositions; duplicates make two ideas indistinguishable to the scorer, and "sentences in boxes" are the standard novice error (Novak & Cañas 2008) |
 | 2026-11-27 | A rejected draft is repaired automatically: deterministic merge/dedupe, then up to 3 model passes with stage-targeted feedback, then a labelled extractive fallback | the user cannot fix a model's duplicated label, so surfacing that error was a harness bug; the contract now lives in `docs/agent-prd.md` |
+| 2026-11-27 | Default model is `deepseek-v4-1-flash-1017`; JSON drafting uses `LLM_JSON_EFFORT=low` while reasoning stays `max` | measured: max effort spent the whole 16k completion budget on reasoning and emitted 0 characters; low emits the JSON in ~20–30 s |

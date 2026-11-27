@@ -16,7 +16,9 @@ export type LlmConfig = {
 	baseUrl: string;
 	apiKey: string;
 	model: string;
-	reasoningEffort?: "none" | "low" | "high" | "xhigh" | "max";
+	reasoningEffort?: "none" | "low" | "medium" | "high" | "xhigh" | "max";
+	/** Effort for JSON drafting calls; max effort can spend the whole budget thinking. */
+	jsonEffort?: "none" | "low" | "medium" | "high" | "xhigh" | "max";
 };
 
 export function contentToText(content: unknown): string {
@@ -107,36 +109,85 @@ export function parsePropositions(value: unknown, concepts: DraftConcept[]): Dra
 	});
 }
 
+/** Narrow the finish_reason out of a chat-completions reply. */
+function finishReason(value: unknown): string | null {
+	if (!value || typeof value !== "object" || !("choices" in value) || !Array.isArray(value.choices)) {
+		return null;
+	}
+	const first: unknown = value.choices[0];
+	if (!first || typeof first !== "object" || !("finish_reason" in first)) return null;
+	return typeof first.finish_reason === "string" ? first.finish_reason : null;
+}
+
+/** Set once a high-effort call exhausts its budget on reasoning. */
+let reasoningDowngraded = false;
+
 /**
- * One OpenAI-compatible chat call. Returns the assistant text; the caller owns
- * parsing, so a malformed reply is reported next to the prompt that produced it.
+ * One OpenAI-compatible chat call, returning the assistant text.
+ *
+ * Reasoning effort is attempted as configured, then degraded to `low` when the
+ * model spends the entire budget thinking and returns no text. Once that
+ * happens the downgrade sticks for the process, so later calls do not pay the
+ * wasted attempt again.
  */
 async function chatJson(
 	cfg: LlmConfig,
 	prompt: string,
-	opts: { maxTokens?: number; temperature?: number; signal?: AbortSignal } = {},
+	opts: {
+		maxTokens?: number;
+		temperature?: number;
+		signal?: AbortSignal;
+		effort?: LlmConfig["reasoningEffort"];
+	} = {},
 ): Promise<string> {
-	const body: Record<string, unknown> = {
-		model: cfg.model,
-		messages: [{ role: "user", content: prompt }],
-		max_tokens: opts.maxTokens ?? 2000,
-		temperature: opts.temperature ?? 0.2,
-	};
-	if (cfg.reasoningEffort) body.reasoning_effort = cfg.reasoningEffort;
+	// Reasoning tokens come out of the completion budget. At max effort the model
+	// can spend the whole budget thinking and return no text at all (observed on a
+	// 12-proposition relation prompt), so the ladder tries the configured effort
+	// once and then degrades to low instead of failing the build.
+	// JSON drafting calls override the effort (LLM_JSON_EFFORT) precisely because
+	// max effort never reaches the JSON.
+	const configured = reasoningDowngraded ? "low" : (opts.effort ?? cfg.reasoningEffort);
+	const efforts: (LlmConfig["reasoningEffort"] | undefined)[] = configured
+		? configured === "low"
+			? ["low"]
+			: [configured, "low"]
+		: [undefined];
 
-	const res = await fetch(`${cfg.baseUrl.replace(/\/$/, "")}/chat/completions`, {
-		method: "POST",
-		headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
-		body: JSON.stringify(body),
-		signal: opts.signal,
-	});
+	let lastError = "model returned empty content";
 
-	const json: unknown = await res.json().catch(() => null);
-	if (!res.ok) throw new Error(errorMessage(json, res.status));
+	for (const effort of efforts) {
+		const reasoningBudget = effort ? 14000 : 0;
 
-	const raw = completionText(json);
-	if (!raw) throw new Error("model returned empty content (check max_tokens vs reasoning budget)");
-	return raw;
+		const body: Record<string, unknown> = {
+			model: cfg.model,
+			messages: [{ role: "user", content: prompt }],
+			max_tokens: (opts.maxTokens ?? 2000) + reasoningBudget,
+			temperature: opts.temperature ?? 0.2,
+		};
+		if (effort) body.reasoning_effort = effort;
+
+		const res = await fetch(`${cfg.baseUrl.replace(/\/$/, "")}/chat/completions`, {
+			method: "POST",
+			headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+			signal: opts.signal,
+		});
+
+		const json: unknown = await res.json().catch(() => null);
+		if (!res.ok) throw new Error(errorMessage(json, res.status));
+
+		const raw = completionText(json);
+		if (raw) return raw;
+
+		const truncated = finishReason(json) === "length";
+		if (truncated && effort && effort !== "low") reasoningDowngraded = true;
+
+		lastError = truncated
+			? `model spent the whole ${opts.maxTokens ?? 2000}+${reasoningBudget} token budget on reasoning (effort ${effort})`
+			: `model returned empty content (effort ${effort ?? "default"})`;
+	}
+
+	throw new Error(lastError);
 }
 
 /**
@@ -149,13 +200,14 @@ export function llmDrafter(transcript: string, cfg: LlmConfig, signal?: AbortSig
 			maxTokens: 800,
 			temperature: 0,
 			signal,
+			effort: cfg.jsonEffort,
 		});
 		const concepts = parseConcepts(coerceJson(conceptRaw));
 
 		const relationRaw = await chatJson(
 			cfg,
 			buildRelationPrompt(transcript, concepts, feedback.relations),
-			{ maxTokens: 2000, temperature: 0, signal },
+			{ maxTokens: 2000, temperature: 0, signal, effort: cfg.jsonEffort },
 		);
 
 		return { concepts, propositions: parsePropositions(coerceJson(relationRaw), concepts) };
@@ -202,7 +254,7 @@ export async function extractItems(
 				const raw = await chatJson(
 					cfg,
 					buildItemPrompt(transcript, menu.length >= count ? menu : concepts, from, count, attempt > 0, covered),
-					{ maxTokens: 2400, signal },
+					{ maxTokens: 2400, temperature: 0.2, signal, effort: cfg.jsonEffort },
 				);
 				batch = parseItems(coerceJson(raw), from).items;
 			} catch (error) {
@@ -229,9 +281,19 @@ export async function extractItems(
 export function llmConfigFromEnv(): LlmConfig | null {
 	const apiKey = process.env.MISTRAL_API_KEY;
 	if (!apiKey) return null;
+
+	const effort = process.env.LLM_REASONING_EFFORT?.trim().toLowerCase();
+	const jsonEffort = (process.env.LLM_JSON_EFFORT ?? "low").trim().toLowerCase();
+	const isEffort = (value: string): value is NonNullable<LlmConfig["reasoningEffort"]> =>
+		["none", "low", "medium", "high", "xhigh", "max"].includes(value);
+
 	return {
 		baseUrl: process.env.LLM_BASE_URL ?? "https://api.mistral.ai/v1",
 		apiKey,
-		model: process.env.LLM_MODEL ?? "mistral-medium-latest",
+		// Reasoning models spend the completion budget on thinking, so chatJson
+		// reserves a reasoning allowance; effort itself comes from the env.
+		model: process.env.LLM_MODEL ?? "deepseek-v4-1-flash-1017",
+		reasoningEffort: effort && isEffort(effort) ? effort : undefined,
+		jsonEffort: isEffort(jsonEffort) ? jsonEffort : "low",
 	};
 }

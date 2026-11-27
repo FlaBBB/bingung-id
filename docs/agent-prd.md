@@ -92,6 +92,9 @@ loop, or the fallback.
 - Evidence: verbatim 8–25 word span from the transcript; never meta-talk ("di video ini…").
 - Repair block: list the exact problems from the previous attempt; never restate generic advice.
 - Temperature 0 for extraction and relations.
+- Reasoning effort is configurable, but JSON drafting uses `LLM_JSON_EFFORT` (default `low`): at `max` the
+  model can spend the entire completion budget thinking and emit no JSON at all. A truncated call degrades
+  once more inside `chatJson`, so effort never becomes a user-visible failure.
 
 ## 7. Acceptance criteria
 

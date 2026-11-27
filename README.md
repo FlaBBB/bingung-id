@@ -78,7 +78,7 @@ Empty directories carry a `.gitkeep`. Delete it when you add the first real file
 | Frontend | **SolidJS + Vite** (`web/`) |
 | Styling | **Tailwind v4** |
 | DB | PostgreSQL + Prisma — **not wired**; L1 state is localStorage |
-| LLM | Mistral (`mistral-medium-latest`) — **draft only** |
+| LLM | Mistral API, default `deepseek-v4-1-flash-1017` (reasoning; JSON calls at low effort) — **draft only** |
 | ASR | not implemented; the UI says so |
 
 Design tokens are adapted from [kitbuild-cf](https://github.com/elianiva/kitbuild-cf) (MIT) — see `NOTICE`.

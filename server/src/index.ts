@@ -29,9 +29,8 @@ const PORT = Number(process.env.PORT ?? 3101);
 // Policy limit (LLM cost/context), not a parser limit: a full 30-minute lecture
 // transcript lands around 25-35k characters, so 60k leaves room for two of them.
 const MAX_TRANSCRIPT = Number(process.env.MAX_TRANSCRIPT_CHARS ?? 60_000);
-// 3 s is typical for a 29k-character lecture, but one queued upstream response
-// has exceeded 45 s; a demo should not be killed by that outlier.
-const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS ?? 90_000);
+// Covers two drafting stages plus one effort downgrade on a reasoning model.
+const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS ?? 150_000);
 const REPORT_PATH =
 	process.env.REPORT_PATH ?? join(import.meta.dir, "../../.reports/reports.jsonl");
 
