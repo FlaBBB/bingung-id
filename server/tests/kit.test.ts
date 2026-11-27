@@ -147,6 +147,24 @@ describe("kit generation", () => {
 		expect(validateDraft(bad).some((p) => p.includes("near-duplicate"))).toBe(true);
 	});
 
+	test("a verb used twice ships two link cards, one per proposition", () => {
+		const map = draftToMap({
+			concepts: [
+				{ key: "c1", label: "O(1)" },
+				{ key: "c2", label: "O(N)" },
+				{ key: "c3", label: "konstan" },
+			],
+			propositions: [
+				{ concept: "c1", link: "adalah", to: "c3" },
+				{ concept: "c2", link: "adalah", to: "c3" },
+			],
+		});
+		const links = map.nodes.filter((node) => node.type === "link");
+		expect(links).toHaveLength(2);
+		expect(links.map((link) => link.label)).toEqual(["adalah", "adalah"]);
+		expect(buildKit(map).links).toHaveLength(2);
+	});
+
 	test("draftToMap drops a repeated triple", () => {
 		const map = draftToMap({
 			concepts: [

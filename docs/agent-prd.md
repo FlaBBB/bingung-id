@@ -29,9 +29,11 @@ or hiding that a map is machine-made.
 5. **Grounding is non-negotiable.** Every relation must be supported by a verbatim span from the
    transcript, or by both concept labels occurring in it. Unsupported relations are dropped and counted
    (`dropped`).
-6. **The LLM never scores.** Scoring is deterministic (`diagnose`, `scoreTest`). No model call may produce
+6. **A connector card has one input and one output.** The kit ships one link card per proposition, even when
+   the same verb recurs, and the board refuses to reuse a card for a second edge.
+7. **The LLM never scores.** Scoring is deterministic (`diagnose`, `scoreTest`). No model call may produce
    a number a learner sees.
-7. **Two stages, not one.** Concepts first, then relations restricted to those concept keys. Evidence from
+8. **Two stages, not one.** Concepts first, then relations restricted to those concept keys. Evidence from
    the literature: decomposed prompting beats a single end-to-end prompt for concept-map extraction
    (Galletti, Blin & Ilkou, LDK 2025).
 8. **Honesty labels travel with the data.** `basis: "ai_reference"` and the unverified-map disclaimer are

@@ -3,6 +3,7 @@ import {
 	boardToMap,
 	countPropositions,
 	fragmentStatus,
+	linkSideTaken,
 	seedBoard,
 	unusedParts,
 } from "@/lib/board";
@@ -103,6 +104,24 @@ describe("board to map", () => {
 		const unused = unusedParts({ nodes: [{ id: "c1", x: 0, y: 0 }], edges: [] }, kit);
 		expect(unused.concepts.map((concept) => concept.id)).toEqual(["c2"]);
 		expect(unused.links.map((link) => link.id)).toEqual(["l1"]);
+	});
+});
+
+describe("link cards", () => {
+	test("an input is taken once per card", () => {
+		const edges = [{ id: "e1", source: "c1", target: "l1" }];
+		expect(linkSideTaken(edges, kit, "c2", "l1")).toBe("input");
+		expect(linkSideTaken(edges, kit, "c2", "l2")).toBeNull();
+	});
+
+	test("an output is taken once per card", () => {
+		const edges = [{ id: "e1", source: "l1", target: "c2" }];
+		expect(linkSideTaken(edges, kit, "l1", "c1")).toBe("output");
+		expect(linkSideTaken(edges, kit, "l2", "c1")).toBeNull();
+	});
+
+	test("concept to concept is not a link-card question", () => {
+		expect(linkSideTaken([], kit, "c1", "c2")).toBeNull();
 	});
 });
 

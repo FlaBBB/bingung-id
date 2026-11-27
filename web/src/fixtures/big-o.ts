@@ -174,25 +174,40 @@ export const bigO: DemoFixture = {
 			{
 				"id": "l4",
 				"type": "link",
-				"label": "mengecek"
+				"label": "contoh dari"
 			},
 			{
 				"id": "l5",
 				"type": "link",
-				"label": "membuang setengah"
+				"label": "contoh dari"
 			},
 			{
 				"id": "l6",
 				"type": "link",
-				"label": "membutuhkan"
+				"label": "contoh dari"
 			},
 			{
 				"id": "l7",
 				"type": "link",
-				"label": "naik kuadratik terhadap"
+				"label": "mengecek"
 			},
 			{
 				"id": "l8",
+				"type": "link",
+				"label": "membuang setengah"
+			},
+			{
+				"id": "l9",
+				"type": "link",
+				"label": "membutuhkan"
+			},
+			{
+				"id": "l10",
+				"type": "link",
+				"label": "naik kuadratik terhadap"
+			},
+			{
+				"id": "l11",
 				"type": "link",
 				"label": "tetap saat"
 			}
@@ -231,81 +246,81 @@ export const bigO: DemoFixture = {
 			{
 				"id": "e7",
 				"source": "c5",
-				"target": "l3"
+				"target": "l4"
 			},
 			{
 				"id": "e8",
-				"source": "l3",
+				"source": "l4",
 				"target": "c1"
 			},
 			{
 				"id": "e9",
 				"source": "c6",
-				"target": "l3"
+				"target": "l5"
 			},
 			{
 				"id": "e10",
-				"source": "l3",
+				"source": "l5",
 				"target": "c1"
 			},
 			{
 				"id": "e11",
 				"source": "c7",
-				"target": "l3"
+				"target": "l6"
 			},
 			{
 				"id": "e12",
-				"source": "l3",
+				"source": "l6",
 				"target": "c1"
 			},
 			{
 				"id": "e13",
 				"source": "c8",
-				"target": "l4"
+				"target": "l7"
 			},
 			{
 				"id": "e14",
-				"source": "l4",
+				"source": "l7",
 				"target": "c2"
 			},
 			{
 				"id": "e15",
 				"source": "c9",
-				"target": "l5"
+				"target": "l8"
 			},
 			{
 				"id": "e16",
-				"source": "l5",
+				"source": "l8",
 				"target": "c2"
 			},
 			{
 				"id": "e17",
 				"source": "c9",
-				"target": "l6"
+				"target": "l9"
 			},
 			{
 				"id": "e18",
-				"source": "l6",
+				"source": "l9",
 				"target": "c10"
 			},
 			{
 				"id": "e19",
 				"source": "c6",
-				"target": "l7"
+				"target": "l10"
 			},
 			{
 				"id": "e20",
-				"source": "l7",
+				"source": "l10",
 				"target": "c2"
 			},
 			{
 				"id": "e21",
 				"source": "c4",
-				"target": "l8"
+				"target": "l11"
 			},
 			{
 				"id": "e22",
-				"source": "l8",
+				"source": "l11",
 				"target": "c2"
 			}
 		]
@@ -368,22 +383,34 @@ export const bigO: DemoFixture = {
 			},
 			{
 				"id": "l4",
-				"label": "mengecek"
+				"label": "contoh dari"
 			},
 			{
 				"id": "l5",
-				"label": "membuang setengah"
+				"label": "contoh dari"
 			},
 			{
 				"id": "l6",
-				"label": "membutuhkan"
+				"label": "contoh dari"
 			},
 			{
 				"id": "l7",
-				"label": "naik kuadratik terhadap"
+				"label": "mengecek"
 			},
 			{
 				"id": "l8",
+				"label": "membuang setengah"
+			},
+			{
+				"id": "l9",
+				"label": "membutuhkan"
+			},
+			{
+				"id": "l10",
+				"label": "naik kuadratik terhadap"
+			},
+			{
+				"id": "l11",
 				"label": "tetap saat"
 			}
 		]

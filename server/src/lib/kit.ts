@@ -45,7 +45,14 @@ export function composePropositions(map: ConceptMap): Proposition[] {
 	return out;
 }
 
-/** Turn an extractor draft into a graph with deterministic ids. */
+/**
+ * Turn an extractor draft into a graph with deterministic ids.
+ *
+ * One link node per proposition, never one shared connector: Kit-Build parts
+ * are one-input/one-output, so a verb used five times ships five cards. A shared
+ * connector would let a learner build several propositions with one part and
+ * make the assembly ambiguous.
+ */
 export function draftToMap(draft: DraftMap): ConceptMap {
 	const conceptId = new Map<string, string>();
 	draft.concepts.forEach((c, i) => conceptId.set(c.key, `c${i + 1}`));
@@ -57,7 +64,6 @@ export function draftToMap(draft: DraftMap): ConceptMap {
 	}));
 
 	const edges: ConceptMap["edges"] = [];
-	const linkByLabel = new Map<string, string>();
 	const seenTriples = new Set<string>();
 
 	for (const p of draft.propositions) {
@@ -71,12 +77,8 @@ export function draftToMap(draft: DraftMap): ConceptMap {
 		if (seenTriples.has(triple)) continue;
 		seenTriples.add(triple);
 
-		let linkId = linkByLabel.get(linkKey);
-		if (!linkId) {
-			linkId = `l${linkByLabel.size + 1}`;
-			linkByLabel.set(linkKey, linkId);
-			nodes.push({ id: linkId, type: "link", label: p.link.trim() });
-		}
+		const linkId = `l${seenTriples.size}`;
+		nodes.push({ id: linkId, type: "link", label: p.link.trim() });
 		edges.push({ id: `e${edges.length + 1}`, source, target: linkId });
 		edges.push({ id: `e${edges.length + 1}`, source: linkId, target });
 	}

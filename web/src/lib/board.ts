@@ -86,6 +86,29 @@ export function fragmentStatus(
 }
 
 /**
+ * Kit-Build connector cards are one-input, one-output. Reusing one card for two
+ * propositions makes the assembly ambiguous, so the board refuses the second
+ * edge and the kit ships one card per proposition instead.
+ */
+export function linkSideTaken(
+	edges: { id: string; source: string; target: string }[],
+	kit: Kit,
+	source: string,
+	target: string,
+): "input" | "output" | null {
+	const sourceKind = kindOf(source, kit);
+	const targetKind = kindOf(target, kit);
+
+	if (sourceKind === "concept" && targetKind === "link") {
+		return edges.some((edge) => edge.target === target) ? "input" : null;
+	}
+	if (sourceKind === "link" && targetKind === "concept") {
+		return edges.some((edge) => edge.source === source) ? "output" : null;
+	}
+	return null;
+}
+
+/**
  * Convert a board into a ConceptMap. Only nodes the learner placed appear; the
  * learner's own edges are kept verbatim so extra relations survive to diagnosis.
  */

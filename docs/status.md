@@ -33,7 +33,7 @@ Evidence column says *how* it was checked, not that it "should" work.
 | Offline Big O course demo (YouTube transcript + team-written items) | 🟢 | browser run 2026-11-27: 5 items rendered, pre-test scored, board 10 concepts / 8 links, adapted transcript visible; credit link on screen 01 |
 | Screen 01 Source (+ .txt/.md upload) | 🟢 | browser-verified |
 | Screen 02 Pre-test (5 items, confidence per item) | 🟢 | browser-verified |
-| Screen 03 Board (pannable canvas, all parts pre-placed, reference-map toggle, connect, drag, auto-layout, zoom/fit) | 🟢 | browser-verified with real pointer events: pan changes the transform, wheel zoom 86% → 115%, complete triple counts as one proposition; parts cannot be removed; a connection is selected first and only then removed; the reference map opens on demand and marks any attempt made after viewing it |
+| Screen 03 Board (pannable canvas, all parts pre-placed, reference-map toggle, connect, drag, auto-layout, zoom/fit) | 🟢 | browser-verified with real pointer events: pan changes the transform, wheel zoom 86% → 115%, complete triple counts as one proposition; parts cannot be removed; a connector card accepts one input and one output (one card ships per proposition); a connection is selected first and only then removed; the reference map opens on demand and marks any attempt made after viewing it |
 | Screen 03 Attempts (max 3, 1→n delta, ≥80% stop hint) | 🟢 | browser-verified: attempt #1 stored, later attempts blocked at 3 |
 | Screen 04 Post-test (parallel form) | 🟢 | browser-verified |
 | Screen 05 Result (pre/post, map delta, resolved vs persisting misconceptions) | 🟢 | browser-verified: 80% → 100%, 1/1 resolved |

@@ -4,6 +4,7 @@ import {
 	fragmentStatus,
 	kindOf,
 	labelOf,
+	linkSideTaken,
 } from "@/lib/board";
 import { edgeEndpoints, straightPath, type Box } from "@/lib/edges";
 import { layoutBoard } from "@/lib/layout";
@@ -254,7 +255,26 @@ export default function ConceptBoard(props: Props) {
 			return;
 		}
 
+		if (props.board.edges.some((edge) => edge.source === a && edge.target === b)) {
+			setNoticeSafe("Those two are already connected.");
+			return;
+		}
+
 		const reverse = props.board.edges.find((edge) => edge.source === b && edge.target === a);
+		const taken = linkSideTaken(
+			reverse ? props.board.edges.filter((edge) => edge.id !== reverse.id) : props.board.edges,
+			props.kit,
+			a,
+			b,
+		);
+		if (taken) {
+			const card = labelOf(taken === "input" ? b : a, props.kit);
+			setNoticeSafe(
+				`That "${card}" card already has an ${taken}. One card per proposition — use another "${card}".`,
+			);
+			return;
+		}
+
 		if (reverse) {
 			props.onChange({
 				...props.board,
@@ -263,10 +283,6 @@ export default function ConceptBoard(props: Props) {
 				),
 			});
 			setNoticeSafe(`Direction reversed: ${labelOf(a, props.kit)} → ${labelOf(b, props.kit)}.`);
-			return;
-		}
-		if (props.board.edges.some((edge) => edge.source === a && edge.target === b)) {
-			setNoticeSafe("Those two are already connected.");
 			return;
 		}
 

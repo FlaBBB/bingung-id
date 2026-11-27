@@ -117,7 +117,7 @@ export default function WorkspaceScreen() {
 						</div>
 						<div class="flex items-center gap-2">
 							<span class="font-mono text-[11px] text-muted-foreground">
-								{drawn()} propositions drawn
+								{drawn()} proposition{drawn() === 1 ? "" : "s"} drawn
 							</span>
 							<button
 								type="button"
