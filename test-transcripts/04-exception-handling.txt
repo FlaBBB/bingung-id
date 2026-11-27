@@ -1,0 +1,13 @@
+Oke kita bahas exception handling ya. Exception itu kejadian tidak normal yang terjadi waktu
+program jalan, misalnya pembagian dengan nol atau akses array di luar batas. Kalau tidak
+ditangani, exception itu bikin program berhenti tiba-tiba. Nah mekanismenya itu pakai blok
+try-catch. Blok try itu berisi kode yang mungkin melempar exception, sedangkan catch itu
+menangkap exception tersebut dan menjalankan penanganannya. Kalau ada blok finally, itu akan
+selalu dijalankan baik exception terjadi maupun tidak, biasanya untuk menutup file atau
+koneksi database. Nah, throw itu perintah untuk melempar exception secara manual, sedangkan
+throws itu deklarasi di signature method bahwa method tersebut mungkin melempar exception
+tertentu, jadi itu dua hal yang beda ya dan sering ketuker. Checked exception itu exception
+yang wajib ditangani atau dideklarasikan, contohnya IOException, sedangkan unchecked exception
+itu turunan RuntimeException yang tidak wajib ditangani, contohnya NullPointerException.
+Jadi kesimpulannya, exception handling itu untuk menjaga program tetap stabil walaupun terjadi
+kesalahan saat runtime.

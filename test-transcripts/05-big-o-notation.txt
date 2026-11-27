@@ -1,0 +1,27 @@
+Oke, di video ini kita bahas Big O notation. Big O itu cara mengukur seberapa banyak
+tahapan yang dilakukan algoritma untuk memproses N data. Jadi bukan mengukur berapa detik
+kode berjalan, tapi berapa langkah yang dibutuhkan ketika jumlah datanya bertambah. Ada
+empat yang paling sering: O(1), O(N), O(N kuadrat), dan O(log N).
+
+O(1) atau konstan berarti jumlah tahapannya tetap, berapa pun datanya. Bukan berarti harus
+tepat satu langkah—dua atau tiga langkah tetap O(1) asalkan tidak ikut bertambah. Contohnya
+mengambil kamar hotel dari nomor kunci: mau kamarnya 10 atau 1 juta, kita langsung menuju
+nomor itu.
+
+O(N) berarti jumlah tahapannya mengikuti jumlah data. Contohnya mencari nama di tumpukan
+kartu yang acak dengan mengecek satu per satu. Kalau ada 1.000 kartu, maksimal 1.000 kali
+cek; kalau 1 juta kartu, maksimal 1 juta kali cek.
+
+O(N kuadrat) atau kuadratik berarti tahapannya naik kuadratik. Contohnya membandingkan 10
+kartu di tumpukan kiri dengan 10 kartu di kanan: 10 kali 10 sama dengan 100 perbandingan.
+Kalau 1.000 lawan 1.000, jadi 1 juta perbandingan. Ini yang harus dihindari kalau datanya
+banyak.
+
+O(log N) atau logaritmik berarti setiap langkah kita membuang setengah data yang tersisa.
+Syaratnya data sudah terurut. Contohnya binary search: cari di tengah, kalau yang dicari
+lebih kecil ambil bagian kiri, kalau lebih besar ambil bagian kanan, ulangi sampai ketemu.
+Untuk 1 juta data terurut, binary search hanya butuh sekitar 20 kali cek.
+
+Sebagai perbandingan, untuk 1 juta data: O(1) sekitar 1 langkah, O(log N) sekitar 20
+langkah, O(N) 1 juta langkah, dan O(N kuadrat) 1 triliun langkah. Makanya sebelum menulis
+kode, tanya: kalau datanya sudah jutaan, apakah kode ini masih aman?

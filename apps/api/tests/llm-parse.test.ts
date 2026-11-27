@@ -1,0 +1,88 @@
+import { describe, expect, test } from "bun:test";
+import { coerceJson, contentToText, parseConcepts, parsePropositions } from "@/lib/llm.ts";
+
+/**
+ * The model envelope is the most brittle part of the pipeline: content can be a
+ * string, a parts array (reasoning models) or null, and the JSON can arrive
+ * inside a fence with prose around it.
+ */
+describe("completion content", () => {
+	test("keeps a plain string", () => {
+		expect(contentToText("hello")).toBe("hello");
+	});
+
+	test("keeps only text parts from a reasoning model", () => {
+		const parts = [
+			{ type: "thinking", thinking: "should be dropped" },
+			{ type: "text", text: '{"a":1}' },
+		];
+		expect(contentToText(parts)).toBe('{"a":1}');
+	});
+
+	test("returns empty for null and for junk parts", () => {
+		expect(contentToText(null)).toBe("");
+		expect(contentToText([{ type: "text" }, 42, null])).toBe("");
+	});
+});
+
+describe("json coercion", () => {
+	test("unwraps a fenced reply", () => {
+		expect(coerceJson('```json\n{"items":[]}\n```')).toEqual({ items: [] });
+	});
+
+	test("ignores prose around the object", () => {
+		expect(coerceJson('Sure! Here it is:\n{"ok":true}\nHope that helps.')).toEqual({ ok: true });
+	});
+
+	test("throws when there is no object", () => {
+		expect(() => coerceJson("no json here")).toThrow(/no JSON object/);
+	});
+});
+
+describe("concept stage", () => {
+	test("falls back to positional keys when the model omits them", () => {
+		const concepts = parseConcepts({
+			concepts: [{ label: "inheritance" }, { label: "reuse" }],
+		});
+		expect(concepts.map((concept) => concept.key)).toEqual(["c1", "c2"]);
+	});
+
+	test("rejects a concept without a label", () => {
+		expect(() => parseConcepts({ concepts: [{ key: "c1" }] })).toThrow(/has no label/);
+	});
+
+	test("rejects a reply that lost the array", () => {
+		expect(() => parseConcepts({ propositions: [] })).toThrow(/missing concepts\[\]/);
+	});
+});
+
+describe("relation stage", () => {
+	const concepts = [
+		{ key: "c1", label: "inheritance" },
+		{ key: "c2", label: "reuse" },
+	];
+
+	test("keeps the verbatim evidence span", () => {
+		const propositions = parsePropositions(
+			{
+				propositions: [
+					{ concept: "c1", link: "bertujuan", to: "c2", evidence: "Tujuan inheritance sebenarnya untuk reuse kode." },
+				],
+			},
+			concepts,
+		);
+		expect(propositions[0]!.evidence).toContain("reuse kode");
+	});
+
+	test("a proposition outside the extracted concepts is a hard error", () => {
+		expect(() =>
+			parsePropositions({ propositions: [{ concept: "c1", link: "x", to: "c9" }] }, concepts),
+		).toThrow(/outside the extracted set/);
+	});
+
+	test("a proposition without a link is rejected", () => {
+		expect(() =>
+			parsePropositions({ propositions: [{ concept: "c1", link: " ", to: "c2" }] }, concepts),
+		).toThrow(/has no link/);
+	});
+});

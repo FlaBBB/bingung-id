@@ -1,0 +1,12 @@
+Topik hari ini normalisasi basis data. Jadi normalisasi itu proses memecah tabel supaya
+mengurangi redundansi data dan mencegah anomali. Ada beberapa bentuk normal, yang paling
+sering dipakai 1NF, 2NF, dan 3NF. Bentuk normal pertama atau 1NF itu syaratnya setiap kolom
+harus bernilai atomik, artinya tidak boleh ada nilai jamak dalam satu sel, misalnya kolom nomor
+telepon yang isinya dua nomor sekaligus. Bentuk normal kedua atau 2NF itu syaratnya sudah 1NF
+dan tidak ada ketergantungan parsial, jadi atribut non-kunci harus bergantung penuh pada
+primary key, bukan cuma sebagian dari composite key. Bentuk normal ketiga atau 3NF itu sudah
+2NF dan tidak ada ketergantungan transitif, jadi atribut non-kunci tidak boleh bergantung pada
+atribut non-kunci lain. Nah, primary key itu kolom yang unik mengidentifikasi setiap baris,
+sedangkan foreign key itu kolom yang merujuk ke primary key di tabel lain, dan foreign key inilah
+yang menjaga integritas relasional. Kesalahan yang sering terjadi itu orang langsung loncat ke
+3NF padahal 1NF-nya belum beres, jadi ya hasilnya tetap ada anomali.

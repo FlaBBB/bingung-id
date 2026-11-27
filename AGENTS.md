@@ -1,6 +1,6 @@
 # Agent notes
 
-Stack: Bun workspaces monorepo. `apps/api` is Elysia on Bun; `apps/web` is a SolidJS 1.9 SPA on Vite with Tailwind v4. See README "Tech stack" and "Getting started".
+Stack: Bun workspaces monorepo. `apps/api` is Elysia on Bun; `apps/web` is a SolidJS 1.9 SPA on Vite with Tailwind v4, serving the landing page at `/` and the prototype at `/app` (`apps/web/src/app`, `@/…` imports). Prototype API routes live in `apps/api/src/routes/prototype.ts`. Read `docs/agent-prd.md` before touching extraction or prompts. See README "Tech stack" and "Getting started".
 
 - Package manager and runtime: Bun (`packageManager` in the root `package.json`). Use `bun install` / `bun run <script>`; never add npm/pnpm/yarn lockfiles.
 - Checks CI runs: `bun run lint && bun run typecheck && bun run build`.

@@ -12,7 +12,10 @@
     "build": "bun run --filter @bingung/web build && bun run --filter @bingung/api build",
     "start": "bun apps/api/dist/server.js",
     "lint": "eslint .",
-    "typecheck": "bun run --filter '@bingung/*' typecheck"
+    "typecheck": "bun run --filter '@bingung/*' typecheck",
+    "test": "bun run --filter '@bingung/*' test",
+    "fixture": "bun scripts/gen-fixture.ts",
+    "eval:maps": "bun scripts/eval-maps.ts"
   },
   "devDependencies": {
     "eslint": "^9",

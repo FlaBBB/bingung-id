@@ -1,0 +1,45 @@
+# Files
+
+## Third-party design tokens
+
+`apps/web/src/app/styles.css` (the prototype at `/app`) and its UI primitives are adapted from:
+
+**kitbuild-cf** — https://github.com/elianiva/kitbuild-cf
+MIT License, Copyright (c) 2026 elianiva
+
+Adapted in this project: the colour palette (crimson primary, `oklch` values), radius 0,
+the diagnosis edge palette (`--edge-correct` / `--edge-excessive` / `--edge-missing`), and
+the type scale. The components were rewritten for SolidJS; no React component code was
+copied.
+
+## Method
+
+The Kit-Build method (kit generation and map diagnosis) is not code borrowed from
+kitbuild-cf. It is implemented from the published research:
+
+- Hirashima, T., Yamasaki, K., Fukuda, M., Funaoi, H. (2015). Kit-Build concept map.
+  https://telrp.springeropen.com/articles/10.1186/s41039-015-0018-9
+
+See `docs/references.md` in the repository root for the full list.
+
+## Third-party libraries
+
+- **dagre** — MIT, https://github.com/dagrejs/dagre
+  Graph auto-layout used by the board. Same library and same parameters
+  (rankdir LR, nodesep 40, ranksep 60) as kitbuild-cf, so the automatic layout
+  reads the same way.
+
+- **@xyflow/react** — NOT used. kitbuild-cf's canvas and node components are
+  React-only and cannot run in this SolidJS frontend, so the board interaction
+  (place, connect, refuse invalid links, zoom, fit) was written from scratch for
+  Solid. The interaction pattern follows kitbuild-cf; no component code was copied.
+
+## Course material
+
+- **“Pengenalan Big O Notation untuk Pemula”** — Programmer Zaman Now, YouTube
+  https://www.youtube.com/watch?v=Sk-R6PDwP-0
+  The Big O offline demo transcript (`test-transcripts/05-big-o-notation.txt`,
+  `scripts/fixtures/big-o-source.json`) is condensed from the video's Indonesian
+  auto-captions; wording was tightened and examples kept. The concept map and the
+  five pre/post items are original work written by this team. The video itself is
+  not bundled or redistributed.

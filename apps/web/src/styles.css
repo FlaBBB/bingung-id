@@ -1,4 +1,6 @@
+/* Landing stylesheet; the prototype under src/app has its own (src/app/styles.css). */
 @import "tailwindcss";
+@source not "./app";
 
 /* Self-hosted variable fonts from @fontsource-variable (imported in main.tsx). */
 @theme {

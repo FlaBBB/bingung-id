@@ -1,6 +1,6 @@
 # Used on the VPS (~/bingung-id). deploy.sh copies this file out of the image on every
 # deploy, so edit it here, never on the server.
-# No database yet: add the Postgres service together with prisma/schema.prisma.
+# No database yet: add the Postgres service together with the Drizzle schema (apps/api/src/lib/db).
 name: bingung-id
 services:
   app:
@@ -16,3 +16,9 @@ services:
       retries: 12
       start_period: 10s
     mem_limit: 256m
+    volumes:
+      # "Report a wrong map" JSONL survives redeploys.
+      - reports:/app/.reports
+
+volumes:
+  reports:

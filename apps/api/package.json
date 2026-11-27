@@ -9,7 +9,8 @@
   "scripts": {
     "dev": "cd ../.. && bun --watch apps/api/src/index.ts",
     "build": "bun build src/index.ts --target bun --minify --outfile dist/server.js",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
   },
   "dependencies": {
     "elysia": "^1.4.32"

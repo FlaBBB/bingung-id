@@ -12,11 +12,13 @@ RUN bun run build
 # Runtime ships only the two build outputs: no node_modules, no sources.
 FROM oven/bun:1.4.5-alpine AS runtime
 WORKDIR /app
-ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0
+ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0 REPORT_PATH=/app/.reports/reports.jsonl
 COPY --from=build --chown=bun:bun /app/apps/api/dist ./apps/api/dist
 COPY --from=build --chown=bun:bun /app/apps/web/dist ./apps/web/dist
 # deploy.sh on the VPS copies this file out of the image, so compose changes ship with the code.
 COPY deploy/docker-compose.prod.yml ./deploy/docker-compose.prod.yml
+# "Report a wrong map" sink: the only path the app user may write (mounted as a volume in prod).
+RUN mkdir -p /app/.reports && chown bun:bun /app/.reports
 USER bun
 EXPOSE 3000
 CMD ["bun", "apps/api/dist/server.js"]

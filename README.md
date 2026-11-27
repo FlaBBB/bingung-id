@@ -11,18 +11,29 @@ Team: **Paguyuban Lara Ati** — Naufal Ardian, Aqsa Herry Prastyo, Fikri Muhamm
 
 | Layer | Scope | Status |
 |---|---|---|
-| **L1 — Core flow (MVP)** | record/upload → AI draft map + questions → structure check → targeted feedback → post-test → personal result | 🔴 not started — scope frozen, see `docs/scope-l1.md` |
-| **L2 — Class** | teacher creates class → join code → review & approve map/questions → class topic map | 🔴 not started — see `docs/scope-l2.md` |
-| **L3 — Expansion** | practice mode, peer suggestion, cross-session history | ⚪ out of scope for now |
+| **Prototype** | source → pre-test → board → post-test → result, five screens | 🟡 see `docs/status.md` |
+| **L1 — Core flow** | text → AI map + items → confidence-rated pre-test → rebuild → feedback → post-test → personal result | 🟡 runs end to end at `/app` (live drafting needs `LLM_API_KEY`; open audit findings); ASR missing |
+| **L2 — Class** | class + join code → lecturer approves map/items → class topic map | 🔴 not started — see `docs/scope-l2.md` |
+| **L3 — Expansion** | practice mode, peer suggestions, cross-session history | ⚪ out of scope |
 
-Nothing here is built yet. This repo currently contains **structure + plan + the landing page** (Solid SPA served by an Elysia server with `/api/health`, CI/CD) — see `docs/status.md`.
-Do not describe any screen in this repo as "working" until it exists and is listed there.
+What works today, at `/app`: paste a lecture transcript (or load the offline demo) → the map and kit are generated →
+five pre-test items with a confidence rating → rebuild the map on a pannable canvas where every part is already
+placed → the server reports matched / missing / excessive → parallel post-test → a result that separates
+resolved misconceptions from persisting ones. The landing page is at `/`.
+What does **not** work: audio transcription, label editing, persistence beyond the browser, and every L2 feature.
+`docs/status.md` is the authority — do not describe anything as working that isn't listed there.
+Before changing extraction, prompts, or ingestion, read `docs/agent-prd.md`: it is the harness contract
+(no user-facing model failures, deterministic repair before model repair, bounded loop, labelled fallback).
 
 ---
 
 ## What the product does (one paragraph)
 
-A lecturer's explanation (recording) or uploaded material becomes a concept map via an LLM. That same map is used twice: once as study material, once as a diagnostic instrument. Students reassemble the map from a kit of parts; the system compares their map against the reference and flags *missing* and *excessive* propositions. Combined with multiple-choice tests scored with a per-answer confidence rating, every answer falls into one of four cells — and only one of them (**wrong + confident**) is treated as a misconception. AI never grades students; it only drafts.
+A lecturer's explanation becomes a concept map via an LLM. That same map is used twice: once as study material,
+once as a diagnostic instrument. Students reassemble the map from a kit of parts; the system compares their map
+against the reference and flags *missing* and *excessive* propositions. Multiple-choice items are scored with a
+per-answer confidence rating, so every answer falls into one of four cells — and only one of them
+(**wrong + confident**) is treated as a misconception. AI never grades students; it only drafts.
 
 Full flow, metrics and risk table: `docs/plan.md`.
 
@@ -34,32 +45,33 @@ Full flow, metrics and risk table: `docs/plan.md`.
 bingung-id/                  # Bun workspaces monorepo
 ├── apps/
 │   ├── api/                 # @bingung/api — Elysia on Bun
-│   │   └── src/
-│   │       ├── index.ts     # app: /api/* routes + static web (exports type App for Eden)
-│   │       ├── web.ts       # serves apps/web/dist with SPA fallback
-│   │       ├── routes/      # route groups — see docs/api-contract.md
-│   │       ├── lib/
-│   │       │   ├── scoring/      # map score, 4-cell classification, iter 1→2 delta
-│   │       │   ├── kit/          # kit generation from reference map
-│   │       │   ├── ai/           # LLM adapters (draft only — never scoring)
-│   │       │   ├── db/           # Drizzle schema & queries (PostgreSQL)
-│   │       │   ├── schema/       # request/response validators
-│   │       │   └── integrations/ # ASR, storage
-│   │       └── types/
+│   │   ├── src/
+│   │   │   ├── index.ts     # app: mounts route groups + static web (exports type App for Eden)
+│   │   │   ├── web.ts       # serves apps/web/dist with SPA fallback
+│   │   │   ├── routes/
+│   │   │   │   └── prototype.ts  # health, extract, items, score/test, diagnose, report
+│   │   │   ├── lib/         # kit.ts, diagnosis.ts, draft.ts, items.ts, llm.ts, prompt.ts, limits.ts, guards.ts, types.ts
+│   │   │   │   ├── db/           # Drizzle schema & queries (PostgreSQL) — not wired yet
+│   │   │   │   └── integrations/ # ASR, storage — not wired yet
+│   │   │   └── types/
+│   │   └── tests/           # bun test (kit, draft, items, limits, model-envelope parsing)
 │   └── web/                 # @bingung/web — SolidJS 1.9 + Vite + Tailwind v4
 │       ├── index.html       # meta/OG tags (SPA)
-│       ├── preview.html     # dev-only single-section preview (?only=<Section>)
+│       ├── preview.html     # dev-only single-section preview of the landing (?only=<Section>)
 │       ├── public/          # icon.svg, og-image.png, brand/, media/ (video + interview photos)
 │       └── src/
-│           ├── components/
-│           │   ├── landing/ # landing page sections, motion primitives, content.ts
-│           │   ├── peta/    # graph canvas, drag-drop kit, proposition diff
-│           │   ├── kuis/    # MC question + confidence rating
-│           │   ├── ui/      # primitives
-│           │   └── layout/
-│           └── routes/      # masuk, daftar (L1 accounts) · sesi, hasil, peta (L1) · kelas (L2)
-├── docs/                    # plan, scope, data model, status — read these first
-├── scripts/                 # seed, migration helpers
+│           ├── main.tsx     # picks the entry from the URL: /app → prototype, else landing
+│           ├── landing.tsx, App.tsx, styles.css
+│           ├── components/landing/  # landing sections, motion primitives, content.ts
+│           └── app/         # the prototype (`@/…` imports): App.tsx five-step shell, components/,
+│                            # fixtures/ (generated offline demos), lib/ (+ *.test.ts), styles.css
+├── docs/                    # plan, scope, data model, API contract, harness PRD, status — read these first
+├── scripts/
+│   ├── gen-fixture.ts       # regenerates apps/web/src/app/fixtures/*.ts offline demos
+│   ├── eval-maps.ts         # live map-quality eval (needs LLM_API_KEY)
+│   ├── test-scenarios.sh    # manual smoke scenarios against a running dev server
+│   └── fixtures/            # demo-source.json (OOP), big-o-source.json (YouTube course)
+├── test-transcripts/        # lecture transcripts used by the eval and smoke tests
 ├── tests/{unit,e2e}/
 ├── deploy/                  # VPS: deploy.sh (forced-command target), docker-compose.prod.yml
 └── .github/workflows/       # CI (lint, typecheck, build) + deploy on push to main
@@ -74,14 +86,14 @@ Empty directories carry a `.gitkeep`. Delete it when you add the first real file
 | Layer | Choice |
 |---|---|
 | Runtime / package manager | Bun (version pinned in root `package.json` `packageManager`) |
-| Backend | Elysia (`apps/api`). When the web app makes its first API call, add `@elysiajs/eden` and use Eden Treaty with `import type { App } from "@bingung/api"` for end-to-end types |
-| Frontend | SolidJS 1.9 SPA on Vite (`apps/web`) |
-| Styling | Tailwind CSS v4 via `@tailwindcss/vite`, configured in `apps/web/src/styles.css` (no `tailwind.config`) |
+| Backend | Elysia (`apps/api`). When the web app adopts typed calls, add `@elysiajs/eden` and use Eden Treaty with `import type { App } from "@bingung/api"` |
+| Frontend | SolidJS 1.9 SPA on Vite (`apps/web`): landing at `/`, prototype at `/app` |
+| Styling | Tailwind CSS v4 via `@tailwindcss/vite`; landing theme in `apps/web/src/styles.css`, prototype theme (adapted from [kitbuild-cf](https://github.com/elianiva/kitbuild-cf), MIT — see `NOTICE`) in `apps/web/src/app/styles.css` |
 | Animation | `motion` (vanilla API) wrapped in small Solid primitives in `apps/web/src/components/landing/motion/` |
-| DB | PostgreSQL + Drizzle ORM (not added yet) |
-| Map UI | a Solid graph library (TBD) |
-| LLM | Gemini or equivalent — **draft only** |
-| ASR | Whisper or hosted ASR, with manual-text fallback |
+| Map UI | own board (`apps/web/src/app/components/ConceptBoard.tsx`) with dagre auto-layout |
+| DB | PostgreSQL + Drizzle ORM — **not wired**; L1 state is localStorage |
+| LLM | InferHub (OpenAI-compatible), model `cb/deepseek-v4.1-flash`; JSON calls at low reasoning effort — **draft only** |
+| ASR | not implemented; the UI says so |
 
 In production one Bun process (`apps/api/dist/server.js`) serves `/api/*` and the built web app.
 
@@ -91,14 +103,25 @@ In production one Bun process (`apps/api/dist/server.js`) serves `/api/*` and th
 
 ```bash
 bun install
+cp .env.example .env.local   # fill LLM_API_KEY to draft live; without it /app runs the offline demos
 bun run dev          # Elysia on :3000 (watch) + Vite on :5173, which proxies /api to Elysia
-bun run lint && bun run typecheck && bun run build   # same checks CI runs
+bun run lint && bun run typecheck && bun run test && bun run build   # what CI runs (+ tests)
 bun run start        # serve the production build on :3000
 ```
 
+Open http://localhost:5173 (landing) or http://localhost:5173/app (prototype).
 Working on one landing section? `http://localhost:5173/preview.html?only=Demo` renders just that file.
 
-`.env.example` lists the variables planned for later features; copy it to `.env.local` at the repo root (both apps read it). Nothing reads them yet.
+**No API key?** Step 01 of `/app` has two offline demos: **Load offline demo** (OOP inheritance) and **Load Big O
+course** (transcript adapted from a YouTube course, credit shown on the screen). Each loads a stored extraction plus
+a hand-written five-item set, labelled as such in the UI, so the whole flow runs with no network.
+
+Other scripts:
+
+```bash
+bun run fixture     # regenerate the offline demos after editing scripts/fixtures/*.json
+bun run eval:maps   # live map-quality eval over test-transcripts/ (needs LLM_API_KEY)
+```
 
 ---
 
@@ -112,7 +135,8 @@ Every push to `main` runs `.github/workflows/deploy.yml`:
 On the VPS (`~/bingung-id`), the CI key in `~/.ssh/authorized_keys` is bound to `deploy.sh` with a forced command, so it can only run `load` and `up <sha>`. `up` copies `deploy/docker-compose.prod.yml` out of the image, starts the container on `127.0.0.1:3110`, waits for the `/api/health` healthcheck, and rolls back to the previous tag if it fails. Caddy serves it at **https://bingung-id.noopal.my.id**.
 
 - Repo secrets: `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`, `DEPLOY_HOST`, `DEPLOY_USER`.
-- Runtime secrets go in `~/bingung-id/.env` on the VPS (read through `env_file`), never in the repo.
+- Runtime secrets go in `~/bingung-id/.env` on the VPS (read through `env_file`), never in the repo. `LLM_API_KEY` there turns on live drafting at `/app`; leave it unset until the LLM routes are rate-limited (see the audit notes in the PR).
+- "Report a wrong map" lines go to the `reports` volume (`/app/.reports/reports.jsonl`).
 - `deploy/deploy.sh` is not updated by CI. After changing it, copy it by hand: `scp deploy/deploy.sh nopal:bingung-id/deploy.sh`.
 - There is no database container yet. Add Postgres to `docker-compose.prod.yml` together with the Drizzle schema in `apps/api/src/lib/db/`.
 
@@ -120,17 +144,22 @@ On the VPS (`~/bingung-id`), the CI key in `~/.ssh/authorized_keys` is bound to 
 
 ## Ground rules for contributors
 
-- **Every number shown in the UI must trace to a stored record.** No invented percentages, no fake "87% of students agree" copy.
-- Anything simulated, mocked, or not-yet-built is **labelled as such in the UI** — STACK 2026 disqualifies fabricated evidence.
-- In L1 the reference map is AI-generated and unverified, so scores say *"similarity to AI reference"*, never "correct/incorrect", and the map shows the banner *"reference map not verified by a lecturer"*.
+- **Every number shown in the UI must trace to a stored record.** No invented percentages, no fake
+  "87% of students agree" copy.
+- Anything simulated, mocked, or not-yet-built is **labelled as such in the UI** — STACK 2026 disqualifies
+  fabricated evidence.
+- In L1 the reference map is AI-generated and unverified, so scores say *"similarity to AI reference"*, never
+  "correct/incorrect", and the map shows the API's "reference map not verified by a lecturer" disclaimer.
 - Students can edit **labels only**, never the structure of the reference map.
-- Normalized gain is **L2 only**. L1 reports map-score delta iteration 1 → 2 instead.
+- Normalized gain is **L2 only**. L1 reports the map-score delta iteration 1 → n instead.
+- The LLM drafts. It never scores: `/api/score/test` and `/api/diagnose` are deterministic.
 
 ---
 
 ## AI assistance disclosure
 
-Required by the competition (`General Competition Rules`, AI Usage). Fill this in truthfully as the code is written — do not pre-fill with tools we "might" use.
+Required by the competition (`General Competition Rules`, AI Usage). Fill this in truthfully as the code is
+written — do not pre-fill with tools we "might" use.
 
 | Tool | Role | Scope |
 |---|---|---|
@@ -141,5 +170,10 @@ Required by the competition (`General Competition Rules`, AI Usage). Fill this i
 ## Licence / attribution
 
 Third-party libraries, datasets and APIs used must be listed here with their licence before submission.
+
+The Big O offline demo's transcript is adapted from **“Pengenalan Big O Notation untuk Pemula”** by
+**Programmer Zaman Now** (YouTube, <https://www.youtube.com/watch?v=Sk-R6PDwP-0>). The transcript is
+condensed from the video's auto-captions; the concept map and five test items were written by the team
+for this prototype. See `NOTICE`.
 
 References: Hirashima et al. (2015) Kit-Build; Khudhur et al. (2023); Hake (1998); Tew & Guzdial (2011) FCS1 — full list in `docs/references.md`.
