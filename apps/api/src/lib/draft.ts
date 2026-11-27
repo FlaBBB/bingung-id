@@ -1,4 +1,5 @@
 import { normaliseDraft, pruneUngrounded, validateDraft } from "@/lib/kit.ts";
+import { qualityProblems } from "@/lib/quality.ts";
 import type { DraftMap, DraftProposition } from "@/lib/types.ts";
 
 /**
@@ -14,6 +15,20 @@ import type { DraftMap, DraftProposition } from "@/lib/types.ts";
 export type DraftFeedback = { concepts: string[]; relations: string[] };
 
 export type Drafter = (feedback: DraftFeedback) => Promise<DraftMap>;
+
+/**
+ * The model answered, but the answer is unusable (no JSON, missing fields, a proposition
+ * between concepts that were never extracted). Unlike a network or upstream failure this is
+ * repairable: the loop sends the message back to the stage that produced it.
+ */
+export class DraftReplyError extends Error {
+	readonly stage: "concepts" | "relations";
+	constructor(stage: "concepts" | "relations", message: string) {
+		super(message);
+		this.name = "DraftReplyError";
+		this.stage = stage;
+	}
+}
 
 export type DraftResult = {
 	draft: DraftMap;
@@ -120,26 +135,53 @@ export function fallbackDraft(transcript: string): DraftMap {
 	return normaliseDraft(draft);
 }
 
+/**
+ * Up to MAX_DRAFT_ATTEMPTS model passes. Each pass is repaired deterministically, then
+ * judged by the basic gate (validateDraft: the map must be buildable) and by the quality
+ * rubric (qualityProblems: docs/research/concept-map-quality.md §4.1). Failures go back to
+ * the failing stage as feedback.
+ *
+ * When no pass meets the rubric, the best buildable model draft (fewest rubric failures)
+ * is returned with its problems listed, because a slightly flawed lecture map is far more
+ * useful than the extractive fallback. The extractive fallback is only used when no pass
+ * produced a buildable map at all.
+ */
 export async function draftWithRepair(transcript: string, drafter: Drafter): Promise<DraftResult> {
 	let feedback: DraftFeedback = { concepts: [], relations: [] };
-	let draft: DraftMap = { concepts: [], propositions: [] };
-	let dropped: string[] = [];
-	let problems: string[] = [];
+	let best: { draft: DraftMap; dropped: string[]; problems: string[] } | null = null;
+	let lastProblems: string[] = [];
+	let lastDropped: string[] = [];
 
 	for (let attempt = 1; attempt <= MAX_DRAFT_ATTEMPTS; attempt += 1) {
-		const raw = await drafter(feedback);
+		let raw: DraftMap;
+		try {
+			raw = await drafter(feedback);
+		} catch (error) {
+			if (!(error instanceof DraftReplyError)) throw error;
+			const problem = `${error.stage === "concepts" ? "concept" : "proposition"} reply unusable: ${error.message}`;
+			lastProblems = [problem];
+			feedback = error.stage === "concepts" ? { concepts: [problem], relations: [] } : { concepts: [], relations: [problem] };
+			continue;
+		}
 		const grounded = pruneUngrounded(normaliseDraft(raw), transcript);
-		draft = grounded.draft;
-		dropped = grounded.dropped;
-		problems = validateDraft(draft);
-		if (problems.length === 0) return { draft, dropped, problems, attempts: attempt, fallback: false };
+		const basic = validateDraft(grounded.draft);
+		const problems = [...basic, ...qualityProblems(grounded.draft, transcript)];
+		if (problems.length === 0) {
+			return { draft: grounded.draft, dropped: grounded.dropped, problems, attempts: attempt, fallback: false };
+		}
+		if (basic.length === 0 && (!best || problems.length < best.problems.length)) {
+			best = { draft: grounded.draft, dropped: grounded.dropped, problems };
+		}
+		lastProblems = problems;
+		lastDropped = grounded.dropped;
 		feedback = classifyProblems(problems);
 	}
 
+	if (best) return { ...best, attempts: MAX_DRAFT_ATTEMPTS, fallback: false };
 	return {
 		draft: fallbackDraft(transcript),
-		dropped,
-		problems,
+		dropped: lastDropped,
+		problems: lastProblems,
 		attempts: MAX_DRAFT_ATTEMPTS,
 		fallback: true,
 	};

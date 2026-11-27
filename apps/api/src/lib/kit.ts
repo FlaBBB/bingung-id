@@ -119,11 +119,35 @@ export function pruneUngrounded(
 
 	const used = new Set(propositions.flatMap((proposition) => [proposition.concept, proposition.to]));
 	return {
-		draft: { concepts: draft.concepts.filter((concept) => used.has(concept.key)), propositions },
+		draft: {
+			concepts: draft.concepts.filter((concept) => used.has(concept.key)),
+			propositions,
+			...(draft.root && used.has(draft.root) ? { root: draft.root } : {}),
+			...(draft.focusQuestion ? { focusQuestion: draft.focusQuestion } : {}),
+		},
 		dropped,
 	};
 }
-const normaliseLabel = (label: string) => label.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/**
+ * Words that name the kind of thing rather than the thing: "Big O notation" is the same idea as
+ * "Big O". Any other extra word makes a different concept ("exception handling" is not
+ * "exception", "linear search" is not "search").
+ */
+const GENERIC_WORDS: Record<string, true> = {
+	notation: true,
+	notasi: true,
+	konsep: true,
+	concept: true,
+	istilah: true,
+	term: true,
+};
+const normaliseLabel = (label: string) =>
+	label
+		.toLowerCase()
+		.split(/[^\p{L}\p{N}]+/u)
+		.filter((word) => word !== "" && !Object.hasOwn(GENERIC_WORDS, word))
+		.join("");
 
 /**
  * Repair what can be repaired without the model: the same idea labelled twice,
@@ -140,12 +164,7 @@ export function normaliseDraft(draft: DraftMap): DraftMap {
 		const label = concept.label.trim();
 		if (!label) continue;
 		const normalised = normaliseLabel(label);
-		const twin = kept.find((candidate) => {
-			const other = normaliseLabel(candidate.label);
-			if (other === normalised) return true;
-			if (other.length < 4 || normalised.length < 4) return false;
-			return other.includes(normalised) || normalised.includes(other);
-		});
+		const twin = kept.find((candidate) => normaliseLabel(candidate.label) === normalised);
 		if (twin) {
 			keyMap.set(concept.key, twin.key);
 		} else {
@@ -169,7 +188,13 @@ export function normaliseDraft(draft: DraftMap): DraftMap {
 	}
 
 	const used = new Set(propositions.flatMap((proposition) => [proposition.concept, proposition.to]));
-	return { concepts: kept.filter((concept) => used.has(concept.key)), propositions };
+	const root = draft.root ? keyMap.get(draft.root) : undefined;
+	return {
+		concepts: kept.filter((concept) => used.has(concept.key)),
+		propositions,
+		...(root && used.has(root) ? { root } : {}),
+		...(draft.focusQuestion ? { focusQuestion: draft.focusQuestion } : {}),
+	};
 }
 
 /** Quality gate. Returns problems that block freezing a draft into a map. */

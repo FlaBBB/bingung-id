@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	classifyProblems,
+	DraftReplyError,
 	draftWithRepair,
 	fallbackDraft,
 	type Drafter,
@@ -10,30 +11,52 @@ import { normaliseDraft } from "@/lib/kit.ts";
 import type { DraftMap } from "@/lib/types.ts";
 
 const transcript =
-	"Big O dan Big O notation dipakai untuk mengukur tahapan. Tujuan inheritance untuk reuse kode. Subclass mewarisi atribut dan method dari superclass.";
+	"Big O dan Big O notation dipakai untuk mengukur tahapan. Inheritance membuat subclass mewarisi atribut dan method dari superclass. Tujuan inheritance adalah reuse kode. Overriding terjadi ketika subclass menulis ulang method dari superclass. Overloading terjadi dalam satu class dengan parameter berbeda, jadi overloading berbeda dari overriding.";
 
+/** A small map that meets the quality rubric (docs/research/concept-map-quality.md §4.1). */
 function fullDraft(invented = false): DraftMap {
 	const propositions: DraftMap["propositions"] = [
-		{ concept: "c1", link: "bertujuan", to: "c2" },
-		{ concept: "c2", link: "mewarisi", to: "c3" },
-		{ concept: "c3", link: "berkaitan dengan", to: "c1" },
+		{ concept: "c1", link: "bertujuan untuk", to: "c2" },
+		{ concept: "c1", link: "membuat", to: "c3" },
+		{ concept: "c3", link: "mewarisi method dari", to: "c4" },
+		{ concept: "c5", link: "dilakukan oleh", to: "c3" },
+		{ concept: "c6", link: "terjadi dalam", to: "c7" },
+		{ concept: "c6", link: "berbeda dari", to: "c5" },
 	];
 	const concepts: DraftMap["concepts"] = [
 		{ key: "c1", label: "inheritance" },
 		{ key: "c2", label: "reuse kode" },
 		{ key: "c3", label: "subclass" },
+		{ key: "c4", label: "superclass" },
+		{ key: "c5", label: "overriding" },
+		{ key: "c6", label: "overloading" },
+		{ key: "c7", label: "satu class" },
 	];
 	if (invented) {
-		concepts.push({ key: "c4", label: "kuantum" });
+		concepts.push({ key: "c8", label: "kuantum" });
 		propositions.push({
 			concept: "c1",
 			link: "menyebabkan",
-			to: "c4",
+			to: "c8",
 			evidence: "kuantum memengaruhi inheritance pada semua program",
 		});
 	}
-	return { concepts, propositions };
+	return { concepts, propositions, root: "c1" };
 }
+
+/** Buildable (passes validateDraft) but far below the rubric: 3 concepts, a vacuous link, no root. */
+const buildableButWeak: DraftMap = {
+	concepts: [
+		{ key: "c1", label: "inheritance" },
+		{ key: "c2", label: "reuse kode" },
+		{ key: "c3", label: "subclass" },
+	],
+	propositions: [
+		{ concept: "c1", link: "bertujuan", to: "c2" },
+		{ concept: "c2", link: "mewarisi", to: "c3" },
+		{ concept: "c3", link: "berkaitan dengan", to: "c1" },
+	],
+};
 
 const tooSmall: DraftMap = {
 	concepts: [
@@ -73,6 +96,21 @@ describe("deterministic repair", () => {
 			],
 		});
 		expect(cleaned.propositions).toHaveLength(1);
+	});
+
+	test("a label that names a different concept is not merged into a shorter one", () => {
+		const kept = normaliseDraft({
+			concepts: [
+				{ key: "c1", label: "exception" },
+				{ key: "c2", label: "exception handling" },
+				{ key: "c3", label: "checked exception" },
+			],
+			propositions: [
+				{ concept: "c2", link: "menangkap", to: "c1" },
+				{ concept: "c3", link: "adalah jenis", to: "c1" },
+			],
+		});
+		expect(kept.concepts).toHaveLength(3);
 	});
 });
 
@@ -127,6 +165,40 @@ describe("repair loop", () => {
 		expect(result.fallback).toBe(true);
 		expect(result.problems.length).toBeGreaterThan(0);
 		expect(result.draft.propositions.length).toBeGreaterThan(0);
+	});
+
+	test("a buildable draft that misses the quality rubric is kept, with its problems, instead of the extractive map", async () => {
+		const seen: DraftFeedback[] = [];
+		const drafter: Drafter = async (feedback) => {
+			seen.push(feedback);
+			return buildableButWeak;
+		};
+		const result = await draftWithRepair(transcript, drafter);
+		expect(result.attempts).toBe(3);
+		expect(result.fallback).toBe(false);
+		expect(result.draft.concepts.map((concept) => concept.label)).toContain("reuse kode");
+		expect(result.problems.some((problem) => problem.includes("berkaitan dengan"))).toBe(true);
+		// the vague link went back to the relation stage as repair feedback
+		expect(seen[1]!.relations.join(" ")).toContain("berkaitan dengan");
+	});
+
+	test("an unusable model reply is repaired by the stage that wrote it; an outage is not", async () => {
+		const seen: DraftFeedback[] = [];
+		const drafter: Drafter = async (feedback) => {
+			seen.push(feedback);
+			if (seen.length === 1) throw new DraftReplyError("relations", "proposition 1 references a concept outside the extracted set");
+			return fullDraft();
+		};
+		const result = await draftWithRepair(transcript, drafter);
+		expect(result.attempts).toBe(2);
+		expect(result.fallback).toBe(false);
+		expect(seen[1]!.relations.join(" ")).toContain("outside the extracted set");
+		expect(seen[1]!.concepts).toEqual([]);
+
+		const down: Drafter = async () => {
+			throw new Error("upstream 503");
+		};
+		await expect(draftWithRepair(transcript, down)).rejects.toThrow("upstream 503");
 	});
 
 	test("ungrounded relations are dropped before the draft is judged", async () => {

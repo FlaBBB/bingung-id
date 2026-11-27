@@ -19,13 +19,17 @@ or hiding that a map is machine-made.
    appear in the UI only as a labelled fallback notice, never as a dead end that asks the user to retry the
    model by hand.
 2. **Deterministic repair before model repair.** The order is: `normaliseDraft` → `pruneUngrounded` →
-   `validateDraft`. Anything a script can fix (merged labels, duplicate triples, self-links, orphan
-   concepts) must never cost a model call.
+   `validateDraft` (buildable) → `qualityProblems` (the map-quality rubric in `lib/quality.ts`, from
+   `docs/research/concept-map-quality.md` §4.1). Anything a script can fix (merged labels, duplicate
+   triples, self-links, orphan concepts) must never cost a model call.
 3. **Feedback is stage-targeted.** Concept problems go back to the concept prompt; relation problems go to
    the relation prompt. Both prompts accept a `REPAIR:` block listing the exact failures.
-4. **Bounded loop, then a real fallback.** At most `MAX_DRAFT_ATTEMPTS = 3` model passes. When all fail,
-   `fallbackDraft()` builds a map from the transcript's repeated terms and the sentences that mention them.
-   The response carries `fallback: true` and the UI says so.
+4. **Bounded loop, then the best draft, then a real fallback.** At most `MAX_DRAFT_ATTEMPTS = 3` model
+   passes. When none meets the rubric, the buildable model draft with the fewest rubric problems is returned
+   with `problems` listed and `fallback: false`: a lecture map with one weak link teaches more than an
+   extractive sketch. Only when no pass was buildable does `fallbackDraft()` build a map from the
+   transcript's repeated terms and the sentences that mention them; that response carries `fallback: true`
+   and the UI says so.
 5. **Grounding is non-negotiable.** Every relation must be supported by a verbatim span from the
    transcript, or by both concept labels occurring in it. Unsupported relations are dropped and counted
    (`dropped`).
@@ -36,7 +40,7 @@ or hiding that a map is machine-made.
 8. **Two stages, not one.** Concepts first, then relations restricted to those concept keys. Evidence from
    the literature: decomposed prompting beats a single end-to-end prompt for concept-map extraction
    (Galletti, Blin & Ilkou, LDK 2025).
-8. **Honesty labels travel with the data.** `basis: "ai_reference"` and the unverified-map disclaimer are
+9. **Honesty labels travel with the data.** `basis: "ai_reference"` and the unverified-map disclaimer are
    returned by the API; the UI renders the returned string. A fallback map is labelled as a fallback.
 
 ## 3. Pipeline
@@ -47,11 +51,13 @@ flowchart TD
     B --> C[normaliseDraft]
     C --> D[relation pass]
     D --> E[pruneUngrounded]
-    E --> F{validateDraft}
+    E --> F{validateDraft + qualityProblems}
     F -- problems --> G[feedback to the failing stage]
     G --> B
     F -- clean --> H[map + kit]
-    F -- 3 attempts failed --> I[fallbackDraft: transcript terms]
+    F -- 3 attempts, some buildable --> K[best buildable draft, problems listed]
+    K --> H
+    F -- 3 attempts, none buildable --> I[fallbackDraft: transcript terms]
     I --> H
     H --> J[UI: reference map, labelled]
 ```
@@ -65,8 +71,9 @@ flowchart TD
 | Concept unused by any relation | `normaliseDraft` drops it | — | nothing |
 | Relation not supported by the transcript | `pruneUngrounded` drops it | — | `dropped` in the API, no UI noise |
 | Sentence-length label, too few concepts, no prose | `validateDraft` → repair prompt | attempt 2, 3 | nothing |
+| Weak map: vacuous/generic links, hub concept, disconnected parts, no root, flat hierarchy, no cross-link, label not in the transcript | `qualityProblems` → repair prompt | attempt 2, 3, then best draft | nothing |
 | Model returns invalid JSON | parse error → repair prompt | attempt 2, 3 | nothing |
-| Model fails all three passes | — | `fallbackDraft` (no LLM) | warning banner: "Fallback map… rough sketch" |
+| Model returns nothing buildable in three passes | — | `fallbackDraft` (no LLM) | warning banner: "Fallback map… rough sketch" |
 | Model unreachable / timeout | route returns 502/504 | — | error with the request id; retry is an infrastructure action |
 | Transcript too short/long | `transcriptProblem` | — | actionable limit message |
 
@@ -86,9 +93,21 @@ loop, or the fallback.
 
 ## 6. Prompt rules (do not delete)
 
-- Concepts: 6–10, 1–3 words, unique, no sentences, technical notation preserved (`O(1)`, `O(N²)`).
-- Relations: 1–3 word verb, only extracted keys, 8–12 propositions, every concept used, no duplicate triple,
-  one connected map.
+Current version: `extract-4` (`lib/prompt.ts`). The checks behind every rule are in `lib/quality.ts`; the
+evidence and thresholds are in `docs/research/concept-map-quality.md`.
+
+- Concept stage returns `focusQuestion`, `root` (the most general concept) and the concepts. Size scales with
+  the transcript (`sizeTargets`): under 400 words 7–9 concepts, under 1500 words 8–12, longer 10–15.
+- Concepts: 1–4 words in the lecturer's own words, unique, no sentences, technical notation preserved
+  (`O(1)`, `O(N²)`); include the intermediate concepts that stop one concept becoming a hub.
+- Relations: only extracted keys; every concept used; one connected map; at most 4 propositions into or out of
+  one concept; at least 3 levels below the root and at least one cross-link between branches once there
+  are 8+ concepts; at most one proposition per concept pair.
+- Links: a specific verb phrase that reads as a sentence. Never Tier A ("terkait", "melibatkan",
+  "berhubungan dengan"); at most a quarter Tier B ("adalah", "memiliki", "menggunakan", "termasuk"…);
+  Tier C verbs ("meningkat", "tumbuh") need their complement ("meningkat seiring"); the same link at
+  most twice. Prefer dynamic propositions (cause, condition, consequence) and the relations a confused
+  student would get wrong.
 - Evidence: verbatim 8–25 word span from the transcript; never meta-talk ("di video ini…").
 - Repair block: list the exact problems from the previous attempt; never restate generic advice.
 - Temperature 0 for extraction and relations.
@@ -98,10 +117,13 @@ loop, or the fallback.
 
 ## 7. Acceptance criteria
 
-- Unit: `draft.test.ts` (loop, routing, extractive fallback), `kit.test.ts` (normalise, prune, gate),
+- Unit: `draft.test.ts` (loop, best-draft rule, routing, extractive fallback), `kit.test.ts` (normalise,
+  prune, gate), `quality.test.ts` (rubric on the weak and the good Big O map from the research note),
   `llm-parse.test.ts` (two-stage parsers, envelope).
-- Live smoke on a 29k-character lecture: `attempts ≤ 3`, `dropped` reported, `problems: []` or `fallback: true`,
-  duration recorded.
+- Live: `bun run eval:maps` drafts every lecture in `test-transcripts/` with the production pipeline and
+  scores it with the rubric plus an LLM judge from another model family (§4.2–4.3 of the research note).
+  Target: no HARD failure, verdict GOOD or ACCEPTABLE on every transcript. The judge is uncalibrated; use
+  it as a regression signal.
 - UI: a model failure never renders "Draft rejected"; the fallback banner appears only with `fallback: true`.
 - No regression: `bun run test`, `bun run typecheck`, Docker image healthy.
 

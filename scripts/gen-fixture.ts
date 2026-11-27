@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { isRecord } from "../apps/api/src/lib/guards.ts";
 import { isTestItem, validateItems } from "../apps/api/src/lib/items.ts";
 import { buildKit, draftToMap, validateDraft } from "../apps/api/src/lib/kit.ts";
+import { checkQuality } from "../apps/api/src/lib/quality.ts";
 import type { DraftMap } from "../apps/api/src/lib/types.ts";
 
 /**
@@ -44,6 +45,8 @@ function isDraftMap(value: unknown): value is DraftMap {
 		return false;
 	}
 	return (
+		(value.root === undefined || typeof value.root === "string") &&
+		(value.focusQuestion === undefined || typeof value.focusQuestion === "string") &&
 		value.concepts.every(
 			(concept) =>
 				isRecord(concept) && typeof concept.key === "string" && typeof concept.label === "string",
@@ -84,7 +87,8 @@ for (const config of fixtures) {
 		throw new Error(`${config.file}: source is malformed`);
 	}
 
-	const draftProblems = validateDraft(raw.draft);
+	// Fixtures are what judges see first, so they meet the same map-quality rubric as AI drafts.
+	const draftProblems = [...validateDraft(raw.draft), ...checkQuality(raw.draft, raw.transcript).hard];
 	const itemProblems = validateItems({ items: raw.items });
 	const problems = [...draftProblems, ...itemProblems];
 	if (problems.length > 0) {

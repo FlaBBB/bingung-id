@@ -1,31 +1,35 @@
 {
 	"transcript": "Oke, hari ini kita bahas inheritance di pemrograman berorientasi objek. Konsep inheritance itu subclass mewarisi atribut dan method dari superclass. Contohnya class Mahasiswa itu subclass dari class Person, jadi Mahasiswa otomatis punya atribut nama dan umur dari Person tanpa nulis ulang. Tujuan inheritance sebenarnya untuk reuse kode. Tapi ingat, kalau overloading itu beda ya, overloading itu nama method sama tapi parameter beda dalam satu class. Sedangkan overriding itu subclass nulis ulang implementasi method yang sama dari superclass. Nah banyak yang ketuker. Polimorfisme itu kemampuan objek merespon method yang sama dengan cara beda, jadi ini konsekuensi dari overriding. Kalau encapsulation itu soal menyembunyikan data dengan private, jadi aksesnya lewat getter setter.",
 	"draft": {
+		"root": "c1",
+		"focusQuestion": "Bagaimana inheritance, overriding, dan encapsulation bekerja dalam pemrograman berorientasi objek?",
 		"concepts": [
-			{ "key": "c1", "label": "inheritance" },
-			{ "key": "c2", "label": "subclass" },
-			{ "key": "c3", "label": "superclass" },
-			{ "key": "c4", "label": "reuse kode" },
-			{ "key": "c5", "label": "overloading" },
-			{ "key": "c6", "label": "overriding" },
-			{ "key": "c7", "label": "polimorfisme" },
-			{ "key": "c8", "label": "encapsulation" },
-			{ "key": "c9", "label": "private" },
-			{ "key": "c10", "label": "getter setter" },
-			{ "key": "c11", "label": "satu class" },
-			{ "key": "c12", "label": "duplikasi kode" }
+			{ "key": "c1", "label": "pemrograman berorientasi objek" },
+			{ "key": "c2", "label": "inheritance" },
+			{ "key": "c3", "label": "subclass" },
+			{ "key": "c4", "label": "superclass" },
+			{ "key": "c5", "label": "reuse kode" },
+			{ "key": "c6", "label": "overloading" },
+			{ "key": "c7", "label": "overriding" },
+			{ "key": "c8", "label": "polimorfisme" },
+			{ "key": "c9", "label": "encapsulation" },
+			{ "key": "c10", "label": "private" },
+			{ "key": "c11", "label": "getter setter" },
+			{ "key": "c12", "label": "satu class" }
 		],
 		"propositions": [
-			{ "concept": "c2", "link": "mewarisi", "to": "c3" },
-			{ "concept": "c1", "link": "bertujuan", "to": "c4" },
-			{ "concept": "c5", "link": "berbeda dari", "to": "c6" },
-			{ "concept": "c6", "link": "menghasilkan", "to": "c7" },
-			{ "concept": "c7", "link": "mengandalkan", "to": "c6" },
-			{ "concept": "c8", "link": "menyembunyikan", "to": "c9" },
-			{ "concept": "c8", "link": "diakses melalui", "to": "c10" },
-			{ "concept": "c6", "link": "menulis ulang method", "to": "c3" },
-			{ "concept": "c5", "link": "terjadi dalam", "to": "c11" },
-			{ "concept": "c4", "link": "mengurangi", "to": "c12" }
+			{ "concept": "c1", "link": "mencakup", "to": "c2" },
+			{ "concept": "c1", "link": "mencakup", "to": "c9" },
+			{ "concept": "c2", "link": "bertujuan untuk", "to": "c5" },
+			{ "concept": "c2", "link": "dijalankan oleh", "to": "c3" },
+			{ "concept": "c3", "link": "mewarisi method dari", "to": "c4" },
+			{ "concept": "c7", "link": "dilakukan oleh", "to": "c3" },
+			{ "concept": "c7", "link": "menulis ulang method dari", "to": "c4" },
+			{ "concept": "c6", "link": "sering tertukar dengan", "to": "c7" },
+			{ "concept": "c6", "link": "terjadi dalam", "to": "c12" },
+			{ "concept": "c8", "link": "merupakan konsekuensi dari", "to": "c7" },
+			{ "concept": "c9", "link": "menyembunyikan data dengan", "to": "c10" },
+			{ "concept": "c10", "link": "diakses lewat", "to": "c11" }
 		]
 	},
 	"items": [

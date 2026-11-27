@@ -6,7 +6,14 @@ export type ConceptMap = { nodes: MapNode[]; edges: MapEdge[] };
 
 export type DraftConcept = { key: string; label: string };
 export type DraftProposition = { concept: string; link: string; to: string };
-export type DraftMap = { concepts: DraftConcept[]; propositions: DraftProposition[] };
+export type DraftMap = {
+	concepts: DraftConcept[];
+	propositions: DraftProposition[];
+	/** Key of the most general concept (extract-4+). */
+	root?: string;
+	/** The question the lecture answers (extract-4+). */
+	focusQuestion?: string;
+};
 
 export type Kit = {
 	concepts: { id: string; label: string }[];

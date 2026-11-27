@@ -32,7 +32,14 @@ export type DraftProposition = {
 	/** Verbatim span from the transcript that states this relation. */
 	evidence?: string;
 };
-export type DraftMap = { concepts: DraftConcept[]; propositions: DraftProposition[] };
+export type DraftMap = {
+	concepts: DraftConcept[];
+	propositions: DraftProposition[];
+	/** Key of the most general concept; hierarchy is measured from it. */
+	root?: string;
+	/** The question the map answers ("Bagaimana …?"), per Novak & Cañas. */
+	focusQuestion?: string;
+};
 
 export type PropositionVerdict = "correct" | "missing" | "excessive";
 

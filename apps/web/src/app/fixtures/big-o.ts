@@ -4,45 +4,55 @@ import type { DemoFixture } from "./types";
 export const bigO: DemoFixture = {
 	"transcript": "Oke, di video ini kita bahas Big O notation. Big O itu cara mengukur seberapa banyak tahapan yang dilakukan algoritma untuk memproses N data. Jadi bukan mengukur berapa detik kode berjalan, tapi berapa langkah yang dibutuhkan ketika jumlah datanya bertambah. Ada empat yang paling sering: O(1), O(N), O(N kuadrat), dan O(log N).\n\nO(1) atau konstan berarti jumlah tahapannya tetap, berapa pun datanya. Bukan berarti harus tepat satu langkah—dua atau tiga langkah tetap O(1) asalkan tidak ikut bertambah. Contohnya mengambil kamar hotel dari nomor kunci: mau kamarnya 10 atau 1 juta, kita langsung menuju nomor itu.\n\nO(N) berarti jumlah tahapannya mengikuti jumlah data. Contohnya mencari nama di tumpukan kartu yang acak dengan mengecek satu per satu. Kalau ada 1.000 kartu, maksimal 1.000 kali cek; kalau 1 juta kartu, maksimal 1 juta kali cek.\n\nO(N kuadrat) atau kuadratik berarti tahapannya naik kuadratik. Contohnya membandingkan 10 kartu di tumpukan kiri dengan 10 kartu di kanan: 10 kali 10 sama dengan 100 perbandingan. Kalau 1.000 lawan 1.000, jadi 1 juta perbandingan. Ini yang harus dihindari kalau datanya banyak.\n\nO(log N) atau logaritmik berarti setiap langkah kita membuang setengah data yang tersisa. Syaratnya data sudah terurut. Contohnya binary search: cari di tengah, kalau yang dicari lebih kecil ambil bagian kiri, kalau lebih besar ambil bagian kanan, ulangi sampai ketemu. Untuk 1 juta data terurut, binary search hanya butuh sekitar 20 kali cek.\n\nSebagai perbandingan, untuk 1 juta data: O(1) sekitar 1 langkah, O(log N) sekitar 20 langkah, O(N) 1 juta langkah, dan O(N kuadrat) 1 triliun langkah. Makanya sebelum menulis kode, tanya: kalau datanya sudah jutaan, apakah kode ini masih aman?",
 	"draft": {
+		"root": "c1",
+		"focusQuestion": "Bagaimana Big O notation menggambarkan jumlah tahapan algoritma ketika jumlah data bertambah?",
 		"concepts": [
 			{
 				"key": "c1",
-				"label": "Big O"
+				"label": "Big O notation"
 			},
 			{
 				"key": "c2",
-				"label": "jumlah data (N)"
-			},
-			{
-				"key": "c3",
 				"label": "jumlah tahapan"
 			},
 			{
+				"key": "c3",
+				"label": "jumlah data"
+			},
+			{
 				"key": "c4",
-				"label": "O(1)"
+				"label": "detik"
 			},
 			{
 				"key": "c5",
-				"label": "O(N)"
+				"label": "O(1)"
 			},
 			{
 				"key": "c6",
-				"label": "O(N²)"
+				"label": "O(N)"
 			},
 			{
 				"key": "c7",
-				"label": "O(log N)"
+				"label": "O(N²)"
 			},
 			{
 				"key": "c8",
-				"label": "pencarian sekuensial"
+				"label": "O(log N)"
 			},
 			{
 				"key": "c9",
-				"label": "binary search"
+				"label": "kamar hotel"
 			},
 			{
 				"key": "c10",
+				"label": "setengah data"
+			},
+			{
+				"key": "c11",
+				"label": "binary search"
+			},
+			{
+				"key": "c12",
 				"label": "data terurut"
 			}
 		],
@@ -50,57 +60,62 @@ export const bigO: DemoFixture = {
 			{
 				"concept": "c1",
 				"link": "mengukur",
+				"to": "c2"
+			},
+			{
+				"concept": "c1",
+				"link": "tidak mengukur",
+				"to": "c4"
+			},
+			{
+				"concept": "c2",
+				"link": "dihitung terhadap",
 				"to": "c3"
 			},
 			{
-				"concept": "c3",
-				"link": "bergantung pada",
-				"to": "c2"
-			},
-			{
-				"concept": "c4",
-				"link": "contoh dari",
-				"to": "c1"
-			},
-			{
 				"concept": "c5",
-				"link": "contoh dari",
-				"to": "c1"
+				"link": "tidak bertambah seiring",
+				"to": "c3"
 			},
 			{
 				"concept": "c6",
-				"link": "contoh dari",
-				"to": "c1"
+				"link": "tumbuh sebanding dengan",
+				"to": "c3"
 			},
 			{
 				"concept": "c7",
-				"link": "contoh dari",
-				"to": "c1"
+				"link": "tumbuh kuadratik terhadap",
+				"to": "c3"
+			},
+			{
+				"concept": "c5",
+				"link": "dicontohkan oleh",
+				"to": "c9"
 			},
 			{
 				"concept": "c8",
-				"link": "mengecek",
-				"to": "c2"
-			},
-			{
-				"concept": "c9",
-				"link": "membuang setengah",
-				"to": "c2"
-			},
-			{
-				"concept": "c9",
-				"link": "membutuhkan",
+				"link": "tiap langkah membuang",
 				"to": "c10"
 			},
 			{
-				"concept": "c6",
-				"link": "naik kuadratik terhadap",
-				"to": "c2"
+				"concept": "c11",
+				"link": "berjalan dalam",
+				"to": "c8"
 			},
 			{
-				"concept": "c4",
-				"link": "tetap saat",
-				"to": "c2"
+				"concept": "c11",
+				"link": "mensyaratkan",
+				"to": "c12"
+			},
+			{
+				"concept": "c8",
+				"link": "lebih hemat daripada",
+				"to": "c6"
+			},
+			{
+				"concept": "c7",
+				"link": "jauh lebih boros daripada",
+				"to": "c6"
 			}
 		]
 	},
@@ -109,50 +124,60 @@ export const bigO: DemoFixture = {
 			{
 				"id": "c1",
 				"type": "concept",
-				"label": "Big O"
+				"label": "Big O notation"
 			},
 			{
 				"id": "c2",
 				"type": "concept",
-				"label": "jumlah data (N)"
+				"label": "jumlah tahapan"
 			},
 			{
 				"id": "c3",
 				"type": "concept",
-				"label": "jumlah tahapan"
+				"label": "jumlah data"
 			},
 			{
 				"id": "c4",
 				"type": "concept",
-				"label": "O(1)"
+				"label": "detik"
 			},
 			{
 				"id": "c5",
 				"type": "concept",
-				"label": "O(N)"
+				"label": "O(1)"
 			},
 			{
 				"id": "c6",
 				"type": "concept",
-				"label": "O(N²)"
+				"label": "O(N)"
 			},
 			{
 				"id": "c7",
 				"type": "concept",
-				"label": "O(log N)"
+				"label": "O(N²)"
 			},
 			{
 				"id": "c8",
 				"type": "concept",
-				"label": "pencarian sekuensial"
+				"label": "O(log N)"
 			},
 			{
 				"id": "c9",
 				"type": "concept",
-				"label": "binary search"
+				"label": "kamar hotel"
 			},
 			{
 				"id": "c10",
+				"type": "concept",
+				"label": "setengah data"
+			},
+			{
+				"id": "c11",
+				"type": "concept",
+				"label": "binary search"
+			},
+			{
+				"id": "c12",
 				"type": "concept",
 				"label": "data terurut"
 			},
@@ -164,52 +189,57 @@ export const bigO: DemoFixture = {
 			{
 				"id": "l2",
 				"type": "link",
-				"label": "bergantung pada"
+				"label": "tidak mengukur"
 			},
 			{
 				"id": "l3",
 				"type": "link",
-				"label": "contoh dari"
+				"label": "dihitung terhadap"
 			},
 			{
 				"id": "l4",
 				"type": "link",
-				"label": "contoh dari"
+				"label": "tidak bertambah seiring"
 			},
 			{
 				"id": "l5",
 				"type": "link",
-				"label": "contoh dari"
+				"label": "tumbuh sebanding dengan"
 			},
 			{
 				"id": "l6",
 				"type": "link",
-				"label": "contoh dari"
+				"label": "tumbuh kuadratik terhadap"
 			},
 			{
 				"id": "l7",
 				"type": "link",
-				"label": "mengecek"
+				"label": "dicontohkan oleh"
 			},
 			{
 				"id": "l8",
 				"type": "link",
-				"label": "membuang setengah"
+				"label": "tiap langkah membuang"
 			},
 			{
 				"id": "l9",
 				"type": "link",
-				"label": "membutuhkan"
+				"label": "berjalan dalam"
 			},
 			{
 				"id": "l10",
 				"type": "link",
-				"label": "naik kuadratik terhadap"
+				"label": "mensyaratkan"
 			},
 			{
 				"id": "l11",
 				"type": "link",
-				"label": "tetap saat"
+				"label": "lebih hemat daripada"
+			},
+			{
+				"id": "l12",
+				"type": "link",
+				"label": "jauh lebih boros daripada"
 			}
 		],
 		"edges": [
@@ -221,27 +251,27 @@ export const bigO: DemoFixture = {
 			{
 				"id": "e2",
 				"source": "l1",
-				"target": "c3"
+				"target": "c2"
 			},
 			{
 				"id": "e3",
-				"source": "c3",
+				"source": "c1",
 				"target": "l2"
 			},
 			{
 				"id": "e4",
 				"source": "l2",
-				"target": "c2"
+				"target": "c4"
 			},
 			{
 				"id": "e5",
-				"source": "c4",
+				"source": "c2",
 				"target": "l3"
 			},
 			{
 				"id": "e6",
 				"source": "l3",
-				"target": "c1"
+				"target": "c3"
 			},
 			{
 				"id": "e7",
@@ -251,7 +281,7 @@ export const bigO: DemoFixture = {
 			{
 				"id": "e8",
 				"source": "l4",
-				"target": "c1"
+				"target": "c3"
 			},
 			{
 				"id": "e9",
@@ -261,7 +291,7 @@ export const bigO: DemoFixture = {
 			{
 				"id": "e10",
 				"source": "l5",
-				"target": "c1"
+				"target": "c3"
 			},
 			{
 				"id": "e11",
@@ -271,57 +301,67 @@ export const bigO: DemoFixture = {
 			{
 				"id": "e12",
 				"source": "l6",
-				"target": "c1"
+				"target": "c3"
 			},
 			{
 				"id": "e13",
-				"source": "c8",
+				"source": "c5",
 				"target": "l7"
 			},
 			{
 				"id": "e14",
 				"source": "l7",
-				"target": "c2"
+				"target": "c9"
 			},
 			{
 				"id": "e15",
-				"source": "c9",
+				"source": "c8",
 				"target": "l8"
 			},
 			{
 				"id": "e16",
 				"source": "l8",
-				"target": "c2"
+				"target": "c10"
 			},
 			{
 				"id": "e17",
-				"source": "c9",
+				"source": "c11",
 				"target": "l9"
 			},
 			{
 				"id": "e18",
 				"source": "l9",
-				"target": "c10"
+				"target": "c8"
 			},
 			{
 				"id": "e19",
-				"source": "c6",
+				"source": "c11",
 				"target": "l10"
 			},
 			{
 				"id": "e20",
 				"source": "l10",
-				"target": "c2"
+				"target": "c12"
 			},
 			{
 				"id": "e21",
-				"source": "c4",
+				"source": "c8",
 				"target": "l11"
 			},
 			{
 				"id": "e22",
 				"source": "l11",
-				"target": "c2"
+				"target": "c6"
+			},
+			{
+				"id": "e23",
+				"source": "c7",
+				"target": "l12"
+			},
+			{
+				"id": "e24",
+				"source": "l12",
+				"target": "c6"
 			}
 		]
 	},
@@ -329,42 +369,50 @@ export const bigO: DemoFixture = {
 		"concepts": [
 			{
 				"id": "c1",
-				"label": "Big O"
+				"label": "Big O notation"
 			},
 			{
 				"id": "c2",
-				"label": "jumlah data (N)"
-			},
-			{
-				"id": "c3",
 				"label": "jumlah tahapan"
 			},
 			{
+				"id": "c3",
+				"label": "jumlah data"
+			},
+			{
 				"id": "c4",
-				"label": "O(1)"
+				"label": "detik"
 			},
 			{
 				"id": "c5",
-				"label": "O(N)"
+				"label": "O(1)"
 			},
 			{
 				"id": "c6",
-				"label": "O(N²)"
+				"label": "O(N)"
 			},
 			{
 				"id": "c7",
-				"label": "O(log N)"
+				"label": "O(N²)"
 			},
 			{
 				"id": "c8",
-				"label": "pencarian sekuensial"
+				"label": "O(log N)"
 			},
 			{
 				"id": "c9",
-				"label": "binary search"
+				"label": "kamar hotel"
 			},
 			{
 				"id": "c10",
+				"label": "setengah data"
+			},
+			{
+				"id": "c11",
+				"label": "binary search"
+			},
+			{
+				"id": "c12",
 				"label": "data terurut"
 			}
 		],
@@ -375,43 +423,47 @@ export const bigO: DemoFixture = {
 			},
 			{
 				"id": "l2",
-				"label": "bergantung pada"
+				"label": "tidak mengukur"
 			},
 			{
 				"id": "l3",
-				"label": "contoh dari"
+				"label": "dihitung terhadap"
 			},
 			{
 				"id": "l4",
-				"label": "contoh dari"
+				"label": "tidak bertambah seiring"
 			},
 			{
 				"id": "l5",
-				"label": "contoh dari"
+				"label": "tumbuh sebanding dengan"
 			},
 			{
 				"id": "l6",
-				"label": "contoh dari"
+				"label": "tumbuh kuadratik terhadap"
 			},
 			{
 				"id": "l7",
-				"label": "mengecek"
+				"label": "dicontohkan oleh"
 			},
 			{
 				"id": "l8",
-				"label": "membuang setengah"
+				"label": "tiap langkah membuang"
 			},
 			{
 				"id": "l9",
-				"label": "membutuhkan"
+				"label": "berjalan dalam"
 			},
 			{
 				"id": "l10",
-				"label": "naik kuadratik terhadap"
+				"label": "mensyaratkan"
 			},
 			{
 				"id": "l11",
-				"label": "tetap saat"
+				"label": "lebih hemat daripada"
+			},
+			{
+				"id": "l12",
+				"label": "jauh lebih boros daripada"
 			}
 		]
 	},

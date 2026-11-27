@@ -39,3 +39,6 @@ scratch/
 
 # "report a wrong map" JSONL sink (contains pasted lecture excerpts)
 .reports/
+
+# Live map-quality eval output (bun run eval:maps); contains transcript excerpts
+eval-results/

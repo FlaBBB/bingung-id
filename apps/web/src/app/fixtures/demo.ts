@@ -4,106 +4,118 @@ import type { DemoFixture } from "./types";
 export const demo: DemoFixture = {
 	"transcript": "Oke, hari ini kita bahas inheritance di pemrograman berorientasi objek. Konsep inheritance itu subclass mewarisi atribut dan method dari superclass. Contohnya class Mahasiswa itu subclass dari class Person, jadi Mahasiswa otomatis punya atribut nama dan umur dari Person tanpa nulis ulang. Tujuan inheritance sebenarnya untuk reuse kode. Tapi ingat, kalau overloading itu beda ya, overloading itu nama method sama tapi parameter beda dalam satu class. Sedangkan overriding itu subclass nulis ulang implementasi method yang sama dari superclass. Nah banyak yang ketuker. Polimorfisme itu kemampuan objek merespon method yang sama dengan cara beda, jadi ini konsekuensi dari overriding. Kalau encapsulation itu soal menyembunyikan data dengan private, jadi aksesnya lewat getter setter.",
 	"draft": {
+		"root": "c1",
+		"focusQuestion": "Bagaimana inheritance, overriding, dan encapsulation bekerja dalam pemrograman berorientasi objek?",
 		"concepts": [
 			{
 				"key": "c1",
-				"label": "inheritance"
+				"label": "pemrograman berorientasi objek"
 			},
 			{
 				"key": "c2",
-				"label": "subclass"
+				"label": "inheritance"
 			},
 			{
 				"key": "c3",
-				"label": "superclass"
+				"label": "subclass"
 			},
 			{
 				"key": "c4",
-				"label": "reuse kode"
+				"label": "superclass"
 			},
 			{
 				"key": "c5",
-				"label": "overloading"
+				"label": "reuse kode"
 			},
 			{
 				"key": "c6",
-				"label": "overriding"
+				"label": "overloading"
 			},
 			{
 				"key": "c7",
-				"label": "polimorfisme"
+				"label": "overriding"
 			},
 			{
 				"key": "c8",
-				"label": "encapsulation"
+				"label": "polimorfisme"
 			},
 			{
 				"key": "c9",
-				"label": "private"
+				"label": "encapsulation"
 			},
 			{
 				"key": "c10",
-				"label": "getter setter"
+				"label": "private"
 			},
 			{
 				"key": "c11",
-				"label": "satu class"
+				"label": "getter setter"
 			},
 			{
 				"key": "c12",
-				"label": "duplikasi kode"
+				"label": "satu class"
 			}
 		],
 		"propositions": [
 			{
-				"concept": "c2",
-				"link": "mewarisi",
-				"to": "c3"
+				"concept": "c1",
+				"link": "mencakup",
+				"to": "c2"
 			},
 			{
 				"concept": "c1",
-				"link": "bertujuan",
-				"to": "c4"
-			},
-			{
-				"concept": "c5",
-				"link": "berbeda dari",
-				"to": "c6"
-			},
-			{
-				"concept": "c6",
-				"link": "menghasilkan",
-				"to": "c7"
-			},
-			{
-				"concept": "c7",
-				"link": "mengandalkan",
-				"to": "c6"
-			},
-			{
-				"concept": "c8",
-				"link": "menyembunyikan",
+				"link": "mencakup",
 				"to": "c9"
 			},
 			{
-				"concept": "c8",
-				"link": "diakses melalui",
-				"to": "c10"
+				"concept": "c2",
+				"link": "bertujuan untuk",
+				"to": "c5"
 			},
 			{
-				"concept": "c6",
-				"link": "menulis ulang method",
+				"concept": "c2",
+				"link": "dijalankan oleh",
 				"to": "c3"
 			},
 			{
-				"concept": "c5",
-				"link": "terjadi dalam",
-				"to": "c11"
+				"concept": "c3",
+				"link": "mewarisi method dari",
+				"to": "c4"
 			},
 			{
-				"concept": "c4",
-				"link": "mengurangi",
+				"concept": "c7",
+				"link": "dilakukan oleh",
+				"to": "c3"
+			},
+			{
+				"concept": "c7",
+				"link": "menulis ulang method dari",
+				"to": "c4"
+			},
+			{
+				"concept": "c6",
+				"link": "sering tertukar dengan",
+				"to": "c7"
+			},
+			{
+				"concept": "c6",
+				"link": "terjadi dalam",
 				"to": "c12"
+			},
+			{
+				"concept": "c8",
+				"link": "merupakan konsekuensi dari",
+				"to": "c7"
+			},
+			{
+				"concept": "c9",
+				"link": "menyembunyikan data dengan",
+				"to": "c10"
+			},
+			{
+				"concept": "c10",
+				"link": "diakses lewat",
+				"to": "c11"
 			}
 		]
 	},
@@ -112,102 +124,102 @@ export const demo: DemoFixture = {
 			{
 				"id": "c1",
 				"type": "concept",
-				"label": "inheritance"
+				"label": "pemrograman berorientasi objek"
 			},
 			{
 				"id": "c2",
 				"type": "concept",
-				"label": "subclass"
+				"label": "inheritance"
 			},
 			{
 				"id": "c3",
 				"type": "concept",
-				"label": "superclass"
+				"label": "subclass"
 			},
 			{
 				"id": "c4",
 				"type": "concept",
-				"label": "reuse kode"
+				"label": "superclass"
 			},
 			{
 				"id": "c5",
 				"type": "concept",
-				"label": "overloading"
+				"label": "reuse kode"
 			},
 			{
 				"id": "c6",
 				"type": "concept",
-				"label": "overriding"
+				"label": "overloading"
 			},
 			{
 				"id": "c7",
 				"type": "concept",
-				"label": "polimorfisme"
+				"label": "overriding"
 			},
 			{
 				"id": "c8",
 				"type": "concept",
-				"label": "encapsulation"
+				"label": "polimorfisme"
 			},
 			{
 				"id": "c9",
 				"type": "concept",
-				"label": "private"
+				"label": "encapsulation"
 			},
 			{
 				"id": "c10",
 				"type": "concept",
-				"label": "getter setter"
+				"label": "private"
 			},
 			{
 				"id": "c11",
 				"type": "concept",
-				"label": "satu class"
+				"label": "getter setter"
 			},
 			{
 				"id": "c12",
 				"type": "concept",
-				"label": "duplikasi kode"
+				"label": "satu class"
 			},
 			{
 				"id": "l1",
 				"type": "link",
-				"label": "mewarisi"
+				"label": "mencakup"
 			},
 			{
 				"id": "l2",
 				"type": "link",
-				"label": "bertujuan"
+				"label": "mencakup"
 			},
 			{
 				"id": "l3",
 				"type": "link",
-				"label": "berbeda dari"
+				"label": "bertujuan untuk"
 			},
 			{
 				"id": "l4",
 				"type": "link",
-				"label": "menghasilkan"
+				"label": "dijalankan oleh"
 			},
 			{
 				"id": "l5",
 				"type": "link",
-				"label": "mengandalkan"
+				"label": "mewarisi method dari"
 			},
 			{
 				"id": "l6",
 				"type": "link",
-				"label": "menyembunyikan"
+				"label": "dilakukan oleh"
 			},
 			{
 				"id": "l7",
 				"type": "link",
-				"label": "diakses melalui"
+				"label": "menulis ulang method dari"
 			},
 			{
 				"id": "l8",
 				"type": "link",
-				"label": "menulis ulang method"
+				"label": "sering tertukar dengan"
 			},
 			{
 				"id": "l9",
@@ -217,19 +229,29 @@ export const demo: DemoFixture = {
 			{
 				"id": "l10",
 				"type": "link",
-				"label": "mengurangi"
+				"label": "merupakan konsekuensi dari"
+			},
+			{
+				"id": "l11",
+				"type": "link",
+				"label": "menyembunyikan data dengan"
+			},
+			{
+				"id": "l12",
+				"type": "link",
+				"label": "diakses lewat"
 			}
 		],
 		"edges": [
 			{
 				"id": "e1",
-				"source": "c2",
+				"source": "c1",
 				"target": "l1"
 			},
 			{
 				"id": "e2",
 				"source": "l1",
-				"target": "c3"
+				"target": "c2"
 			},
 			{
 				"id": "e3",
@@ -239,57 +261,57 @@ export const demo: DemoFixture = {
 			{
 				"id": "e4",
 				"source": "l2",
-				"target": "c4"
+				"target": "c9"
 			},
 			{
 				"id": "e5",
-				"source": "c5",
+				"source": "c2",
 				"target": "l3"
 			},
 			{
 				"id": "e6",
 				"source": "l3",
-				"target": "c6"
+				"target": "c5"
 			},
 			{
 				"id": "e7",
-				"source": "c6",
+				"source": "c2",
 				"target": "l4"
 			},
 			{
 				"id": "e8",
 				"source": "l4",
-				"target": "c7"
+				"target": "c3"
 			},
 			{
 				"id": "e9",
-				"source": "c7",
+				"source": "c3",
 				"target": "l5"
 			},
 			{
 				"id": "e10",
 				"source": "l5",
-				"target": "c6"
+				"target": "c4"
 			},
 			{
 				"id": "e11",
-				"source": "c8",
+				"source": "c7",
 				"target": "l6"
 			},
 			{
 				"id": "e12",
 				"source": "l6",
-				"target": "c9"
+				"target": "c3"
 			},
 			{
 				"id": "e13",
-				"source": "c8",
+				"source": "c7",
 				"target": "l7"
 			},
 			{
 				"id": "e14",
 				"source": "l7",
-				"target": "c10"
+				"target": "c4"
 			},
 			{
 				"id": "e15",
@@ -299,27 +321,47 @@ export const demo: DemoFixture = {
 			{
 				"id": "e16",
 				"source": "l8",
-				"target": "c3"
+				"target": "c7"
 			},
 			{
 				"id": "e17",
-				"source": "c5",
+				"source": "c6",
 				"target": "l9"
 			},
 			{
 				"id": "e18",
 				"source": "l9",
-				"target": "c11"
+				"target": "c12"
 			},
 			{
 				"id": "e19",
-				"source": "c4",
+				"source": "c8",
 				"target": "l10"
 			},
 			{
 				"id": "e20",
 				"source": "l10",
-				"target": "c12"
+				"target": "c7"
+			},
+			{
+				"id": "e21",
+				"source": "c9",
+				"target": "l11"
+			},
+			{
+				"id": "e22",
+				"source": "l11",
+				"target": "c10"
+			},
+			{
+				"id": "e23",
+				"source": "c10",
+				"target": "l12"
+			},
+			{
+				"id": "e24",
+				"source": "l12",
+				"target": "c11"
 			}
 		]
 	},
@@ -327,85 +369,85 @@ export const demo: DemoFixture = {
 		"concepts": [
 			{
 				"id": "c1",
-				"label": "inheritance"
+				"label": "pemrograman berorientasi objek"
 			},
 			{
 				"id": "c2",
-				"label": "subclass"
+				"label": "inheritance"
 			},
 			{
 				"id": "c3",
-				"label": "superclass"
+				"label": "subclass"
 			},
 			{
 				"id": "c4",
-				"label": "reuse kode"
+				"label": "superclass"
 			},
 			{
 				"id": "c5",
-				"label": "overloading"
+				"label": "reuse kode"
 			},
 			{
 				"id": "c6",
-				"label": "overriding"
+				"label": "overloading"
 			},
 			{
 				"id": "c7",
-				"label": "polimorfisme"
+				"label": "overriding"
 			},
 			{
 				"id": "c8",
-				"label": "encapsulation"
+				"label": "polimorfisme"
 			},
 			{
 				"id": "c9",
-				"label": "private"
+				"label": "encapsulation"
 			},
 			{
 				"id": "c10",
-				"label": "getter setter"
+				"label": "private"
 			},
 			{
 				"id": "c11",
-				"label": "satu class"
+				"label": "getter setter"
 			},
 			{
 				"id": "c12",
-				"label": "duplikasi kode"
+				"label": "satu class"
 			}
 		],
 		"links": [
 			{
 				"id": "l1",
-				"label": "mewarisi"
+				"label": "mencakup"
 			},
 			{
 				"id": "l2",
-				"label": "bertujuan"
+				"label": "mencakup"
 			},
 			{
 				"id": "l3",
-				"label": "berbeda dari"
+				"label": "bertujuan untuk"
 			},
 			{
 				"id": "l4",
-				"label": "menghasilkan"
+				"label": "dijalankan oleh"
 			},
 			{
 				"id": "l5",
-				"label": "mengandalkan"
+				"label": "mewarisi method dari"
 			},
 			{
 				"id": "l6",
-				"label": "menyembunyikan"
+				"label": "dilakukan oleh"
 			},
 			{
 				"id": "l7",
-				"label": "diakses melalui"
+				"label": "menulis ulang method dari"
 			},
 			{
 				"id": "l8",
-				"label": "menulis ulang method"
+				"label": "sering tertukar dengan"
 			},
 			{
 				"id": "l9",
@@ -413,7 +455,15 @@ export const demo: DemoFixture = {
 			},
 			{
 				"id": "l10",
-				"label": "mengurangi"
+				"label": "merupakan konsekuensi dari"
+			},
+			{
+				"id": "l11",
+				"label": "menyembunyikan data dengan"
+			},
+			{
+				"id": "l12",
+				"label": "diakses lewat"
 			}
 		]
 	},

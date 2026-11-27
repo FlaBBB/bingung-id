@@ -80,6 +80,14 @@ describe("relation stage", () => {
 		).toThrow(/outside the extracted set/);
 	});
 
+	test("a concept label written where its key belongs is resolved to the key", () => {
+		const propositions = parsePropositions(
+			{ propositions: [{ concept: "Inheritance", link: "bertujuan untuk", to: "c2" }] },
+			concepts,
+		);
+		expect(propositions[0]!.concept).toBe("c1");
+	});
+
 	test("a proposition without a link is rejected", () => {
 		expect(() =>
 			parsePropositions({ propositions: [{ concept: "c1", link: " ", to: "c2" }] }, concepts),

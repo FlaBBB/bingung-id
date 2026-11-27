@@ -1,4 +1,4 @@
-import type { Drafter } from "@/lib/draft.ts";
+import { DraftReplyError, type Drafter } from "@/lib/draft.ts";
 import { buildItemPrompt, ITEM_BATCH, ITEM_COUNT, ITEMS_PROMPT_VERSION, parseItems } from "@/lib/items.ts";
 import { buildConceptPrompt, buildRelationPrompt } from "@/lib/prompt.ts";
 import type { DraftConcept, DraftItems, DraftProposition, TestItem } from "@/lib/types.ts";
@@ -86,18 +86,37 @@ export function parseConcepts(value: unknown): DraftConcept[] {
 	});
 }
 
+/** Output of the concept stage: the concepts plus, since extract-4, a focus question and a root. */
+export type ConceptStage = { concepts: DraftConcept[]; root?: string; focusQuestion?: string };
+
+/** Parses the concept stage; a root that is not one of the concept keys is dropped. */
+export function parseConceptStage(value: unknown): ConceptStage {
+	const concepts = parseConcepts(value);
+	const v = value as { root?: unknown; focusQuestion?: unknown };
+	const rootKey = typeof v.root === "string" ? v.root.trim() : "";
+	const root = concepts.some((c) => c.key === rootKey) ? rootKey : undefined;
+	const focusQuestion =
+		typeof v.focusQuestion === "string" && v.focusQuestion.trim() ? v.focusQuestion.trim() : undefined;
+	return { concepts, root, focusQuestion };
+}
+
 export function parsePropositions(value: unknown, concepts: DraftConcept[]): DraftProposition[] {
 	const v = value as { propositions?: unknown };
 	if (!Array.isArray(v.propositions)) throw new Error("JSON is missing propositions[]");
 
+	// The model sometimes writes the label ("binary search") where the key ("c4") belongs.
 	const keys = new Set(concepts.map((concept) => concept.key));
+	const keyOfLabel = new Map(concepts.map((concept) => [concept.label.toLowerCase(), concept.key]));
+	const resolve = (ref: string) => (keys.has(ref) ? ref : keyOfLabel.get(ref.toLowerCase()));
 	return v.propositions.map((proposition, index) => {
 		const o = proposition as { concept?: unknown; link?: unknown; to?: unknown; evidence?: unknown };
-		const concept = typeof o.concept === "string" ? o.concept.trim() : "";
-		const to = typeof o.to === "string" ? o.to.trim() : "";
+		const concept = resolve(typeof o.concept === "string" ? o.concept.trim() : "");
+		const to = resolve(typeof o.to === "string" ? o.to.trim() : "");
 		const link = typeof o.link === "string" ? o.link.trim() : "";
-		if (!keys.has(concept) || !keys.has(to)) {
-			throw new Error(`proposition ${index + 1} references a concept outside the extracted set`);
+		if (!concept || !to) {
+			throw new Error(
+				`proposition ${index + 1} references a concept outside the extracted set (${String(o.concept)} → ${String(o.to)}); use only the listed keys`,
+			);
 		}
 		if (link === "") throw new Error(`proposition ${index + 1} has no link`);
 		return {
@@ -117,6 +136,49 @@ function finishReason(value: unknown): string | null {
 	const first: unknown = value.choices[0];
 	if (!first || typeof first !== "object" || !("finish_reason" in first)) return null;
 	return typeof first.finish_reason === "string" ? first.finish_reason : null;
+}
+
+/** Waits before each retry when every upstream is busy (InferHub 429/503 "retry shortly"). */
+const CAPACITY_BACKOFF_MS = [3_000, 8_000, 15_000];
+
+/** Sleeps `ms`, rejecting early with the signal's reason if it aborts. */
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+	const { promise, resolve, reject } = Promise.withResolvers<void>();
+	const timer = setTimeout(resolve, ms);
+	signal?.addEventListener(
+		"abort",
+		() => {
+			clearTimeout(timer);
+			reject(signal.reason);
+		},
+		{ once: true },
+	);
+	return promise;
+}
+
+/**
+ * POST one chat completion, retrying only capacity errors (429 and 503) a bounded number of
+ * times and honouring Retry-After. Auth and request errors come back as-is, and the caller's
+ * signal still caps the total time.
+ */
+async function postWithCapacityRetry(
+	cfg: LlmConfig,
+	body: Record<string, unknown>,
+	signal?: AbortSignal,
+): Promise<Response> {
+	for (let attempt = 0; ; attempt += 1) {
+		const res = await fetch(`${cfg.baseUrl.replace(/\/$/, "")}/chat/completions`, {
+			method: "POST",
+			headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+			signal,
+		});
+		const busy = res.status === 429 || res.status === 503;
+		if (!busy || attempt >= CAPACITY_BACKOFF_MS.length) return res;
+		await res.body?.cancel();
+		const retryAfter = Number(res.headers.get("retry-after")) * 1000;
+		await pause(Math.max(CAPACITY_BACKOFF_MS[attempt]!, Number.isFinite(retryAfter) ? retryAfter : 0), signal);
+	}
 }
 
 /** Set once a high-effort call exhausts its budget on reasoning. */
@@ -166,13 +228,7 @@ async function chatJson(
 		};
 		if (effort) body.reasoning_effort = effort;
 
-		const res = await fetch(`${cfg.baseUrl.replace(/\/$/, "")}/chat/completions`, {
-			method: "POST",
-			headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
-			body: JSON.stringify(body),
-			signal: opts.signal,
-		});
-
+		const res = await postWithCapacityRetry(cfg, body, opts.signal);
 		const json: unknown = await res.json().catch(() => null);
 		if (!res.ok) throw new Error(errorMessage(json, res.status));
 
@@ -191,27 +247,48 @@ async function chatJson(
 }
 
 /**
- * One drafting pass: concepts first, then relations restricted to those
- * concepts. `feedback` is the repair note from the previous failed attempt.
+ * One drafting pass: concepts (with focus question and root) first, then relations
+ * restricted to those concepts. `feedback` is the repair note from the previous failed
+ * attempt. When only the relations were rejected, the previous concept stage is reused
+ * so the repair changes what was wrong instead of redrawing the whole map.
  */
 export function llmDrafter(transcript: string, cfg: LlmConfig, signal?: AbortSignal): Drafter {
+	let stage: ConceptStage | null = null;
 	return async (feedback) => {
-		const conceptRaw = await chatJson(cfg, buildConceptPrompt(transcript, feedback.concepts), {
-			maxTokens: 800,
+		if (!stage || feedback.concepts.length > 0) {
+			const conceptRaw = await chatJson(cfg, buildConceptPrompt(transcript, feedback.concepts), {
+				maxTokens: 1200,
+				temperature: 0,
+				signal,
+				effort: cfg.jsonEffort,
+			});
+			stage = parseStage("concepts", () => parseConceptStage(coerceJson(conceptRaw)));
+		}
+		const current = stage;
+
+		const relationRaw = await chatJson(cfg, buildRelationPrompt(transcript, current, feedback.relations), {
+			maxTokens: 3000,
 			temperature: 0,
 			signal,
 			effort: cfg.jsonEffort,
 		});
-		const concepts = parseConcepts(coerceJson(conceptRaw));
 
-		const relationRaw = await chatJson(
-			cfg,
-			buildRelationPrompt(transcript, concepts, feedback.relations),
-			{ maxTokens: 2000, temperature: 0, signal, effort: cfg.jsonEffort },
-		);
-
-		return { concepts, propositions: parsePropositions(coerceJson(relationRaw), concepts) };
+		return {
+			concepts: current.concepts,
+			propositions: parseStage("relations", () => parsePropositions(coerceJson(relationRaw), current.concepts)),
+			root: current.root,
+			focusQuestion: current.focusQuestion,
+		};
 	};
+}
+
+/** A reply that does not parse is the model's fault, not the network's: the repair loop gets it. */
+function parseStage<T>(stage: "concepts" | "relations", parse: () => T): T {
+	try {
+		return parse();
+	} catch (error) {
+		throw new DraftReplyError(stage, error instanceof Error ? error.message : String(error));
+	}
 }
 
 export type ItemsResult = {
