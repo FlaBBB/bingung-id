@@ -21,13 +21,12 @@ export type Kit = {
 };
 
 export type ExtractResponse = {
-	draft: DraftMap;
+	/** Null when no pass produced a buildable map; the UI then reports a model failure. */
+	draft: DraftMap | null;
 	/** Relations the server dropped because the transcript does not support them. */
 	dropped?: number;
 	/** How many model passes the repair loop used before the draft was accepted. */
 	attempts?: number;
-	/** True when the model never produced a usable draft and the extractive map was used. */
-	fallback?: boolean;
 	map: ConceptMap | null;
 	kit: Kit | null;
 	problems: string[];

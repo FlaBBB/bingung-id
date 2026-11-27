@@ -62,11 +62,11 @@ export default function SourceScreen() {
 			}
 			if (!isExtractResponse(json)) throw new Error("extraction reply was malformed");
 
-			if (!json.map || !json.kit) {
+			if (!json.draft || !json.map || !json.kit) {
 				const attempts = json.attempts ?? 1;
-				const detail = json.problems.join("; ") || "unknown reason";
+				const detail = json.problems.slice(0, 2).join("; ") || "unknown reason";
 				throw new Error(
-					`The AI drafter was rejected after ${attempts} attempt(s) — a model failure, not your transcript. Press Build again. (${detail})`,
+					`No usable map after ${attempts} attempt(s) — the model failed, not your transcript. Press Build again. (${detail})`,
 				);
 			}
 
@@ -78,7 +78,6 @@ export default function SourceScreen() {
 				model: json.model,
 				promptVersion: json.promptVersion,
 				durationMs: json.durationMs,
-				fallback: json.fallback === true,
 			});
 		} catch (e) {
 			setError(e instanceof Error ? e.message : "extraction failed");

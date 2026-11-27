@@ -15,11 +15,11 @@ export function isDiagnosisResponse(value: unknown): value is DiagnosisResponse 
 	);
 }
 
-/** A reply is readable when the draft arrived; map/kit are null exactly when it was rejected. */
+/** A reply is readable when it carries a draft field; map/kit are null exactly when it was rejected. */
 export function isExtractResponse(value: unknown): value is ExtractResponse {
 	return (
 		isRecord(value) &&
-		isRecord(value.draft) &&
+		(value.draft === null || isRecord(value.draft)) &&
 		(value.map === null || isRecord(value.map)) &&
 		(value.kit === null || isRecord(value.kit)) &&
 		typeof value.model === "string" &&

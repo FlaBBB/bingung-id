@@ -143,15 +143,6 @@ export default function WorkspaceScreen() {
 						</div>
 					</header>
 
-					<Show when={ex().fallback}>
-						<div class="mb-3 border border-warning/50 bg-warning/10 p-3 text-xs">
-							<strong class="text-foreground">Fallback map.</strong> The AI draft could not be repaired
-							after three attempts, so this map was built automatically from the transcript's own
-							terms. It is a rough sketch, not a diagnosis-ready reference — treat the score
-							accordingly.
-						</div>
-					</Show>
-
 					<Show when={showReference()}>
 						<section class="mb-3 border border-warning/40 bg-warning/5">
 							<div class="flex flex-wrap items-center justify-between gap-2 border-b border-warning/30 px-3 py-2">

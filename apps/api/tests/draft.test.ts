@@ -3,7 +3,6 @@ import {
 	classifyProblems,
 	DraftReplyError,
 	draftWithRepair,
-	fallbackDraft,
 	type Drafter,
 	type DraftFeedback,
 } from "@/lib/draft.ts";
@@ -135,7 +134,7 @@ describe("repair loop", () => {
 		};
 		const result = await draftWithRepair(transcript, drafter);
 		expect(result.attempts).toBe(1);
-		expect(result.fallback).toBe(false);
+		expect(result.draft).not.toBeNull();
 		expect(result.problems).toEqual([]);
 		expect(calls).toBe(1);
 	});
@@ -148,12 +147,11 @@ describe("repair loop", () => {
 		};
 		const result = await draftWithRepair(transcript, drafter);
 		expect(result.attempts).toBe(2);
-		expect(result.fallback).toBe(false);
 		expect(result.problems).toEqual([]);
 		expect(seen[1]!.concepts.join(" ")).toContain("fewer than 3 concepts");
 	});
 
-	test("after three failures the extractive map is returned instead of an error", async () => {
+	test("three unbuildable passes return no map at all, never an extractive sketch", async () => {
 		let calls = 0;
 		const drafter: Drafter = async () => {
 			calls += 1;
@@ -162,12 +160,11 @@ describe("repair loop", () => {
 		const result = await draftWithRepair(transcript, drafter);
 		expect(calls).toBe(3);
 		expect(result.attempts).toBe(3);
-		expect(result.fallback).toBe(true);
+		expect(result.draft).toBeNull();
 		expect(result.problems.length).toBeGreaterThan(0);
-		expect(result.draft.propositions.length).toBeGreaterThan(0);
 	});
 
-	test("a buildable draft that misses the quality rubric is kept, with its problems, instead of the extractive map", async () => {
+	test("a buildable draft that misses the quality rubric is kept, with its problems", async () => {
 		const seen: DraftFeedback[] = [];
 		const drafter: Drafter = async (feedback) => {
 			seen.push(feedback);
@@ -175,8 +172,7 @@ describe("repair loop", () => {
 		};
 		const result = await draftWithRepair(transcript, drafter);
 		expect(result.attempts).toBe(3);
-		expect(result.fallback).toBe(false);
-		expect(result.draft.concepts.map((concept) => concept.label)).toContain("reuse kode");
+		expect(result.draft?.concepts.map((concept) => concept.label)).toContain("reuse kode");
 		expect(result.problems.some((problem) => problem.includes("berkaitan dengan"))).toBe(true);
 		// the vague link went back to the relation stage as repair feedback
 		expect(seen[1]!.relations.join(" ")).toContain("berkaitan dengan");
@@ -191,7 +187,7 @@ describe("repair loop", () => {
 		};
 		const result = await draftWithRepair(transcript, drafter);
 		expect(result.attempts).toBe(2);
-		expect(result.fallback).toBe(false);
+		expect(result.draft).not.toBeNull();
 		expect(seen[1]!.relations.join(" ")).toContain("outside the extracted set");
 		expect(seen[1]!.concepts).toEqual([]);
 
@@ -206,24 +202,5 @@ describe("repair loop", () => {
 		const result = await draftWithRepair(transcript, drafter);
 		expect(result.attempts).toBe(1);
 		expect(result.dropped).toHaveLength(1);
-	});
-});
-
-describe("extractive fallback", () => {
-	test("builds a connected map from the transcript's own terms", () => {
-		const draft = fallbackDraft(transcript);
-		expect(draft.concepts.length).toBeGreaterThanOrEqual(3);
-		expect(draft.propositions.length).toBeGreaterThanOrEqual(3);
-
-		const used = new Set(draft.propositions.flatMap((p) => [p.concept, p.to]));
-		expect(draft.concepts.every((concept) => used.has(concept.key))).toBe(true);
-	});
-
-	test("never invents a term the transcript does not contain", () => {
-		const draft = fallbackDraft(transcript);
-		const lower = transcript.toLowerCase();
-		for (const concept of draft.concepts) {
-			expect(lower).toContain(concept.label.toLowerCase());
-		}
 	});
 });

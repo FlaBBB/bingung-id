@@ -180,7 +180,6 @@ type Result = {
 	run: number;
 	chars: number;
 	attempts: number;
-	fallback: boolean;
 	dropped: number;
 	durationMs: number;
 	quality: QualityReport;
@@ -188,15 +187,17 @@ type Result = {
 	judgement: Judgement | null;
 	scores: Scores | null;
 	error?: string;
-	/** ERROR: no map or no judgement because an upstream call failed; says nothing about map quality. */
-	verdict: "GOOD" | "ACCEPTABLE" | "REJECT" | "ERROR";
+	/**
+	 * NO MAP: three passes produced nothing buildable (a model failure, reported to the user).
+	 * ERROR: an upstream call failed, so the run says nothing about map quality.
+	 */
+	verdict: "GOOD" | "ACCEPTABLE" | "REJECT" | "NO MAP" | "ERROR";
 	reasons: string[];
 };
 
 /** §4.3: GOOD / ACCEPTABLE (needs lecturer edit) / REJECT. */
-function verdict(quality: QualityReport, s: Scores | null, fallback: boolean) {
+function verdict(quality: QualityReport, s: Scores | null) {
 	const reasons: string[] = [];
-	if (fallback) reasons.push("fallback map");
 	reasons.push(...quality.hard.map((h) => `HARD ${h}`));
 	if (quality.soft.length > LIMITS.maxSoftWarnings) reasons.push(`${quality.soft.length} SOFT warnings`);
 	if (!s) {
@@ -214,7 +215,7 @@ function verdict(quality: QualityReport, s: Scores | null, fallback: boolean) {
 	const all = [...reasons, ...judged];
 	if (all.length === 0) return { verdict: "GOOD" as const, reasons: all };
 	const acceptable =
-		!fallback && quality.hard.length === 0 && [s.J1, s.J2, s.J3, s.J4, s.J5].every((value) => value >= 3);
+		quality.hard.length === 0 && [s.J1, s.J2, s.J3, s.J4, s.J5].every((value) => value >= 3);
 	return { verdict: acceptable ? ("ACCEPTABLE" as const) : ("REJECT" as const), reasons: all };
 }
 
@@ -226,11 +227,28 @@ async function evaluate(cfg: LlmConfig, file: string, run: number): Promise<Resu
 	try {
 		const result = await draftWithRepair(transcript, llmDrafter(transcript, cfg, AbortSignal.timeout(900_000)));
 		const durationMs = Date.now() - started;
-		const quality = checkQuality(result.draft, transcript);
+		const draft = result.draft;
+		if (!draft) {
+			return {
+				name,
+				run,
+				chars: transcript.length,
+				attempts: result.attempts,
+				dropped: result.dropped.length,
+				durationMs,
+				quality: checkQuality(empty, null),
+				draft: empty,
+				judgement: null,
+				scores: null,
+				verdict: "NO MAP",
+				reasons: ["no buildable draft in three passes", ...result.problems],
+			};
+		}
+		const quality = checkQuality(draft, transcript);
 		let judgement: Judgement | null = null;
 		let error: string | undefined;
 		try {
-			judgement = await judge(cfg, transcript, result.draft, run * 7919 + name.length);
+			judgement = await judge(cfg, transcript, draft, run * 7919 + name.length);
 		} catch (judgeError) {
 			error = judgeError instanceof Error ? judgeError.message : String(judgeError);
 		}
@@ -240,15 +258,14 @@ async function evaluate(cfg: LlmConfig, file: string, run: number): Promise<Resu
 			run,
 			chars: transcript.length,
 			attempts: result.attempts,
-			fallback: result.fallback,
 			dropped: result.dropped.length,
 			durationMs,
 			quality,
-			draft: result.draft,
+			draft,
 			judgement,
 			scores: s,
 			error,
-			...verdict(quality, s, result.fallback),
+			...verdict(quality, s),
 		};
 	} catch (draftError) {
 		const message = draftError instanceof Error ? draftError.message : String(draftError);
@@ -257,7 +274,6 @@ async function evaluate(cfg: LlmConfig, file: string, run: number): Promise<Resu
 			run,
 			chars: transcript.length,
 			attempts: 0,
-			fallback: false,
 			dropped: 0,
 			durationMs: Date.now() - started,
 			quality: checkQuality(empty, null),
@@ -272,12 +288,18 @@ async function evaluate(cfg: LlmConfig, file: string, run: number): Promise<Resu
 }
 
 function report(results: Result[], cfg: LlmConfig): string {
-	const icon = { GOOD: "✅ GOOD", ACCEPTABLE: "🟡 ACCEPTABLE", REJECT: "❌ REJECT", ERROR: "⚠️ ERROR" };
+	const icon = {
+		GOOD: "✅ GOOD",
+		ACCEPTABLE: "🟡 ACCEPTABLE",
+		REJECT: "❌ REJECT",
+		"NO MAP": "🚫 NO MAP",
+		ERROR: "⚠️ ERROR",
+	};
 	const rows = results.map((r) => {
 		const s = r.scores;
 		const judged = s ? `${s.J1} / ${s.J2} / ${s.J3} / ${s.J4} / ${s.J5}` : `– (${r.error ?? "?"})`;
 		const st = r.quality.stats;
-		return `| ${r.name}${runs > 1 ? ` #${r.run}` : ""} | ${r.attempts}${r.fallback ? " (fallback)" : ""} | ${st.concepts}/${st.propositions} | ${st.levels} | ${st.maxIn} | ${st.crossLinks} | ${st.tierB} | ${r.quality.hard.length}/${r.quality.soft.length} | ${judged} | ${Math.round(r.durationMs / 1000)} s | ${icon[r.verdict]} |`;
+		return `| ${r.name}${runs > 1 ? ` #${r.run}` : ""} | ${r.attempts} | ${st.concepts}/${st.propositions} | ${st.levels} | ${st.maxIn} | ${st.crossLinks} | ${st.tierB} | ${r.quality.hard.length}/${r.quality.soft.length} | ${judged} | ${Math.round(r.durationMs / 1000)} s | ${icon[r.verdict]} |`;
 	});
 	const maps = results.map((r) => {
 		const label = new Map(r.draft.concepts.map((concept) => [concept.key, concept.label]));
@@ -303,7 +325,7 @@ function report(results: Result[], cfg: LlmConfig): string {
 Generator \`${cfg.model}\` via ${cfg.baseUrl} · prompt \`${PROMPT_VERSION}\` · judges \`${judgeModels.join(", ")}\`
 Rubric: docs/research/concept-map-quality.md (§4.1 checks, §4.2 judge, §4.3 verdict). The judge is not calibrated yet.
 
-**GOOD ${count("GOOD")} · ACCEPTABLE ${count("ACCEPTABLE")} · REJECT ${count("REJECT")} · ERROR ${count("ERROR")}** (of ${results.length}; ERROR = upstream failure, not a quality verdict)
+**GOOD ${count("GOOD")} · ACCEPTABLE ${count("ACCEPTABLE")} · REJECT ${count("REJECT")} · NO MAP ${count("NO MAP")} · ERROR ${count("ERROR")}** (of ${results.length}; NO MAP = three passes produced nothing buildable, ERROR = upstream failure — neither is a quality verdict)
 
 | Transcript | Attempts | C/P | Levels | Max in | Cross-links | Generic links | Hard/Soft | J1 / J2 / J3 / J4 / J5 | Time | Verdict |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -351,5 +373,5 @@ await writeFile(
 	JSON.stringify({ model: cfg.model, judgeModels, promptVersion: PROMPT_VERSION, results }, null, 2),
 );
 await writeFile(join(out, "report.md"), report(results, cfg));
-const tally = ["GOOD", "ACCEPTABLE", "REJECT", "ERROR"].map((v) => `${v} ${results.filter((r) => r.verdict === v).length}`);
+const tally = ["GOOD", "ACCEPTABLE", "REJECT", "NO MAP", "ERROR"].map((v) => `${v} ${results.filter((r) => r.verdict === v).length}`);
 console.log(`${tally.join(" · ")} → ${join(out, "report.md")}`);

@@ -24,8 +24,6 @@ export type Extraction = {
 	model: string;
 	promptVersion: string;
 	durationMs: number;
-	/** True when the model failed and the map was built from transcript terms. */
-	fallback?: boolean;
 };
 
 export type Attempt = {

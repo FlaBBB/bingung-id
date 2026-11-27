@@ -75,14 +75,13 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 					llmDrafter(text, cfg, AbortSignal.timeout(LLM_TIMEOUT_MS)),
 				);
 				const problems = result.problems;
-				const usable = result.draft.concepts.length >= 2 && result.draft.propositions.length >= 1;
-				const map = usable ? draftToMap(result.draft) : null;
+				const draft = result.draft;
+				const map = draft && draft.concepts.length >= 2 && draft.propositions.length >= 1 ? draftToMap(draft) : null;
 
 				return {
-					draft: result.draft,
+					draft,
 					dropped: result.dropped.length,
 					attempts: result.attempts,
-					fallback: result.fallback,
 					map,
 					kit: map ? buildKit(map) : null,
 					problems,
