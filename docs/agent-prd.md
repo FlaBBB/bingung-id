@@ -15,21 +15,22 @@ or hiding that a map is machine-made.
 
 ## 2. Invariants
 
-1. **No user-facing model failure.** `problems[]` is telemetry for the operator and the repair loop. It may
-   appear in the UI only as a labelled fallback notice, never as a dead end that asks the user to retry the
-   model by hand.
+1. **Never a fake map.** `problems[]` is telemetry for the operator and the repair loop; the UI shows a
+   labelled failure with a retry when extraction does not work out. What it must never do is fill the gap
+   with a map the model did not write: a learner cannot tell such a map from a real one, and every diagnosis
+   built on it is noise.
 2. **Deterministic repair before model repair.** The order is: `normaliseDraft` → `pruneUngrounded` →
    `validateDraft` (buildable) → `qualityProblems` (the map-quality rubric in `lib/quality.ts`, from
    `docs/research/concept-map-quality.md` §4.1). Anything a script can fix (merged labels, duplicate
    triples, self-links, orphan concepts) must never cost a model call.
 3. **Feedback is stage-targeted.** Concept problems go back to the concept prompt; relation problems go to
    the relation prompt. Both prompts accept a `REPAIR:` block listing the exact failures.
-4. **Bounded loop, then the best draft, then a real fallback.** At most `MAX_DRAFT_ATTEMPTS = 3` model
+4. **Bounded loop, then the best draft, then an honest failure.** At most `MAX_DRAFT_ATTEMPTS = 3` model
    passes. When none meets the rubric, the buildable model draft with the fewest rubric problems is returned
-   with `problems` listed and `fallback: false`: a lecture map with one weak link teaches more than an
-   extractive sketch. Only when no pass was buildable does `fallbackDraft()` build a map from the
-   transcript's repeated terms and the sentences that mention them; that response carries `fallback: true`
-   and the UI says so.
+   with `problems` listed: a lecture map with one weak link teaches more than nothing. When no pass was
+   buildable at all, `draft` is `null`, the route returns `map: null`, and the UI says the map could not be
+   built and offers to build again. There is no extractive fallback: co-occurrence links ("terjadi berkaitan
+   dengan program") look like a map and teach nothing.
 5. **Grounding is non-negotiable.** Every relation must be supported by a verbatim span from the
    transcript, or by both concept labels occurring in it. Unsupported relations are dropped and counted
    (`dropped`).
@@ -41,7 +42,7 @@ or hiding that a map is machine-made.
    the literature: decomposed prompting beats a single end-to-end prompt for concept-map extraction
    (Galletti, Blin & Ilkou, LDK 2025).
 9. **Honesty labels travel with the data.** `basis: "ai_reference"` and the unverified-map disclaimer are
-   returned by the API; the UI renders the returned string. A fallback map is labelled as a fallback.
+   returned by the API; the UI renders the returned string.
 
 ## 3. Pipeline
 
@@ -57,8 +58,8 @@ flowchart TD
     F -- clean --> H[map + kit]
     F -- 3 attempts, some buildable --> K[best buildable draft, problems listed]
     K --> H
-    F -- 3 attempts, none buildable --> I[fallbackDraft: transcript terms]
-    I --> H
+    F -- 3 attempts, none buildable --> I[draft: null, problems listed]
+    I --> L[UI: labelled failure, build again]
     H --> J[UI: reference map, labelled]
 ```
 
@@ -73,7 +74,7 @@ flowchart TD
 | Sentence-length label, too few concepts, no prose | `validateDraft` → repair prompt | attempt 2, 3 | nothing |
 | Weak map: vacuous/generic links, hub concept, disconnected parts, no root, flat hierarchy, no cross-link, label not in the transcript | `qualityProblems` → repair prompt | attempt 2, 3, then best draft | nothing |
 | Model returns invalid JSON | parse error → repair prompt | attempt 2, 3 | nothing |
-| Model returns nothing buildable in three passes | — | `fallbackDraft` (no LLM) | warning banner: "Fallback map… rough sketch" |
+| Model returns nothing buildable in three passes | — | `draft: null` | "No usable map after 3 attempts — the model failed, not your transcript. Press Build again." |
 | Model unreachable / timeout | route returns 502/504 | — | error with the request id; retry is an infrastructure action |
 | Transcript too short/long | `transcriptProblem` | — | actionable limit message |
 
@@ -88,12 +89,12 @@ The same invariants apply to every input type. A tool may not invent text.
 | Audio | planned | transcription endpoint returns text + duration; if the transcript fails the length/quality gate, the user gets the speech error, not a fake map |
 | Web page / video URL | considered | only as a source of a transcript; no browsing during extraction, nothing used that the shown transcript does not contain |
 
-Every new ingest path must end at the same `/api/extract` pipeline; none may bypass grounding, the repair
-loop, or the fallback.
+Every new ingest path must end at the same `/api/extract` pipeline; none may bypass grounding or the repair
+loop.
 
 ## 6. Prompt rules (do not delete)
 
-Current version: `extract-4` (`lib/prompt.ts`). The checks behind every rule are in `lib/quality.ts`; the
+Current version: `extract-5` (`lib/prompt.ts`). The checks behind every rule are in `lib/quality.ts`; the
 evidence and thresholds are in `docs/research/concept-map-quality.md`.
 
 - Concept stage returns `focusQuestion`, `root` (the most general concept) and the concepts. Size scales with
@@ -117,14 +118,15 @@ evidence and thresholds are in `docs/research/concept-map-quality.md`.
 
 ## 7. Acceptance criteria
 
-- Unit: `draft.test.ts` (loop, best-draft rule, routing, extractive fallback), `kit.test.ts` (normalise,
+- Unit: `draft.test.ts` (loop, best-draft rule, routing, null-draft failure), `kit.test.ts` (normalise,
   prune, gate), `quality.test.ts` (rubric on the weak and the good Big O map from the research note),
   `llm-parse.test.ts` (two-stage parsers, envelope).
 - Live: `bun run eval:maps` drafts every lecture in `test-transcripts/` with the production pipeline and
   scores it with the rubric plus an LLM judge from another model family (§4.2–4.3 of the research note).
   Target: no HARD failure, verdict GOOD or ACCEPTABLE on every transcript. The judge is uncalibrated; use
   it as a regression signal.
-- UI: a model failure never renders "Draft rejected"; the fallback banner appears only with `fallback: true`.
+- UI: a model failure renders the labelled retry message from `SourceScreen`, never a sketch map and never a
+  raw error code.
 - No regression: `bun run test`, `bun run typecheck`, Docker image healthy.
 
 ## 8. Metrics to watch
@@ -133,7 +135,7 @@ evidence and thresholds are in `docs/research/concept-map-quality.md`.
 |---|---|---|
 | `attempts` distribution | prompt/guard health | ≥90% of builds at attempt 1 |
 | `dropped` per build | grounding pressure | report, do not target 0 blindly |
-| fallback rate | harness quality | <5% of builds |
+| no-map rate (`draft: null`) | harness quality | <5% of builds |
 | extraction latency | demo reliability | <15 s for a 30-minute lecture |
 
 ## 9. How to change this safely

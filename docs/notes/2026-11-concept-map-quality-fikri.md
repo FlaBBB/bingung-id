@@ -50,7 +50,7 @@ Produksi sengaja **tanpa** key sampai route LLM punya rate limit (lihat S1–S3 
 | File | Perubahan |
 |---|---|
 | `apps/api/src/lib/quality.ts` (baru) | `checkQuality()` = rubrik §4.1: link Tier A/B/C, hub, fan-out, keterhubungan, root, level, cross-link, ukuran, grounding label. `qualityProblems()` = umpan balik repair. |
-| `apps/api/src/lib/draft.ts` | Repair loop sekarang memakai `validateDraft` **+** `qualityProblems`. Setelah 3 attempt, draft model terbaik yang bisa dirakit dipakai (dengan `problems`), fallback ekstraktif hanya kalau tidak ada yang bisa dirakit. Balasan model yang rusak (`DraftReplyError`) masuk repair loop, bukan jadi 502. |
+| `apps/api/src/lib/draft.ts` | `fallbackDraft()` dihapus: kalau 3 attempt tidak menghasilkan draft yang bisa dirakit, `draft: null` dan UI bilang jujur ("No usable map after 3 attempts"). Repair loop sekarang memakai `validateDraft` **+** `qualityProblems`. Setelah 3 attempt, draft model terbaik yang bisa dirakit dipakai (dengan `problems`), fallback ekstraktif hanya kalau tidak ada yang bisa dirakit. Balasan model yang rusak (`DraftReplyError`) masuk repair loop, bukan jadi 502. |
 | `apps/api/src/lib/prompt.ts` | `extract-3` → `extract-5`: focus question + root, ukuran menurut panjang transkrip, konsep perantara, aturan struktur, stoplist link, aturan makna (subjek, kekuatan klaim, kategori contoh, kontras). |
 | `apps/api/src/lib/llm.ts` | Retry 429/503 dengan backoff; concept stage dipakai ulang kalau yang salah cuma relasinya; label yang ditulis di posisi key di-resolve ke key-nya. |
 | `apps/api/src/lib/kit.ts` | **Bug:** `normaliseDraft` dulu menggabungkan label yang saling memuat ("exception" ⊂ "exception handling", "search" ⊂ "linear search"). Hasilnya proposisi seperti "throw melempar exception handling". Sekarang hanya label yang bedanya kata generik ("Big O" = "Big O notation"). `root`/`focusQuestion` ikut dibawa. |
@@ -71,7 +71,12 @@ kualitas absolut. Transkrip: 5 transkrip pendek + 1 kuliah Big O penuh (29k kara
 | extract-4 + fix loop | 12 | 1 | 2 | 9 | – | HARD lolos di 7/12; judge menemukan salah makna |
 | extract-5 | 12 | 0 | 3 | 2 | 7 | 7 = InferHub 503 / budget reasoning habis, bukan kualitas |
 | extract-6 (dibatalkan) | 12 | 1 | 0 | 9 | 2 | "maksimal satu link taksonomi" bikin root jadi daun dan peta terpecah di 5 peta → di-revert ke extract-5 |
-| **extract-5 (final, route `-sg`)** | 12 | **2** | **3** | 7 | 0 | Big O pendek #1 dan Big O penuh #1 GOOD; HARD lolos di 8/12; exception handling 2× fallback |
+| **extract-5 (final, route `-sg`)** | 12 | **2** | **3** | 7 | 0 | Big O pendek #1 dan Big O penuh #1 GOOD; HARD lolos di 8/12; 2 run exception handling kena fallback ekstraktif |
+
+Catatan angka: 2 dari 7 REJECT itu peta fallback ekstraktif (exception handling #1 dan #2). Fallback itu sudah
+**dihapus** — dengan kode sekarang dua run itu jadi `NO MAP`, bukan peta sampah. Jadi dari peta yang benar-benar
+sampai ke murid: GOOD 2 · ACCEPTABLE 3 · REJECT 5, plus 2 "tidak ada peta". Angka eval di atas tidak saya jalankan
+ulang setelah penghapusan itu; yang berubah hanya perilaku saat tidak ada draft yang bisa dirakit.
 
 Pola kegagalan yang tersisa menurut judge (bukan menurut cek struktur):
 
@@ -84,6 +89,9 @@ Pola kegagalan yang tersisa menurut judge (bukan menurut cek struktur):
 
 Kualitas peta:
 
+- [ ] Rate reasoning DeepSeek: di 2 attempt, model menghabiskan seluruh budget (3000+14000 token) untuk berpikir
+      dan tidak mengeluarkan JSON. Sekarang balasan kosong dikirim ke repair loop (bukan 502), tapi kalau 3 attempt
+      habis begitu semua, hasilnya `NO MAP`. Naikkan `maxTokens` relation stage atau turunkan `reasoning_effort`.
 - [ ] Kalibrasi judge: minta dosen/asisten menilai ~20 peta dengan rubrik §4.2, cek korelasi dengan judge.
 - [ ] Layout peta referensi (`ReferenceMap.tsx`): dagre belum menaruh root di atas, jadi hierarki tidak
       terlihat. Pakai `draft.root` (sudah ada di respons API) sebagai rank 0.
