@@ -27,8 +27,12 @@ import type { ConceptMap } from "@/lib/types.ts";
 // Policy limit (LLM cost/context), not a parser limit: a full 30-minute lecture
 // transcript lands around 25-35k characters, so 60k leaves room for two of them.
 const MAX_TRANSCRIPT = Number(process.env.MAX_TRANSCRIPT_CHARS ?? 60_000);
-// Covers two drafting stages plus one effort downgrade on a reasoning model.
-const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS ?? 150_000);
+// Per model call: one concept stage or one relation stage. Measured 25-35 s per stage,
+// so 90 s is a stall detector, not a schedule.
+const LLM_CALL_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS ?? 90_000);
+// Whole request: up to three repair attempts, two stages each. One attempt measured
+// 49-66 s, so 300 s covers the worst case without letting a stuck build hang forever.
+const LLM_TOTAL_TIMEOUT_MS = Number(process.env.LLM_TOTAL_TIMEOUT_MS ?? 300_000);
 // `||` on purpose: an empty REPORT_PATH= in an env file must fall back, not become "".
 const REPORT_PATH = process.env.REPORT_PATH || join(process.cwd(), ".reports/reports.jsonl");
 // Shown to learners: the operator detail (LLM_API_KEY unset) belongs in the server log.
@@ -37,14 +41,23 @@ const AI_UNAVAILABLE = "AI drafting is not available on this server right now. U
 function llmFailure(error: unknown): { status: number; message: string } {
 	const message = error instanceof Error ? error.message : "extraction failed";
 	const timeout = error instanceof Error && error.name === "TimeoutError";
-	return { status: timeout ? 504 : 502, message: timeout ? `LLM timed out after ${LLM_TIMEOUT_MS} ms` : message };
+	return {
+		status: timeout ? 504 : 502,
+		message: timeout
+			? `the model did not answer within ${LLM_CALL_TIMEOUT_MS / 1000} s for one stage (or ${LLM_TOTAL_TIMEOUT_MS / 1000} s for the whole build)`
+			: message,
+	};
 }
 
 export const prototypeRoutes = new Elysia({ name: "prototype" })
 	// Liveness probe for the container healthcheck; the web app reads `limits` from it.
 	.get("/api/health", () => ({
 		ok: true,
-		limits: { maxTranscriptChars: MAX_TRANSCRIPT, llmTimeoutMs: LLM_TIMEOUT_MS },
+		limits: {
+			maxTranscriptChars: MAX_TRANSCRIPT,
+			llmCallTimeoutMs: LLM_CALL_TIMEOUT_MS,
+			llmTotalTimeoutMs: LLM_TOTAL_TIMEOUT_MS,
+		},
 	}))
 
 	/**
@@ -72,7 +85,10 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 				const started = Date.now();
 				const result = await draftWithRepair(
 					text,
-					llmDrafter(text, cfg, AbortSignal.timeout(LLM_TIMEOUT_MS)),
+					llmDrafter(text, cfg, {
+						callTimeoutMs: LLM_CALL_TIMEOUT_MS,
+						deadline: AbortSignal.timeout(LLM_TOTAL_TIMEOUT_MS),
+					}),
 				);
 				const problems = result.problems;
 				const draft = result.draft;
@@ -120,12 +136,10 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 			}
 
 			try {
-				const result = await extractItems(
-					text,
-					body.concepts ?? [],
-					cfg,
-					AbortSignal.timeout(LLM_TIMEOUT_MS),
-				);
+				const result = await extractItems(text, body.concepts ?? [], cfg, {
+					callTimeoutMs: LLM_CALL_TIMEOUT_MS,
+					deadline: AbortSignal.timeout(LLM_TOTAL_TIMEOUT_MS),
+				});
 				const problems = validateItems(result.draft);
 
 				return {

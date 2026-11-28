@@ -225,7 +225,10 @@ async function evaluate(cfg: LlmConfig, file: string, run: number): Promise<Resu
 	const started = Date.now();
 	const empty: DraftMap = { concepts: [], propositions: [] };
 	try {
-		const result = await draftWithRepair(transcript, llmDrafter(transcript, cfg, AbortSignal.timeout(900_000)));
+		const result = await draftWithRepair(
+			transcript,
+			llmDrafter(transcript, cfg, { callTimeoutMs: 300_000, deadline: AbortSignal.timeout(900_000) }),
+		);
 		const durationMs = Date.now() - started;
 		const draft = result.draft;
 		if (!draft) {

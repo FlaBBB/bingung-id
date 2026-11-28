@@ -21,6 +21,28 @@ export type LlmConfig = {
 	jsonEffort?: "none" | "low" | "medium" | "high" | "xhigh" | "max";
 };
 
+/**
+ * Deadlines for one extraction, not for one HTTP call.
+ *
+ * A drafting request is a loop of calls: up to three repair attempts, each with a
+ * concept stage and a relation stage. One shared deadline for all of them made a
+ * two-attempt build (49 s + 66 s measured) die at 150 s while attempt three was still
+ * running, so the learner saw "LLM timed out" on a transcript that was fine. Each call
+ * therefore gets `callTimeoutMs`, and `deadline` caps the whole request.
+ */
+export type LlmBudget = {
+	/** Per HTTP call: one concept stage or one relation stage. */
+	callTimeoutMs: number;
+	/** Whole request, across every attempt and every stage. */
+	deadline?: AbortSignal;
+};
+
+/** The signal for one call: the per-call timeout, bounded by the request deadline. */
+function callSignal(budget: LlmBudget): AbortSignal {
+	const perCall = AbortSignal.timeout(budget.callTimeoutMs);
+	return budget.deadline ? AbortSignal.any([perCall, budget.deadline]) : perCall;
+}
+
 export function contentToText(content: unknown): string {
 	if (typeof content === "string") return content;
 	if (Array.isArray(content)) {
@@ -252,7 +274,7 @@ async function chatJson(
  * attempt. When only the relations were rejected, the previous concept stage is reused
  * so the repair changes what was wrong instead of redrawing the whole map.
  */
-export function llmDrafter(transcript: string, cfg: LlmConfig, signal?: AbortSignal): Drafter {
+export function llmDrafter(transcript: string, cfg: LlmConfig, budget: LlmBudget): Drafter {
 	let stage: ConceptStage | null = null;
 	return async (feedback) => {
 		if (!stage || feedback.concepts.length > 0) {
@@ -260,7 +282,7 @@ export function llmDrafter(transcript: string, cfg: LlmConfig, signal?: AbortSig
 				chatJson(cfg, buildConceptPrompt(transcript, feedback.concepts), {
 					maxTokens: 1200,
 					temperature: 0,
-					signal,
+					signal: callSignal(budget),
 					effort: cfg.jsonEffort,
 				}),
 			);
@@ -272,7 +294,7 @@ export function llmDrafter(transcript: string, cfg: LlmConfig, signal?: AbortSig
 			chatJson(cfg, buildRelationPrompt(transcript, current, feedback.relations), {
 				maxTokens: 3000,
 				temperature: 0,
-				signal,
+				signal: callSignal(budget),
 				effort: cfg.jsonEffort,
 			}),
 		);
@@ -324,7 +346,7 @@ export async function extractItems(
 	transcript: string,
 	concepts: string[],
 	cfg: LlmConfig,
-	signal?: AbortSignal,
+	budget: LlmBudget,
 ): Promise<ItemsResult> {
 	const started = Date.now();
 	const items: TestItem[] = [];
@@ -353,7 +375,7 @@ export async function extractItems(
 				const raw = await chatJson(
 					cfg,
 					buildItemPrompt(transcript, menu.length >= count ? menu : concepts, from, count, attempt > 0, covered),
-					{ maxTokens: 2400, temperature: 0.2, signal, effort: cfg.jsonEffort },
+					{ maxTokens: 2400, temperature: 0.2, signal: callSignal(budget), effort: cfg.jsonEffort },
 				);
 				batch = parseItems(coerceJson(raw), from).items;
 			} catch (error) {

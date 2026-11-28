@@ -15,7 +15,7 @@ Legend: 🟢 built & verified · 🟡 partial / mock · 🔴 not started · ⚪ 
 | API | **ElysiaJS 1.4** | typed route + body validation, tiny footprint |
 | Frontend | **SolidJS 1.9 + Vite 8** (landing `/`, prototype `/app`) | fine-grained reactivity, no VDOM |
 | Styling | **Tailwind v4** | tokens adapted from kitbuild-cf (MIT, see NOTICE) |
-| LLM | InferHub (OpenAI-compatible), `cb/deepseek-v4.1-flash` | drafting only, 150 s timeout |
+| LLM | InferHub (OpenAI-compatible), `cb/deepseek-v4.1-flash` | drafting only; 90 s per model call, 300 s per build |
 | Reasoning | effort `max` for reasoning, `low` for JSON drafting (`LLM_JSON_EFFORT`) | max effort spends the whole budget thinking and emits no JSON |
 | Storage (L1) | **localStorage**, versioned keys | no database yet; reload keeps the session |
 
@@ -115,3 +115,4 @@ Evidence column says *how* it was checked, not that it "should" work.
 | 2026-11-27 | DeepSeek V4.1 Flash for drafting; JSON drafting uses `LLM_JSON_EFFORT=low` | measured: max effort spent the whole 16k completion budget on reasoning and emitted 0 characters; low emits the JSON |
 | 2026-11-27 | Prototype merged into the monorepo: API routes in `apps/api/src/routes/prototype.ts`, UI at `/app` in `apps/web/src/app/`; LLM via InferHub `cb/deepseek-v4.1-flash` | one image and one deploy pipeline for the landing page and the product; InferHub routes to several providers behind one OpenAI-compatible key |
 | 2026-11-28 | Reference maps are gated on a research-based rubric; after 3 attempts the best buildable model draft is kept (problems listed); when nothing is buildable the API returns `draft: null` instead of the old extractive map | the old gate only checked buildability, so hub-and-spoke maps with interchangeable links ("memiliki", "mengikuti") reached learners; in Kit-Build an interchangeable link makes the diagnosis meaningless. A flawed lecture map still teaches more than an extractive sketch, and the extractive sketch itself was removed: its co-occurrence links ("terjadi berkaitan dengan program") looked like a map, so learners could not tell it apart from a real one |
+| 2026-11-28 | LLM deadlines are per call (90 s) plus a whole-build cap (300 s), not one 150 s deadline shared by every call | one deadline covered up to 3 repair attempts x 2 stages. A measured 1509-char lecture took 49 s for attempt 1 and 66 s for attempt 2, so the build died at 150 s with "LLM timed out" while attempt 3 was still running — the learner saw a model failure on a transcript that produced a clean 18-node map. With the split, the same transcript completes in 111-160 s |

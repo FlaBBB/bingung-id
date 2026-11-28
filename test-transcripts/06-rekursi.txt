@@ -1,0 +1,17 @@
+Topik hari ini rekursi. Rekursi itu fungsi yang memanggil dirinya sendiri untuk menyelesaikan
+versi masalah yang lebih kecil. Setiap fungsi rekursif wajib punya dua bagian: base case dan
+recursive case. Base case itu kondisi berhenti, kasus paling kecil yang bisa dijawab langsung
+tanpa memanggil diri sendiri. Recursive case itu bagian yang memanggil fungsi yang sama dengan
+input yang lebih kecil, misalnya n dikurangi satu. Kalau base case tidak ada, pemanggilan tidak
+akan pernah berhenti dan Python akan melempar RecursionError karena melewati batas kedalaman
+rekursi. Contoh paling gampang itu faktorial: faktorial n sama dengan n dikali faktorial n
+dikurangi satu, dan base case-nya faktorial 0 sama dengan 1. Ada juga Fibonacci, di mana fib n
+sama dengan fib n dikurangi satu ditambah fib n dikurangi dua, dengan base case fib 0 sama
+dengan 0 dan fib 1 sama dengan 1. Setiap pemanggilan rekursif disimpan di call stack, jadi
+memori yang dipakai tumbuh sebanding dengan kedalaman rekursi. Karena itu Fibonacci rekursif
+sangat lambat, kompleksitasnya eksponensial, karena subproblem yang sama dihitung berkali-kali.
+Solusinya memoisasi, yaitu menyimpan hasil subproblem di dictionary supaya tidak dihitung ulang.
+Alternatif lain adalah mengubah rekursi menjadi iterasi pakai loop. Kesalahan yang sering
+terjadi itu menganggap nilai balik fungsi rekursif otomatis terkumpul, padahal setiap level
+harus mengembalikan hasil ke pemanggilnya, dan lupa menulis return di recursive case sehingga
+hasilnya None.
