@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { classifyProblems } from "@/lib/draft.ts";
 import { checkQuality, qualityProblems } from "@/lib/quality.ts";
 import type { DraftMap } from "@/lib/types.ts";
 
@@ -72,5 +73,66 @@ describe("quality rubric (§4.1)", () => {
 	test("repair feedback carries soft warnings only when there are too many", () => {
 		const problems = qualityProblems(goodBigO, null);
 		expect(problems).toEqual([]);
+	});
+});
+
+describe("link wording (concept-map notes §3)", () => {
+	/** Four propositions, so one bad link is one problem and not also a broken structure. */
+	const withLink = (text: string) =>
+		checkQuality(
+			draft(
+				[
+					`rekursi | ${text} | base case`,
+					"recursive case | menambah | call stack",
+					"memoisasi | mempercepat | Fibonacci rekursif",
+					"base case | menghentikan | rekursi",
+				],
+				"rekursi",
+			),
+			null,
+		);
+	const problems = (text: string) => withLink(text).hard.filter((problem) => problem.startsWith("proposition 1:"));
+
+	test("a literal translation is rejected with the label that says it in Indonesian", () => {
+		expect(problems("mengilustrasikan")).toEqual([
+			'proposition 1: "mengilustrasikan" is a literal translation; use "adalah contoh"',
+		]);
+		expect(problems("menggantikan")).toEqual([
+			'proposition 1: "menggantikan" is a literal translation; use "dapat diganti dengan"',
+		]);
+	});
+
+	test("a link longer than three words is rejected", () => {
+		expect(problems("menghindari perhitungan ulang total")).toEqual([
+			'proposition 1: the link "menghindari perhitungan ulang total" is 4 words; keep it to 3',
+		]);
+	});
+
+	test("a link that repeats a node label is rejected", () => {
+		expect(problems("membutuhkan base case")).toEqual([
+			'proposition 1: the link "membutuhkan base case" repeats a node label; the link must only name the relation',
+		]);
+	});
+
+	test("a vague co-variation link is rejected", () => {
+		expect(problems("bertambah seiring")).toEqual([
+			'proposition 1: "bertambah seiring" names no relation; state the verb that does',
+		]);
+	});
+
+	test("a negated co-variation link states invariance and is accepted", () => {
+		expect(problems("tidak bertambah seiring")).toEqual([]);
+	});
+
+	test("the recommended vocabulary is not rejected", () => {
+		for (const link of ["adalah contoh", "dapat diganti dengan", "tumbuh sebanding dengan", "terdiri dari"]) {
+			expect(problems(link)).toEqual([]);
+		}
+	});
+
+	test("the messages reach the relation stage of the repair loop, not the concept stage", () => {
+		const feedback = classifyProblems(problems("mengilustrasikan"));
+		expect(feedback.relations).toHaveLength(1);
+		expect(feedback.concepts).toEqual([]);
 	});
 });

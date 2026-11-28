@@ -94,7 +94,7 @@ loop.
 
 ## 6. Prompt rules (do not delete)
 
-Current version: `extract-5` (`lib/prompt.ts`). The checks behind every rule are in `lib/quality.ts`; the
+Current version: `extract-6` (`lib/prompt.ts`). The checks behind every rule are in `lib/quality.ts`; the
 evidence and thresholds are in `docs/research/concept-map-quality.md`.
 
 - Concept stage returns `focusQuestion`, `root` (the most general concept) and the concepts. Size scales with
@@ -104,11 +104,13 @@ evidence and thresholds are in `docs/research/concept-map-quality.md`.
 - Relations: only extracted keys; every concept used; one connected map; at most 4 propositions into or out of
   one concept; at least 3 levels below the root and at least one cross-link between branches once there
   are 8+ concepts; at most one proposition per concept pair.
-- Links: a specific verb phrase that reads as a sentence. Never Tier A ("terkait", "melibatkan",
-  "berhubungan dengan"); at most a quarter Tier B ("adalah", "memiliki", "menggunakan", "termasuk"…);
-  Tier C verbs ("meningkat", "tumbuh") need their complement ("meningkat seiring"); the same link at
-  most twice. Prefer dynamic propositions (cause, condition, consequence) and the relations a confused
-  student would get wrong.
+- Links: a specific verb phrase of 1–3 words that reads as a sentence. Never a literal translation of the
+  English verb (`mengilustrasikan`, `menggambarkan`, `mendemonstrasikan` → `adalah contoh`; `menggantikan` →
+  `dapat diganti dengan`); never a co-variation label (`bertambah seiring`, `seiring dengan`). Never Tier A
+  ("terkait", "melibatkan", "berhubungan dengan"); at most a quarter Tier B ("adalah", "memiliki",
+  "menggunakan", "termasuk"…); Tier C verbs ("meningkat", "tumbuh") need their complement ("tumbuh sebanding
+  dengan"); the same link at most twice. Prefer dynamic propositions (cause, condition, consequence) and the
+  relations a confused student would get wrong.
 - Evidence: verbatim 8–25 word span from the transcript; never meta-talk ("di video ini…").
 - Repair block: list the exact problems from the previous attempt; never restate generic advice.
 - Temperature 0 for extraction and relations.

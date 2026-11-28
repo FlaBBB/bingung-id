@@ -35,7 +35,7 @@
 			{ "concept": "c11", "link": "berjalan dalam", "to": "c8" },
 			{ "concept": "c11", "link": "mensyaratkan", "to": "c12" },
 			{ "concept": "c8", "link": "lebih hemat daripada", "to": "c6" },
-			{ "concept": "c7", "link": "jauh lebih boros daripada", "to": "c6" }
+			{ "concept": "c7", "link": "lebih boros daripada", "to": "c6" }
 		]
 	},
 	"items": [

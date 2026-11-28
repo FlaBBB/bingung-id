@@ -24,7 +24,7 @@
 			{ "concept": "c2", "link": "dijalankan oleh", "to": "c3" },
 			{ "concept": "c3", "link": "mewarisi method dari", "to": "c4" },
 			{ "concept": "c7", "link": "dilakukan oleh", "to": "c3" },
-			{ "concept": "c7", "link": "menulis ulang method dari", "to": "c4" },
+			{ "concept": "c7", "link": "menulis ulang method", "to": "c4" },
 			{ "concept": "c6", "link": "sering tertukar dengan", "to": "c7" },
 			{ "concept": "c6", "link": "terjadi dalam", "to": "c12" },
 			{ "concept": "c8", "link": "merupakan konsekuensi dari", "to": "c7" },

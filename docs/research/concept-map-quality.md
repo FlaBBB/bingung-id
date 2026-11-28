@@ -240,7 +240,7 @@ Thresholds come from the cited source where one exists. Otherwise they are **[pr
 | A1 | Concept label length | 1–3 words; 4 words is a warning; 5 or more fail. Also at most 30 characters. Notation tokens such as `O(N²)` count as 1 word | HARD at 5 or more, SOFT at 4 | Novak 2004 #2; Falke 2017 (mean 3.2 tokens) |
 | A2 | Concept label is not a sentence | No sentence-final punctuation; no finite verb plus object pattern (already in `validateDraft`) | HARD | Novak & Cañas 2008 |
 | A3 | Unique concept labels | No exact or near duplicates, case/diacritic-insensitive (already in `validateDraft`) | HARD | Novak 2004 #8; Galletti 2025 |
-| A4 | Linking phrase length | 1–4 words. The current prompt asks for 1–3; allow 4 so growth phrases fit, e.g. "tumbuh linear terhadap" | HARD at 5 or more | Novak 2004 #3; Falke 2017 (relations average 3.2 tokens) |
+| A4 | Linking phrase length | 1–3 words. A link is a verb phrase, not a second proposition: "menghindari perhitungan ulang" hides an idea that belongs in a node | HARD at 4 or more | Novak 2004 #3; Falke 2017 (relations average 3.2 tokens) |
 | A5 | Linking phrase contains no concept label | No concept label (normalised) appears inside any link | HARD | Novak 2004 #3 |
 
 #### B. Linking-phrase specificity
@@ -253,9 +253,15 @@ The stoplists are matched on the whole normalised link (lowercase, trimmed).
 - **Tier B, generic.** Legitimate for real class membership or composition, but uninformative as a default. **SOFT if more than 25% of P, HARD if more than 40% of P:**
   - Indonesian: `memiliki`, `mempunyai`, `punya`, `ada`, `terdapat`, `adalah`, `merupakan`, `ialah`, `yaitu`, `termasuk`, `mencakup`, `meliputi`, `menggunakan`, `memakai`, `menjelaskan`, `menunjukkan`, `menghasilkan`, `memengaruhi`, `mempengaruhi`, `mengikuti`, `menerapkan`
   - English: `has`, `have`, `is`, `are`, `is a`, `includes`, `contains`, `uses`, `explains`, `shows`, `produces`, `affects`, `follows`, `applies`
-- **Tier C, bare intransitive.** These verbs cannot take an object without a preposition or complement, so "X meningkat Y" is not a proposition. **HARD fail when the link is exactly one of these with no complement word** (`terhadap`, `seiring`, `sebanding`, `menjadi`, `dengan`, `secara`, `pada`, `dari`, `ke`, …):
+- **Tier C, bare intransitive.** These verbs cannot take an object without a preposition or complement, so "X meningkat Y" is not a proposition. **HARD fail when the link is exactly one of these with no complement word** (`terhadap`, `sebanding`, `menjadi`, `dengan`, `secara`, `pada`, `dari`, `ke`, …):
   - Indonesian: `meningkat`, `menurun`, `bertambah`, `berkurang`, `tumbuh`, `berubah`, `naik`, `turun`, `berjalan`
   - English: `increases`, `grows`, `decreases`, `runs`, used intransitively
+- **Tier D, literal translation.** The label is the English verb rendered word for word, so it names a relation nobody would say out loud in Indonesian. **HARD fail on any occurrence, with the label to use instead:**
+  - `mengilustrasikan`, `menggambarkan`, `mendemonstrasikan` → `adalah contoh` (the example is the subject)
+  - `menggantikan` → `dapat diganti dengan` (the concept that gets replaced comes first)
+- **Tier E, co-variation.** The label only says that two things move or occur together, which is not a relation between them: `bertambah seiring`, `seiring dengan`. **HARD fail:** name what actually changes (`menambah`, `tumbuh sebanding dengan`).
+
+The literal and co-variation lists come from the wording review of the recursion map (notes: `catatan-perbaikan-concept-map.md` §3): "faktorial **mengilustrasikan** rekursi", "iterasi **menggantikan** rekursi", "call stack **bertambah seiring** recursive case". The lecture itself says "faktorial adalah contoh", "memori … tumbuh sebanding dengan kedalaman rekursi".
 
 | ID | Check | Threshold | Level | Basis |
 |---|---|---|---|---|
@@ -264,6 +270,8 @@ The stoplists are matched on the whole normalised link (lowercase, trimmed).
 | B3 | Tier C bare intransitive links | 0 | HARD | Falke 2017 (propositional coherence) |
 | B4 | Repeated link label | No single label used more than 2 times | SOFT | Hirashima 2015: diagnosis compares each link's source and target, and a generic label ("consist of") fitted several pairs and produced excessive links that had to be accepted. **[inference]** Identical labels are interchangeable parts, so swapping them is graded as an error although the propositions mean the same |
 | B5 | Dynamic propositions when the topic is a process or growth (Big O, recursion, loops, sorting) | At least 2 propositions whose link contains a dynamic marker: `bertambah`, `berkurang`, `tumbuh`, `sebanding`, `berlipat`, `membagi dua`, `menyebabkan`, `mempercepat`, `memperlambat`, `tidak bergantung pada`, `increases`, `grows`, `halves`, `doubles`, `causes` | SOFT | Safayeni 2005; Derbentseva 2007 |
+| B6 | Tier D literal translations | 0 | HARD | Wording review of the recursion map: the label was the English verb, so it read as a translation rather than as a sentence a lecturer says |
+| B7 | Tier E co-variation links | 0 | HARD | Same review: "call stack bertambah seiring recursive case" states no relation and inverts the direction |
 
 #### C. Structure
 

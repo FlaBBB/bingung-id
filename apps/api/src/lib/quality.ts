@@ -100,7 +100,30 @@ const TIER_C: Record<string, true> = {
 	runs: true,
 };
 
+/**
+ * B6: the label is a literal translation of the English verb, or a vague catch-all, instead
+ * of what the lecturer would say (notes: catatan-perbaikan-concept-map.md §3). The value is
+ * the label that says the same thing; it is quoted back to the model so the fix is exact.
+ */
+const LITERAL: Record<string, string> = {
+	mengilustrasikan: "adalah contoh",
+	menggambarkan: "adalah contoh",
+	mendemonstrasikan: "adalah contoh",
+	menggantikan: "dapat diganti dengan",
+};
+
+/** B7: a link that names no relation at all, only that two things co-vary or co-occur. */
+const VAGUE: Record<string, true> = {
+	"bertambah seiring": true,
+	"seiring dengan": true,
+};
+
+/** "O(1) tidak bertambah seiring jumlah data" is a real claim about invariance, so negation is exempt. */
+const NEGATED = /(?:^|\s)(?:tidak|bukan|tak)\s/;
+
 const has = (table: Record<string, true>, link: string) => Object.hasOwn(table, norm(link));
+/** Word-boundary containment, so "mengilustrasikan hubungan" is caught too. */
+const banned = (link: string) => ` ${norm(link)} `;
 
 export type QualityReport = {
 	hard: string[];
@@ -132,6 +155,8 @@ export const LIMITS = {
 	maxTierBShare: 0.4,
 	softTierBShare: 0.25,
 	maxSoftWarnings: 2,
+	/** A link is a verb phrase, not a second proposition: "menghindari perhitungan ulang" is too long. */
+	maxLinkWords: 3,
 };
 
 /**
@@ -153,13 +178,22 @@ export function checkQuality(draft: DraftMap, transcript: string | null): Qualit
 		else if (words === 4) soft.push(`concept label is 4 words: "${concept.label}" (aim for 1-3)`);
 	}
 	const conceptLabels = draft.concepts.map((concept) => squash(concept.label)).filter((text) => text.length >= 3);
-	for (const proposition of draft.propositions) {
+	draft.propositions.forEach((proposition, index) => {
 		const link = proposition.link;
-		if (wordCount(link) >= 5) hard.push(`proposition link too long: "${link}" (max 4 words)`);
+		const at = `proposition ${index + 1}`;
+		const words = wordCount(link);
+		if (words > LIMITS.maxLinkWords) {
+			hard.push(`${at}: the link "${link}" is ${words} words; keep it to ${LIMITS.maxLinkWords}`);
+		}
+		const padded = banned(link);
+		const literal = Object.entries(LITERAL).find(([phrase]) => padded.includes(` ${phrase} `));
+		if (literal) hard.push(`${at}: "${link}" is a literal translation; use "${literal[1]}"`);
+		const vague = NEGATED.test(norm(link)) ? undefined : Object.keys(VAGUE).find((phrase) => padded.includes(` ${phrase} `));
+		if (vague) hard.push(`${at}: "${link}" names no relation; state the verb that does`);
 		const squashed = squash(link);
 		const inside = conceptLabels.find((text) => squashed.includes(text));
-		if (inside) hard.push(`proposition link "${link}" repeats a node label; the link must only name the relation`);
-	}
+		if (inside) hard.push(`${at}: the link "${link}" repeats a node label; the link must only name the relation`);
+	});
 
 	// B. Linking-phrase specificity
 	const tierA = draft.propositions.filter((p) => has(TIER_A, p.link)).map((p) => p.link);
@@ -169,7 +203,7 @@ export function checkQuality(draft: DraftMap, transcript: string | null): Qualit
 	const tierC = draft.propositions.filter((p) => has(TIER_C, p.link));
 	for (const p of tierC) {
 		hard.push(
-			`proposition "${nameOf(p.concept)} ${p.link} ${nameOf(p.to)}" is not a sentence: "${p.link}" needs a complement such as "terhadap", "secara", "seiring"`,
+			`proposition "${nameOf(p.concept)} ${p.link} ${nameOf(p.to)}" is not a sentence: "${p.link}" needs a complement such as "terhadap", "secara", "sebanding"`,
 		);
 	}
 	const tierB = draft.propositions.filter((p) => has(TIER_B, p.link));
