@@ -11,8 +11,11 @@ export type App = typeof app;
 
 if (import.meta.main) {
   const port = Number(process.env.PORT ?? 3000);
-  app.listen({ port, hostname: process.env.HOSTNAME ?? "0.0.0.0" });
-  console.log(`bingung.id listening on http://localhost:${port}`);
+  // Not HOSTNAME: the shell exports it as the machine name on Linux, so the server bound
+  // to that address only and 127.0.0.1 could not reach it.
+  const hostname = process.env.HOST ?? "0.0.0.0";
+  app.listen({ port, hostname });
+  console.log(`bingung.id listening on http://${hostname === "0.0.0.0" ? "localhost" : hostname}:${port}`);
   if (!process.env.LLM_API_KEY) {
     console.warn("LLM_API_KEY is not set: /api/extract and /api/items answer 503 (offline demo still works).");
   }

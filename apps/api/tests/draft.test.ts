@@ -225,16 +225,18 @@ describe("repair loop", () => {
 		expect(pruned.dropped).toHaveLength(1);
 	});
 
-	test("a throwing drafter becomes repair feedback, not a failed request", async () => {
-		let calls = 0;
-		const drafter: Drafter = async () => {
-			calls += 1;
-			if (calls === 1) throw new Error("proposition 1 references a concept outside the extracted set");
+	test("a malformed stage reply is repaired by the stage that wrote it", async () => {
+		const seen: DraftFeedback[] = [];
+		const drafter: Drafter = async (feedback) => {
+			seen.push(feedback);
+			if (seen.length === 1) throw new DraftReplyError("concepts", "reply was not JSON");
 			return fullDraft();
 		};
 		const result = await draftWithRepair(transcript, drafter);
 		expect(result.attempts).toBe(2);
 		expect(result.problems).toEqual([]);
+		expect(seen[1]!.concepts.join(" ")).toContain("reply was not JSON");
+		expect(seen[1]!.relations).toEqual([]);
 	});
 
 	test("ungrounded relations are dropped before the draft is judged", async () => {
