@@ -40,5 +40,8 @@ scratch/
 # "report a wrong map" JSONL sink (contains pasted lecture excerpts)
 .reports/
 
+# SQLite database (accounts + lesson runs). A Docker volume in production.
+.data/
+
 # Live map-quality eval output (bun run eval:maps); contains transcript excerpts
 eval-results/

@@ -1,0 +1,72 @@
+import { A, Navigate, Route, Router, type RouteSectionProps } from "@solidjs/router";
+import { type JSX, Show } from "solid-js";
+import DashboardShell from "~/components/layout/DashboardShell";
+import { Skeleton } from "~/components/ui/separator";
+import { authClient } from "~/lib/auth-client";
+import Daftar from "~/routes/daftar";
+import Dashboard from "~/routes/dashboard";
+import Masuk from "~/routes/masuk";
+
+/**
+ * Router for everything behind an account: `/masuk`, `/daftar`, `/dashboard`.
+ * It is its own bundle (see `src/main.tsx`), so the landing page and the `/app` prototype
+ * never pay for the auth client or the router.
+ *
+ * `explicitLinks` is load-bearing: `/` and `/app` are separate documents with their own
+ * entries, so the router must only intercept the `<A>` links it renders and leave every
+ * plain `<a href="/…">` to the browser.
+ */
+
+/** Held for exactly one `/get-session` round trip, which is a single request. */
+function SessionLoading() {
+	return (
+		<div class="mx-auto flex w-full max-w-5xl flex-col gap-3 px-5 py-10">
+			<Skeleton class="h-7 w-56" />
+			<Skeleton class="h-32 w-full" />
+			<Skeleton class="h-32 w-full" />
+		</div>
+	);
+}
+
+function Guarded(props: { children: JSX.Element }) {
+	const session = authClient.useSession();
+	return (
+		<Show when={!session().isPending} fallback={<SessionLoading />}>
+			<Show when={session().data} fallback={<Navigate href="/masuk" />}>
+				{props.children}
+			</Show>
+		</Show>
+	);
+}
+
+function DashboardLayout(props: RouteSectionProps) {
+	return (
+		<Guarded>
+			<DashboardShell>{props.children}</DashboardShell>
+		</Guarded>
+	);
+}
+
+function NotFound() {
+	return (
+		<div class="flex min-h-dvh flex-col items-center justify-center gap-3 bg-bg px-5 text-center">
+			<p class="font-display text-2xl font-bold text-ink">That page does not exist.</p>
+			<A href="/dashboard" class="text-sm font-medium text-brand-ink underline-offset-4 hover:underline">
+				Back to your dashboard
+			</A>
+		</div>
+	);
+}
+
+export default function App() {
+	return (
+		<Router explicitLinks>
+			<Route path="/masuk" component={Masuk} />
+			<Route path="/daftar" component={Daftar} />
+			<Route path="/dashboard" component={DashboardLayout}>
+				<Route component={Dashboard} />
+			</Route>
+			<Route path="*" component={NotFound} />
+		</Router>
+	);
+}

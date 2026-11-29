@@ -1,6 +1,6 @@
 # Status — what actually exists
 
-Last updated: 2026-11-28.
+Last updated: 2026-11-29.
 
 This file is the single source of truth for "is this built?". Update it in the same commit as the feature.
 The submission video and deck must match this file. If it's ⚪ here, do not show it as working.
@@ -17,9 +17,11 @@ Legend: 🟢 built & verified · 🟡 partial / mock · 🔴 not started · ⚪ 
 | Styling | **Tailwind v4** | tokens adapted from kitbuild-cf (MIT, see NOTICE) |
 | LLM | InferHub (OpenAI-compatible), `cb/deepseek-v4.1-flash` | drafting only; 90 s per model call, 300 s per build |
 | Reasoning | effort `max` for reasoning, `low` for JSON drafting (`LLM_JSON_EFFORT`) | max effort spends the whole budget thinking and emits no JSON |
-| Storage (L1) | **localStorage**, versioned keys | no database yet; reload keeps the session |
+| Storage (in-flight run) | **localStorage**, versioned keys | the prototype stays offline-capable; a finished run is posted once by the dashboard |
+| Storage (finished runs) | **SQLite** (`DATABASE_PATH`, Drizzle `sqlite-core`) | one file on a volume, no second service; the container is capped at 256 MB |
+| Auth | **Better Auth 1.7** (email + password, `student`/`lecturer` role) | sessions in the same SQLite file; no email verification or reset yet |
 
-## Verified working (2026-11-27, this build)
+## Verified working (2026-11-29, this build)
 
 Evidence column says *how* it was checked, not that it "should" work.
 
@@ -40,8 +42,11 @@ Evidence column says *how* it was checked, not that it "should" work.
 | Screen 05 Result (pre/post, map delta, resolved vs persisting misconceptions) | 🟢 | browser-verified: 80% → 100%, 1/1 resolved |
 | Reload keeps the session | 🟢 | browser reload on the result screen |
 | Single-process deploy | 🟡 | API + landing + `/app` from one Bun process (`bun run start`): index, hashed assets, SPA fallback, `/api/*`; the Docker image is built by CI on deploy, not re-verified locally after the merge |
-| Tests | 🟢 | 54 API + 24 web tests pass (`bun run test`) |
+| Tests | 🟢 | 96 API + 24 web tests pass (`bun run test`) |
 | Typecheck (api + web) | 🟢 | `bun run typecheck` clean |
+| Accounts: sign up / sign in / sign out, `student` + `lecturer` role | 🟢 | browser: `/daftar` with the role radio → `/dashboard`; `/masuk` after sign out; reload keeps the session. `bun test` covers `USER_ALREADY_EXISTS`, `PASSWORD_TOO_SHORT`, a rejected `role: "admin"` (400 `INVALID_ROLE`, no row), 401 without a cookie |
+| Finished run → `lesson_run` row | 🟢 | browser: offline demo run (5 topics, pre 5/5, post 4/5, 1 map attempt) posted once by the dashboard; `sqlite3 .data/bingung.db 'select count(*) from lesson_run'` → 1 after two dashboard loads. A second account signing in on the same browser did **not** claim that run |
+| Dashboard `/dashboard` (greeting, next step, cell split, pre/post, last lesson, sessions to revisit, recent sessions, lecturer panel) | 🟢 | browser at 1280 px and 420 px: every number matches `/api/progress` for the same account; empty state before the first run; lecturer sees "Class tools are not built yet" |
 
 ## L1 — Core flow
 
@@ -60,18 +65,22 @@ Evidence column says *how* it was checked, not that it "should" work.
 | M9 | Re-assemble loop (max 3×, stop at ≥ 0.8) | 🟡 | attempts stored, delta shown; ≥ 0.8 is a hint, not a stop; the diagnosis after attempt 1 reveals the reference propositions (audit K3) |
 | M10 | Post-test (parallel items) | 🟢 | |
 | M11 | Personal result + "AI reference, not lecturer-verified" label | 🟢 | every number from stored answers |
+| M12 | Account (email + password, `student`/`lecturer` role) | 🟢 | Better Auth in the same SQLite file; no verification email, no password reset |
+| M13 | Finished run kept per account | 🟢 | `lesson_run`, unique on `(user_id, client_run_id)`, so a reload cannot double count |
+| M14 | Progress overview at `/dashboard` | 🟢 | every figure summed by `/api/progress` from that account's rows |
 | P1 | Behaviour when the LLM fails | 🟡 | no sketch map: three failed passes return `draft: null` and `SourceScreen` shows a labelled retry message; offline demo fixture (stored extraction + hand-written items) for the no-key case; no automatic retry or question bank |
 
 ## L2 — Class
 
-| Item | State |
-|---|---|
-| Lecturer account + class creation + join code | 🔴 |
-| Lecturer uploads class material | 🔴 |
-| Review & approve map + questions (goal map) | 🔴 |
-| Open session for the class | 🔴 |
-| Class topic map (anonymous aggregate) | 🔴 |
-| Normalized gain per topic | 🔴 |
+| Item | State | Note |
+|---|---|---|
+| Lecturer account | 🟢 | the `lecturer` role exists and `/dashboard` labels it; it only shows the learner view plus a "class tools are not built" panel |
+| Class creation + join code | 🔴 | |
+| Lecturer uploads class material | 🔴 | |
+| Review & approve map + questions (goal map) | 🔴 | |
+| Open session for the class | 🔴 | |
+| Class topic map (anonymous aggregate) | 🔴 | |
+| Normalized gain per topic | 🔴 | |
 
 ## Infrastructure
 
@@ -81,15 +90,18 @@ Evidence column says *how* it was checked, not that it "should" work.
 | CI: lint, typecheck, build on push/PR | 🟢 | `.github/workflows/deploy.yml` |
 | CD: Docker image → VPS, healthcheck + rollback | 🟢 | `deploy/`; see README "Deployment" |
 | Public URL https://bingung-id.noopal.my.id | 🟢 | Caddy → 127.0.0.1:3110, Let's Encrypt cert |
-| Database (Postgres) | 🔴 | lands with the Drizzle schema in `apps/api/src/lib/db/` |
+| Database (SQLite via Drizzle) | 🟢 | one file at `DATABASE_PATH` (default `./.data/bingung.db`, `:memory:` under `NODE_ENV=test`); hand-written idempotent DDL runs at boot; a Docker volume keeps it across deploys |
 
 ## Known limitations
 
-- **No database.** State lives in localStorage; the API is stateless. Drizzle is not wired; `docs/data-model.md` is design only.
+- **The prototype's in-flight run still lives in localStorage.** Only a *finished* run is posted, once, by the dashboard (`apps/web/src/app/lib/snapshot.ts` is the read-only bridge). An unfinished session survives a reload but not a cleared browser.
+- **A run belongs to the account that claims it first, in that browser.** The snapshot records which account posted it, so a second person signing in on the same machine never inherits it; the trade-off is that a run finished while signed out is claimed by whoever signs in next in that browser.
+- **SQLite is a single writer.** Every request that writes a run or a session serialises on one file. Fine for one demo process and a few hundred learners; a second API replica or a class-sized write burst needs Postgres (`docs/data-model.md`).
+- **No email verification, no password reset, no rate limit on `/api/auth/*`.** Better Auth is configured with email + password only; a forgotten password has no recovery path, and the sign-in form relies on Better Auth's own limiter.
 - **No audio.** The "source" step takes text. ASR is unbuilt and labelled as such.
 - **Reference map quality in L1 is not guaranteed**; scores say "similarity", never "correct". Automatic concept-map extraction is a hard task: the current benchmark leader reaches ~25–28 METEOR F1 on WIKI (Galletti, Blin & Ilkou, LDK 2025), and relation extraction — not concept naming — is the weakest part. Our two-stage pipeline plus evidence grounding removes invented relations, but it cannot guarantee that every kept relation is the pedagogically important one; a model can still cite a meta sentence ("di video ini…") as evidence. Live quality is measured with `bun run eval:maps` (rubric in `docs/research/concept-map-quality.md`).
 - **Scoring integrity is client-carried in L1.** The goal map travels from the browser to `/api/diagnose`, and the item set (including which option is correct) travels to `/api/score/test`, so a learner with devtools can read the answer key or score themselves against an edited map or item set. Acceptable for self-study; L2 must score server-side against frozen, server-held maps and items.
-- **One browser, one session.** No accounts, no sharing, no aggregate view.
+- **No sharing and no aggregate view.** Each account sees only its own runs; there is no class, no join code and no cohort view.
 - **Report sink is a JSONL file** (`REPORT_PATH`, a Docker volume in production). Nothing emails or triages it.
 - **LLM routes are unauthenticated and not rate-limited.** Do not set `LLM_API_KEY` on a public deployment until they are.
 - DeepSeek V4.1 Flash with `reasoning_effort=max` spends the entire completion budget on reasoning and returns no text for these JSON prompts (measured: 16 000 reasoning tokens, 0 characters). JSON drafting therefore runs at `LLM_JSON_EFFORT=low`, and `chatJson` degrades from the configured effort once more if a call still truncates.
@@ -118,3 +130,11 @@ Evidence column says *how* it was checked, not that it "should" work.
 | 2026-11-28 | Reference maps are gated on a research-based rubric; after 3 attempts the best buildable model draft is kept (problems listed); when nothing is buildable the API returns `draft: null` instead of the old extractive map | the old gate only checked buildability, so hub-and-spoke maps with interchangeable links ("memiliki", "mengikuti") reached learners; in Kit-Build an interchangeable link makes the diagnosis meaningless. A flawed lecture map still teaches more than an extractive sketch, and the extractive sketch itself was removed: its co-occurrence links ("terjadi berkaitan dengan program") looked like a map, so learners could not tell it apart from a real one |
 | 2026-11-28 | LLM deadlines are per call (90 s) plus a whole-build cap (300 s), not one 150 s deadline shared by every call | one deadline covered up to 3 repair attempts x 2 stages. A measured 1509-char lecture took 49 s for attempt 1 and 66 s for attempt 2, so the build died at 150 s with "LLM timed out" while attempt 3 was still running — the learner saw a model failure on a transcript that produced a clean 18-node map. With the split, the same transcript completes in 111-160 s |
 | 2026-11-28 | Link labels are chosen by reading the proposition out loud as a sentence, from a short reusable vocabulary; the rubric rejects literal translations (B6) and co-variation links (B7) | the recursion map shown to students carried "faktorial **mengilustrasikan** rekursi", "iterasi **menggantikan** rekursi", "call stack **bertambah seiring** recursive case", "memoisasi **menghindari perhitungan ulang** Fibonacci" — grammatical, but each one is the English verb rendered word for word or an inverted direction, so a lecturer would never say it and a student cannot tell which way the arrow runs. After `extract-6`: 0 of 47 delivered propositions uses a banned label, 0 has a link over 3 words, and the same lecture now produces "faktorial adalah contoh rekursi", "recursive case menambah call stack", "memoisasi mempercepat Fibonacci rekursif", "rekursi dapat diganti dengan iterasi" |
+| 2026-11-29 | Accounts and finished runs go in **SQLite via Drizzle**, not Postgres | no second service to run, and the container is capped at `mem_limit: 256m`; a single writer is enough for one API process, and the trade-off is written into `docs/data-model.md` |
+| 2026-11-29 | Migrations are hand-written idempotent DDL run at boot, not a generated migration folder | the runtime image ships only `dist/`, so a migration runner would need the SQL anyway; `tests/db.test.ts` fails when the DDL and `schema.ts` drift |
+| 2026-11-29 | The `role` field is enforced by `databaseHooks.user.create.before`, not by `additionalFields[].type` | measured: Better Auth 1.7.28 accepted `signUpEmail({ role: "admin" })` verbatim with only `additionalFields`; the hook returns 400 `INVALID_ROLE` and writes no row |
+| 2026-11-29 | The `auth` macro lives in its own Elysia plugin (`apps/api/src/routes/auth-plugin.ts`) | a macro is typed only on the instance that declares it, so a route group that merely runs under a guarding app works at runtime but fails `tsc` |
+| 2026-11-29 | The dashboard is the only writer of `lesson_run`; the prototype never imports the auth client | `/app` must stay a self-contained, offline-capable bundle (build check: the auth client appears only in the dashboard chunk), so it stores the run locally and the dashboard posts it once |
+| 2026-11-29 | A stored run is bound to the account that first posted it (`bingung.v2.runOwner` in localStorage) | observed: signing up a second account in the same browser posted the first learner's finished session into the new account. The owner record makes a run unclaimable by anyone else, and a new run gets a new `clientRunId` |
+| 2026-11-29 | `/` and `/app` are plain anchors, and the dashboard router runs with `explicitLinks` | without it the router's document-level click handler turned every `href="/app"` into a client route and answered "That page does not exist"; `PrototypeLink` is the single component that renders those anchors |
+| 2026-11-29 | "Sessions to revisit" groups by the run's **topic set** and counts only runs with a wrong cell | one row is one session and stores aggregate cells, so a wrong answer cannot be attributed to a single topic; counting clean sessions made the copy claim "1 wrong answer across 2 sessions" |

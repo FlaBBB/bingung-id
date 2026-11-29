@@ -13,6 +13,7 @@ Team: **Paguyuban Lara Ati** — Naufal Ardian, Aqsa Herry Prastyo, Fikri Muhamm
 |---|---|---|
 | **Prototype** | source → pre-test → board → post-test → result, five screens | 🟡 see `docs/status.md` |
 | **L1 — Core flow** | text → AI map + items → confidence-rated pre-test → rebuild → feedback → post-test → personal result | 🟡 runs end to end at `/app` (live drafting needs `LLM_API_KEY`; open audit findings); ASR missing |
+| **Accounts + dashboard** | email/password sign-up for `student`/`lecturer`, finished runs stored per account, progress overview at `/dashboard` | 🟢 built and browser-verified; no verification email or password reset |
 | **L2 — Class** | class + join code → lecturer approves map/items → class topic map | 🔴 not started — see `docs/scope-l2.md` |
 | **L3 — Expansion** | practice mode, peer suggestions, cross-session history | ⚪ out of scope |
 
@@ -20,7 +21,10 @@ What works today, at `/app`: paste a lecture transcript (or load the offline dem
 five pre-test items with a confidence rating → rebuild the map on a pannable canvas where every part is already
 placed → the server reports matched / missing / excessive → parallel post-test → a result that separates
 resolved misconceptions from persisting ones. The landing page is at `/`.
-What does **not** work: audio transcription, label editing, persistence beyond the browser, and every L2 feature.
+Sign up at `/daftar`, sign in at `/masuk`; `/dashboard` shows the runs stored against your account, and every
+number there comes from `GET /api/progress` — no placeholders.
+What does **not** work: audio transcription, label editing, class features, and an in-flight session surviving a
+cleared browser (only a finished run is stored server-side).
 `docs/status.md` is the authority — do not describe anything as working that isn't listed there.
 Before changing extraction, prompts, or ingestion, read `docs/agent-prd.md`: it is the harness contract
 (no user-facing model failures, deterministic repair before model repair, bounded loop, labelled fallback).
@@ -49,22 +53,29 @@ bingung-id/                  # Bun workspaces monorepo
 │   │   │   ├── index.ts     # app: mounts route groups + static web (exports type App for Eden)
 │   │   │   ├── web.ts       # serves apps/web/dist with SPA fallback
 │   │   │   ├── routes/
-│   │   │   │   └── prototype.ts  # health, extract, items, score/test, diagnose, report
-│   │   │   ├── lib/         # kit.ts, diagnosis.ts, draft.ts, items.ts, llm.ts, prompt.ts, limits.ts, guards.ts, types.ts
-│   │   │   │   ├── db/           # Drizzle schema & queries (PostgreSQL) — not wired yet
+│   │   │   │   ├── prototype.ts  # health, extract, items, score/test, diagnose, report
+│   │   │   │   ├── auth.ts       # Better Auth's endpoints under /api/auth/*
+│   │   │   │   ├── auth-plugin.ts # the { auth: true } session guard other groups `.use()`
+│   │   │   │   └── progress.ts   # /api/progress — the dashboard's only data source
+│   │   │   ├── lib/         # kit.ts, diagnosis.ts, draft.ts, items.ts, llm.ts, prompt.ts, limits.ts, guards.ts, types.ts, auth.ts
+│   │   │   │   ├── db/           # Drizzle schema, boot-time DDL, connection (SQLite)
 │   │   │   │   └── integrations/ # ASR, storage — not wired yet
 │   │   │   └── types/
-│   │   └── tests/           # bun test (kit, draft, items, limits, model-envelope parsing)
+│   │   └── tests/           # bun test (kit, draft, items, limits, model-envelope parsing, db, auth, progress)
 │   └── web/                 # @bingung/web — SolidJS 1.9 + Vite + Tailwind v4
 │       ├── index.html       # meta/OG tags (SPA)
 │       ├── preview.html     # dev-only single-section preview of the landing (?only=<Section>)
 │       ├── public/          # icon.svg, og-image.png, brand/, media/ (video + interview photos)
 │       └── src/
-│           ├── main.tsx     # picks the entry from the URL: /app → prototype, else landing
+│           ├── main.tsx     # picks the entry from the URL: /app → prototype, /masuk|/daftar|/dashboard → dashboard, else landing
 │           ├── landing.tsx, App.tsx, styles.css
 │           ├── components/landing/  # landing sections, motion primitives, content.ts
+│           ├── components/ui/       # shadcn-style primitives for the dashboard (button, card, sheet, …)
+│           ├── components/layout/   # AuthLayout, DashboardShell, PrototypeLink
+│           ├── lib/         # cn, auth-client (Better Auth), progress (typed /api/progress calls)
+│           ├── routes/      # App.tsx router + masuk/daftar/dashboard screens
 │           └── app/         # the prototype (`@/…` imports): App.tsx five-step shell, components/,
-│                            # fixtures/ (generated offline demos), lib/ (+ *.test.ts), styles.css
+│                            # fixtures/ (generated offline demos), lib/ (+ *.test.ts, snapshot.ts), styles.css
 ├── docs/                    # plan, scope, data model, API contract, harness PRD, status — read these first
 ├── scripts/
 │   ├── gen-fixture.ts       # regenerates apps/web/src/app/fixtures/*.ts offline demos
@@ -91,11 +102,13 @@ Empty directories carry a `.gitkeep`. Delete it when you add the first real file
 | Styling | Tailwind CSS v4 via `@tailwindcss/vite`; landing theme in `apps/web/src/styles.css`, prototype theme (adapted from [kitbuild-cf](https://github.com/elianiva/kitbuild-cf), MIT — see `NOTICE`) in `apps/web/src/app/styles.css` |
 | Animation | `motion` (vanilla API) wrapped in small Solid primitives in `apps/web/src/components/landing/motion/` |
 | Map UI | own board (`apps/web/src/app/components/ConceptBoard.tsx`) with dagre auto-layout |
-| DB | PostgreSQL + Drizzle ORM — **not wired**; L1 state is localStorage |
-| LLM | InferHub (OpenAI-compatible), model `cb/deepseek-v4.1-flash`; JSON calls at low reasoning effort — **draft only** |
+| DB | **SQLite** (`bun:sqlite`) + Drizzle ORM `sqlite-core`; one file at `DATABASE_PATH` (default `./.data/bingung.db`), DDL run at boot |
+| Auth | **Better Auth 1.7** — email + password, `student`/`lecturer` role, sessions in the same SQLite file |
+| LLM | InferHub ([OI]-compatible), model `cb/deepseek-v4.1-flash`; JSON calls at low reasoning effort — **draft only** |
 | ASR | not implemented; the UI says so |
 
-In production one Bun process (`apps/api/dist/server.js`) serves `/api/*` and the built web app.
+In production one Bun process (`apps/api/dist/server.js`) serves `/api/*` and the built web app, and owns the SQLite
+file on a Docker volume. Postgres arrives with L2 (`docs/data-model.md`).
 
 ---
 
@@ -109,8 +122,22 @@ bun run lint && bun run typecheck && bun run test && bun run build   # what CI r
 bun run start        # serve the production build on :3000
 ```
 
-Open http://localhost:5173 (landing) or http://localhost:5173/app (prototype).
+Open http://localhost:5173 (landing), http://localhost:5173/app (prototype), or http://localhost:5173/daftar to make
+an account and land on http://localhost:5173/dashboard.
 Working on one landing section? `http://localhost:5173/preview.html?only=Demo` renders just that file.
+
+**Accounts and storage need nothing extra in development.** The SQLite file is created on first boot at
+`./.data/bingung.db` (gitignored; override with `DATABASE_PATH`, `:memory:` under `NODE_ENV=test`), and Better Auth
+uses a built-in development secret outside production. Four variables matter in production:
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_PATH` | where the SQLite file lives; must be on the volume (the image sets `/app/.data/bingung.db`) |
+| `BETTER_AUTH_SECRET` | signs session cookies; **the server refuses to boot in production without it** (`openssl rand -base64 32`) |
+| `BETTER_AUTH_URL` | public origin the cookie is issued for (empty → `http://localhost:$PORT`) |
+| `WEB_ORIGIN` | extra origins allowed to call `/api/auth/*`, comma separated; localhost is always allowed |
+
+To reset all accounts and stored runs in development, stop the server and delete `.data/`.
 
 **No API key?** Step 01 of `/app` has two offline demos: **Load offline demo** (OOP inheritance) and **Load Big O
 course** (transcript adapted from a YouTube course, credit shown on the screen). Each loads a stored extraction plus
@@ -135,10 +162,10 @@ Every push to `main` runs `.github/workflows/deploy.yml`:
 On the VPS (`~/bingung-id`), the CI key in `~/.ssh/authorized_keys` is bound to `deploy.sh` with a forced command, so it can only run `load` and `up <sha>`. `up` copies `deploy/docker-compose.prod.yml` out of the image, starts the container on `127.0.0.1:3110`, waits for the `/api/health` healthcheck, and rolls back to the previous tag if it fails. Caddy serves it at **https://bingung-id.noopal.my.id**.
 
 - Repo secrets: `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`, `DEPLOY_HOST`, `DEPLOY_USER`.
-- Runtime secrets go in `~/bingung-id/.env` on the VPS (read through `env_file`), never in the repo. `LLM_API_KEY` there turns on live drafting at `/app`; leave it unset until the LLM routes are rate-limited (see the audit notes in the PR).
+- Runtime secrets go in `~/bingung-id/.env` on the VPS (read through `env_file`), never in the repo. `LLM_API_KEY` there turns on live drafting at `/app`; leave it unset until the LLM routes are rate-limited (see the audit notes in the PR). `BETTER_AUTH_SECRET` is **required** there — the server throws at boot in production without it.
 - "Report a wrong map" lines go to the `reports` volume (`/app/.reports/reports.jsonl`).
+- Accounts and stored runs live in the `db` volume (`/app/.data/bingung.db`, `DATABASE_PATH`). Back it up by copying that file; deleting it deletes every account. One SQLite file means one API process — do not scale the container to two replicas.
 - `deploy/deploy.sh` is not updated by CI. After changing it, copy it by hand: `scp deploy/deploy.sh nopal:bingung-id/deploy.sh`.
-- There is no database container yet. Add Postgres to `docker-compose.prod.yml` together with the Drizzle schema in `apps/api/src/lib/db/`.
 
 ---
 

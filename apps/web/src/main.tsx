@@ -1,7 +1,12 @@
-// Two apps share one build and one origin: the landing page at / and the prototype at /app.
-// The entry is chosen from the URL at load time, so each page downloads only its own JS and
-// CSS (the two have separate Tailwind themes); that runtime choice is why these are dynamic.
-const isPrototype = location.pathname === "/app" || location.pathname.startsWith("/app/");
+// Three apps share one build and one origin: the landing page at /, the prototype at /app,
+// and the account pages (/masuk, /daftar, /dashboard). The entry is chosen from the URL at
+// load time, so each page downloads only its own JS and CSS (they have separate Tailwind
+// themes and the dashboard is the only one that loads the auth client); that runtime choice
+// is why these are dynamic imports.
+const path = location.pathname;
+const isPrototype = path === "/app" || path.startsWith("/app/");
+const isAccount = path === "/masuk" || path === "/daftar" || path === "/dashboard" || path.startsWith("/dashboard/");
 
 if (isPrototype) void import("./app/main");
+else if (isAccount) void import("./dashboard");
 else void import("./landing");

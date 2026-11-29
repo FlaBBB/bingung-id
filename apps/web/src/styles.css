@@ -98,6 +98,35 @@ html {
   animation: hero-ink 0.7s cubic-bezier(0.65, 0, 0.35, 1) both;
 }
 
+/* Overlays from Kobalte (dashboard sidebar sheet, account menu): fade and slide in.
+   Kobalte marks the open element with `data-expanded`. */
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes sheet-in {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+[data-slot="sheet-overlay"][data-expanded] {
+  animation: overlay-in 0.15s ease-out;
+}
+
+[data-slot="sheet-content"][data-expanded] {
+  animation: sheet-in 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="sheet-overlay"][data-expanded],
+  [data-slot="sheet-content"][data-expanded] {
+    animation: none;
+  }
+}
+
 /* Infinite ticker: the track holds the list twice and slides by half its width. */
 @keyframes marquee {
   to {

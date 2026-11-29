@@ -1,0 +1,93 @@
+/**
+ * Schema DDL, run at boot. Not `drizzle-kit` output on purpose: the runtime image
+ * ships only `apps/api/dist` + `apps/web/dist`, so there is no migrations directory
+ * to copy and no dev dependency to run one. Every statement is idempotent
+ * (`IF NOT EXISTS`), so a restart on an existing volume is a no-op.
+ *
+ * `schema.ts` is the source of truth; `tests/db.test.ts` inserts and selects through
+ * Drizzle against this DDL, so a column that drifts fails CI.
+ */
+const DDL = `
+CREATE TABLE IF NOT EXISTS "user" (
+  "id" text PRIMARY KEY NOT NULL,
+  "name" text NOT NULL,
+  "email" text NOT NULL UNIQUE,
+  "emailVerified" integer NOT NULL DEFAULT 0,
+  "image" text,
+  "role" text NOT NULL DEFAULT 'student',
+  "createdAt" text NOT NULL,
+  "updatedAt" text NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS "session" (
+  "id" text PRIMARY KEY NOT NULL,
+  "expiresAt" text NOT NULL,
+  "token" text NOT NULL UNIQUE,
+  "createdAt" text NOT NULL,
+  "updatedAt" text NOT NULL,
+  "ipAddress" text,
+  "userAgent" text,
+  "userId" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS "session_userId_idx" ON "session" ("userId");
+
+CREATE TABLE IF NOT EXISTS "account" (
+  "id" text PRIMARY KEY NOT NULL,
+  "accountId" text NOT NULL,
+  "providerId" text NOT NULL,
+  "userId" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
+  "accessToken" text,
+  "refreshToken" text,
+  "idToken" text,
+  "accessTokenExpiresAt" text,
+  "refreshTokenExpiresAt" text,
+  "scope" text,
+  "password" text,
+  "createdAt" text NOT NULL,
+  "updatedAt" text NOT NULL
+);
+CREATE INDEX IF NOT EXISTS "account_userId_idx" ON "account" ("userId");
+
+CREATE TABLE IF NOT EXISTS "verification" (
+  "id" text PRIMARY KEY NOT NULL,
+  "identifier" text NOT NULL,
+  "value" text NOT NULL,
+  "expiresAt" text NOT NULL,
+  "createdAt" text NOT NULL,
+  "updatedAt" text NOT NULL
+);
+CREATE INDEX IF NOT EXISTS "verification_identifier_idx" ON "verification" ("identifier");
+
+CREATE TABLE IF NOT EXISTS "lesson_run" (
+  "id" integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+  "user_id" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
+  "client_run_id" text NOT NULL,
+  "topic" text NOT NULL,
+  "prompt_version" text NOT NULL,
+  "pre_correct" integer NOT NULL,
+  "pre_total" integer NOT NULL,
+  "post_correct" integer NOT NULL,
+  "post_total" integer NOT NULL,
+  "mastery" integer NOT NULL,
+  "lucky" integer NOT NULL,
+  "misconception" integer NOT NULL,
+  "unknown" integer NOT NULL,
+  "map_attempts" integer NOT NULL,
+  "map_score" real,
+  "started_at" integer,
+  "finished_at" integer,
+  "created_at" integer NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "lesson_run_user_client_idx" ON "lesson_run" ("user_id", "client_run_id");
+`;
+
+/** Minimal surface of a `bun:sqlite` handle, so tests can pass their own. */
+type SqliteLike = { exec(sql: string): unknown };
+
+export function migrate(sqlite: SqliteLike): void {
+	// WAL lets the dashboard read while a sign-in writes; foreign_keys is off by
+	// default in SQLite and the cascade from user -> session/lesson_run needs it.
+	sqlite.exec("PRAGMA journal_mode = WAL");
+	sqlite.exec("PRAGMA foreign_keys = ON");
+	sqlite.exec(DDL);
+}

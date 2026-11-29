@@ -1,0 +1,62 @@
+import type { RunSnapshot } from "@/lib/snapshot";
+
+/**
+ * Dashboard data client. The Bun process owns `/api/progress`; Vite proxies it in dev, so
+ * these are same-origin requests and the session cookie rides along by default.
+ *
+ * The server sums every number (`totals`, `weakTopics`); this file only moves JSON. Types
+ * mirror `apps/api/src/routes/progress.ts` and `lesson_run` in `apps/api/src/lib/db/schema.ts`.
+ */
+
+export type ProgressRun = {
+	id: number;
+	clientRunId: string;
+	topic: string;
+	promptVersion: string;
+	preCorrect: number;
+	preTotal: number;
+	postCorrect: number;
+	postTotal: number;
+	mastery: number;
+	lucky: number;
+	misconception: number;
+	unknown: number;
+	mapAttempts: number;
+	mapScore: number | null;
+	/** ISO strings: the columns are integer milliseconds and Elysia serialises `Date`. */
+	startedAt: string | null;
+	finishedAt: string | null;
+	createdAt: string;
+};
+
+export type CellTotals = {
+	mastery: number;
+	lucky: number;
+	misconception: number;
+	unknown: number;
+};
+
+export type WeakTopic = { topic: string; misconception: number; unknown: number; runs: number };
+
+export type ProgressSummary = {
+	runs: ProgressRun[];
+	totals: CellTotals;
+	last: ProgressRun | null;
+	weakTopics: WeakTopic[];
+};
+
+export async function fetchProgress(): Promise<ProgressSummary> {
+	const response = await fetch("/api/progress", { headers: { accept: "application/json" } });
+	if (!response.ok) throw new Error(`GET /api/progress failed: ${response.status}`);
+	return (await response.json()) as ProgressSummary;
+}
+
+/** Store one finished run. Idempotent server-side: the same `clientRunId` inserts once. */
+export async function postRun(snapshot: RunSnapshot): Promise<void> {
+	const response = await fetch("/api/progress/lesson", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(snapshot),
+	});
+	if (!response.ok) throw new Error(`POST /api/progress/lesson failed: ${response.status}`);
+}

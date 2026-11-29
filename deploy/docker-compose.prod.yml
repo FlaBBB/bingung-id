@@ -1,12 +1,16 @@
 # Used on the VPS (~/bingung-id). deploy.sh copies this file out of the image on every
 # deploy, so edit it here, never on the server.
-# No database yet: add the Postgres service together with the Drizzle schema (apps/api/src/lib/db).
+# Accounts and lesson runs live in one SQLite file on the `db` volume. Single writer by
+# design (docs/data-model.md): one container, no replica.
 name: bingung-id
 services:
   app:
     image: bingung-id:${TAG:?TAG is required}
     restart: unless-stopped
     env_file: .env
+    environment:
+      # The cookie is issued for this origin; a wrong value makes sign-in look broken.
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-https://bingung-id.noopal.my.id}
     ports:
       - "127.0.0.1:3110:3000"   # loopback only; Caddy exposes it as bingung-id.noopal.my.id
     healthcheck:
@@ -19,6 +23,9 @@ services:
     volumes:
       # "Report a wrong map" JSONL survives redeploys.
       - reports:/app/.reports
+      # Accounts + lesson runs. Back this up before any schema change.
+      - db:/app/.data
 
 volumes:
   reports:
+  db:
