@@ -21,8 +21,9 @@ What works today, at `/app`: paste a lecture transcript (or load the offline dem
 five pre-test items with a confidence rating → rebuild the map on a pannable canvas where every part is already
 placed → the server reports matched / missing / excessive → parallel post-test → a result that separates
 resolved misconceptions from persisting ones. The landing page is at `/`.
-Sign up at `/daftar`, sign in at `/masuk`; `/dashboard` shows the runs stored against your account, and every
-number there comes from `GET /api/progress` — no placeholders.
+Sign up at `/sign-up`, sign in at `/sign-in`; `/dashboard` shows the runs stored against your account, and every
+number there comes from `GET /api/progress` — no placeholders. It also keeps a streak, a weekly goal and five
+badges, all derived from those same stored runs (no points, no XP).
 What does **not** work: audio transcription, label editing, class features, and an in-flight session surviving a
 cleared browser (only a finished run is stored server-side).
 `docs/status.md` is the authority — do not describe anything as working that isn't listed there.
@@ -67,13 +68,13 @@ bingung-id/                  # Bun workspaces monorepo
 │       ├── preview.html     # dev-only single-section preview of the landing (?only=<Section>)
 │       ├── public/          # icon.svg, og-image.png, brand/, media/ (video + interview photos)
 │       └── src/
-│           ├── main.tsx     # picks the entry from the URL: /app → prototype, /masuk|/daftar|/dashboard → dashboard, else landing
+│           ├── main.tsx     # picks the entry from the URL: /app → prototype, /sign-in|/sign-up|/dashboard → dashboard, else landing
 │           ├── landing.tsx, App.tsx, styles.css
 │           ├── components/landing/  # landing sections, motion primitives, content.ts
 │           ├── components/ui/       # shadcn-style primitives for the dashboard (button, card, sheet, …)
 │           ├── components/layout/   # AuthLayout, DashboardShell, PrototypeLink
 │           ├── lib/         # cn, auth-client (Better Auth), progress (typed /api/progress calls)
-│           ├── routes/      # App.tsx router + masuk/daftar/dashboard screens
+│           ├── routes/      # App.tsx router + sign-in/sign-up/dashboard screens
 │           └── app/         # the prototype (`@/…` imports): App.tsx five-step shell, components/,
 │                            # fixtures/ (generated offline demos), lib/ (+ *.test.ts, snapshot.ts), styles.css
 ├── docs/                    # plan, scope, data model, API contract, harness PRD, status — read these first
@@ -122,7 +123,7 @@ bun run lint && bun run typecheck && bun run test && bun run build   # what CI r
 bun run start        # serve the production build on :3000
 ```
 
-Open http://localhost:5173 (landing), http://localhost:5173/app (prototype), or http://localhost:5173/daftar to make
+Open http://localhost:5173 (landing), http://localhost:5173/app (prototype), or http://localhost:5173/sign-up to make
 an account and land on http://localhost:5173/dashboard.
 Working on one landing section? `http://localhost:5173/preview.html?only=Demo` renders just that file.
 

@@ -122,6 +122,30 @@ describe("/api/progress", () => {
 		expect(weak[0]?.unknown).toBe(1);
 	});
 
+	test("the overview carries the streak and the weekly goal from the stored rows", async () => {
+		const cookie = await signUp();
+		// `run()` finishes now, so a single post is a one-day streak that includes today.
+		await postRun(cookie, run("today", "Big O notation", { mastery: 3, lucky: 1, misconception: 1, unknown: 0 }));
+
+		const momentum = (await getProgress(cookie)).momentum as {
+			streak: { current: number; longest: number; today: boolean };
+			week: { sessions: number; goal: number };
+			badges: { id: string; earned: boolean }[];
+		};
+		expect(momentum.streak).toEqual({ current: 1, longest: 1, today: true });
+		expect(momentum.week).toEqual({ sessions: 1, goal: 3 });
+		expect(momentum.badges.map((badge) => badge.id)).toEqual([
+			"first-session",
+			"streak-3",
+			"clean-sweep",
+			"calibrated",
+			"map-builder",
+		]);
+		// One right answer was a guess and one wrong answer was confident: not calibrated.
+		expect(momentum.badges.find((badge) => badge.id === "calibrated")?.earned).toBe(false);
+		expect(momentum.badges.find((badge) => badge.id === "first-session")?.earned).toBe(true);
+	});
+
 	test("one learner never sees another learner's runs", async () => {
 		const a = await signUp();
 		const b = await signUp();

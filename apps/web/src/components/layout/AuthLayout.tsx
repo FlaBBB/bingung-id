@@ -4,7 +4,7 @@ import { FOCUS_RING } from "~/components/landing/SectionIntro";
 import { cn } from "~/lib/cn";
 
 /**
- * Shared frame for `/masuk` and `/daftar`: one centred column on the landing background,
+ * Shared frame for `/sign-in` and `/sign-up`: one centred column on the landing background,
  * so the brand reads as continuous with the marketing page without loading its bundle.
  */
 export default function AuthLayout(props: {

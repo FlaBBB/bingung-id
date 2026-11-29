@@ -3,12 +3,12 @@ import { type JSX, Show } from "solid-js";
 import DashboardShell from "~/components/layout/DashboardShell";
 import { Skeleton } from "~/components/ui/separator";
 import { authClient } from "~/lib/auth-client";
-import Daftar from "~/routes/daftar";
 import Dashboard from "~/routes/dashboard";
-import Masuk from "~/routes/masuk";
+import SignIn from "~/routes/sign-in";
+import SignUp from "~/routes/sign-up";
 
 /**
- * Router for everything behind an account: `/masuk`, `/daftar`, `/dashboard`.
+ * Router for everything behind an account: `/sign-in`, `/sign-up`, `/dashboard`.
  * It is its own bundle (see `src/main.tsx`), so the landing page and the `/app` prototype
  * never pay for the auth client or the router.
  *
@@ -32,7 +32,7 @@ function Guarded(props: { children: JSX.Element }) {
 	const session = authClient.useSession();
 	return (
 		<Show when={!session().isPending} fallback={<SessionLoading />}>
-			<Show when={session().data} fallback={<Navigate href="/masuk" />}>
+			<Show when={session().data} fallback={<Navigate href="/sign-in" />}>
 				{props.children}
 			</Show>
 		</Show>
@@ -61,8 +61,8 @@ function NotFound() {
 export default function App() {
 	return (
 		<Router explicitLinks>
-			<Route path="/masuk" component={Masuk} />
-			<Route path="/daftar" component={Daftar} />
+			<Route path="/sign-in" component={SignIn} />
+			<Route path="/sign-up" component={SignUp} />
 			<Route path="/dashboard" component={DashboardLayout}>
 				<Route component={Dashboard} />
 			</Route>

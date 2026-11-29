@@ -1,4 +1,9 @@
 import ArrowRight from "lucide-solid/icons/arrow-right";
+import Check from "lucide-solid/icons/check";
+import Flame from "lucide-solid/icons/flame";
+import Lock from "lucide-solid/icons/lock";
+import Medal from "lucide-solid/icons/medal";
+import Target from "lucide-solid/icons/target";
 import { For, Show, createMemo, createSignal, onMount } from "solid-js";
 import PrototypeLink from "~/components/layout/PrototypeLink";
 import { Badge } from "~/components/ui/badge";
@@ -196,6 +201,105 @@ export default function Dashboard() {
 						</Card>
 
 						<div class="grid gap-4 lg:grid-cols-3">
+							{/*
+							 * Gamification, but only from stored rows: a streak, a weekly goal and five
+							 * badges the API derives from `lesson_run`. No points or XP — a score would
+							 * need a weighting nobody agreed on and would read like a grade.
+							 */}
+							<Card class="min-w-0 lg:col-span-3">
+								<CardHeader>
+									<CardTitle>Your momentum</CardTitle>
+									<CardDescription>
+										Streak, weekly goal and badges are counted from the sessions stored above. Each one is a check on
+										data you already have — there is no score to farm.
+									</CardDescription>
+								</CardHeader>
+								<CardContent class="grid gap-5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)]">
+									<div class="flex items-start gap-3">
+										<span class="grid size-10 shrink-0 place-items-center rounded-full bg-brand-soft text-brand-ink">
+											<Flame class="size-5" aria-hidden="true" />
+										</span>
+										<div>
+											<p class="text-xs font-semibold uppercase tracking-widest text-muted">Streak</p>
+											<p class="mt-0.5 font-display text-2xl font-bold text-ink">
+												<Show when={data().momentum.streak.current > 0} fallback="None yet">
+													{plural(data().momentum.streak.current, "day")}
+												</Show>
+											</p>
+											<p class="mt-1 text-xs leading-relaxed text-muted">
+												<Show
+													when={data().momentum.streak.current > 0}
+													fallback="Finish a session today to start one."
+												>
+													{data().momentum.streak.today
+														? "Today is counted. Come back tomorrow to extend it."
+														: "A session today keeps it alive."}
+												</Show>
+												<Show when={data().momentum.streak.longest > data().momentum.streak.current}>
+													{" "}
+													Longest: {plural(data().momentum.streak.longest, "day")}.
+												</Show>
+											</p>
+										</div>
+									</div>
+
+									<div class="flex items-start gap-3">
+										<span class="grid size-10 shrink-0 place-items-center rounded-full bg-brand-soft text-brand-ink">
+											<Target class="size-5" aria-hidden="true" />
+										</span>
+										<div class="min-w-0 flex-1">
+											<p class="text-xs font-semibold uppercase tracking-widest text-muted">This week</p>
+											<p class="mt-0.5 font-display text-2xl font-bold text-ink">
+												{data().momentum.week.sessions}
+												<span class="text-base font-semibold text-muted">/{data().momentum.week.goal}</span>
+											</p>
+											<Progress
+												class="mt-2 h-2"
+												label={`${data().momentum.week.sessions} of ${data().momentum.week.goal} sessions finished in the last seven days`}
+												segments={[
+													{ value: data().momentum.week.sessions, class: "bg-brand", label: "Finished" },
+													{
+														value: Math.max(data().momentum.week.goal - data().momentum.week.sessions, 0),
+														class: "bg-transparent",
+														label: "To go",
+													},
+												]}
+											/>
+											<p class="mt-1.5 text-xs text-muted">sessions in the last seven days</p>
+										</div>
+									</div>
+
+									<div class="sm:col-span-2 lg:col-span-1">
+										<p class="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-muted">
+											<Medal class="size-3.5" aria-hidden="true" />
+											Badges
+										</p>
+										<ul class="mt-2 flex flex-wrap gap-2">
+											<For each={data().momentum.badges}>
+												{(badge) => (
+													<li>
+														<Badge
+															variant={badge.earned ? "mastery" : "default"}
+															class={badge.earned ? undefined : "text-muted/70"}
+															title={`${badge.hint}${badge.target > 1 ? ` (${badge.current}/${badge.target})` : ""}`}
+														>
+															<Show when={badge.earned} fallback={<Lock class="size-3" aria-hidden="true" />}>
+																<Check class="size-3" aria-hidden="true" />
+															</Show>
+															{badge.label}
+														</Badge>
+													</li>
+												)}
+											</For>
+										</ul>
+										<p class="mt-2 text-xs leading-relaxed text-muted">
+											{data().momentum.badges.filter((badge) => badge.earned).length} of{" "}
+											{data().momentum.badges.length} earned. Hover a badge to see what unlocks it.
+										</p>
+									</div>
+								</CardContent>
+							</Card>
+
 							<Card class="min-w-0 lg:col-span-2">
 								<CardHeader>
 									<CardTitle>Answers after learning</CardTitle>

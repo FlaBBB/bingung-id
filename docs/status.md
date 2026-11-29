@@ -42,11 +42,12 @@ Evidence column says *how* it was checked, not that it "should" work.
 | Screen 05 Result (pre/post, map delta, resolved vs persisting misconceptions) | 🟢 | browser-verified: 80% → 100%, 1/1 resolved |
 | Reload keeps the session | 🟢 | browser reload on the result screen |
 | Single-process deploy | 🟡 | API + landing + `/app` from one Bun process (`bun run start`): index, hashed assets, SPA fallback, `/api/*`; the Docker image is built by CI on deploy, not re-verified locally after the merge |
-| Tests | 🟢 | 96 API + 24 web tests pass (`bun run test`) |
+| Tests | 🟢 | 111 API + 24 web tests pass (`bun run test`) |
 | Typecheck (api + web) | 🟢 | `bun run typecheck` clean |
-| Accounts: sign up / sign in / sign out, `student` + `lecturer` role | 🟢 | browser: `/daftar` with the role radio → `/dashboard`; `/masuk` after sign out; reload keeps the session. `bun test` covers `USER_ALREADY_EXISTS`, `PASSWORD_TOO_SHORT`, a rejected `role: "admin"` (400 `INVALID_ROLE`, no row), 401 without a cookie |
+| Accounts: sign up / sign in / sign out, `student` + `lecturer` role | 🟢 | browser: `/sign-up` with the role radio → `/dashboard`; `/sign-in` after sign out; reload keeps the session. `bun test` covers `USER_ALREADY_EXISTS`, `PASSWORD_TOO_SHORT`, a rejected `role: "admin"` (400 `INVALID_ROLE`, no row), 401 without a cookie |
 | Finished run → `lesson_run` row | 🟢 | browser: offline demo run (5 topics, pre 5/5, post 4/5, 1 map attempt) posted once by the dashboard; `sqlite3 .data/bingung.db 'select count(*) from lesson_run'` → 1 after two dashboard loads. A second account signing in on the same browser did **not** claim that run |
-| Dashboard `/dashboard` (greeting, next step, cell split, pre/post, last lesson, sessions to revisit, recent sessions, lecturer panel) | 🟢 | browser at 1280 px and 420 px: every number matches `/api/progress` for the same account; empty state before the first run; lecturer sees "Class tools are not built yet" |
+| Dashboard `/dashboard` (greeting, next step, momentum, cell split, pre/post, last lesson, sessions to revisit, recent sessions, lecturer panel) | 🟢 | browser at 1280 px and 420 px: every number matches `/api/progress` for the same account; empty state before the first run; lecturer sees "Class tools are not built yet" |
+| Momentum card: streak, weekly goal (`3` sessions), five badges | 🟢 | browser: one stored run → "1 day" streak with "Today is counted", `1/3` this week, `first-session` earned (check icon, `mastery` chip) and the other four locked (lock icon, muted, `title` = hint). `bun test` pins the clock: streak continuity/breaks/longest, same-day dedupe, a UTC+7 late-night run, the 7-day window, every badge rule, and the `target` cap. No XP/score: each badge is a boolean over stored runs |
 
 ## L1 — Core flow
 

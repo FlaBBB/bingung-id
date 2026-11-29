@@ -2,6 +2,7 @@ import { Elysia, t } from "elysia";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db/index.ts";
 import { lessonRun } from "@/lib/db/schema.ts";
+import { momentum } from "@/lib/momentum.ts";
 import { authPlugin } from "@/routes/auth-plugin.ts";
 
 /**
@@ -72,7 +73,7 @@ export const progressRoutes = new Elysia({ name: "progress" })
 	/** Dashboard overview: this user's runs, cell totals, latest run, weak topics. */
 	.get(
 		"/api/progress",
-		async ({ user }) => {
+		async ({ user, query }) => {
 			const runs = await db
 				.select(rows)
 				.from(lessonRun)
@@ -105,9 +106,26 @@ export const progressRoutes = new Elysia({ name: "progress" })
 				(a, b) => b.misconception - a.misconception || b.unknown - a.unknown || a.topic.localeCompare(b.topic),
 			);
 
-			return { runs, totals, last: runs[0] ?? null, weakTopics };
+			// Streak and the weekly goal are calendar facts, so they need the caller's
+			// timezone: `tzOffset` is `Date#getTimezoneOffset()` and defaults to UTC.
+			const summary = momentum(
+				runs.map((run) => ({
+					at: (run.finishedAt ?? run.createdAt).getTime(),
+					postTotal: run.postTotal,
+					postCorrect: run.postCorrect,
+					lucky: run.lucky,
+					misconception: run.misconception,
+					mapScore: run.mapScore,
+				})),
+				{ now: Date.now(), offsetMinutes: query.tzOffset ?? 0 },
+			);
+
+			return { runs, totals, last: runs[0] ?? null, weakTopics, momentum: summary };
 		},
-		{ auth: true },
+		{
+			auth: true,
+			query: t.Object({ tzOffset: t.Optional(t.Numeric({ minimum: -840, maximum: 840 })) }),
+		},
 	)
 
 	/**

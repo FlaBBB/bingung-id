@@ -50,7 +50,7 @@ cookie, and every query is scoped to the caller's `user.id`.
 
 | Method | Route | Purpose | Input | Output |
 |---|---|---|---|---|
-| GET | `/api/progress` | dashboard overview | — | `{ runs[], totals{ mastery, lucky, misconception, unknown }, last\|null, weakTopics[] }` |
+| GET | `/api/progress` | dashboard overview | `?tzOffset=-420` (optional) | `{ runs[], totals{ mastery, lucky, misconception, unknown }, last\|null, weakTopics[], momentum }` |
 | POST | `/api/progress/lesson` | store one finished run | see below | `{ id }` |
 | DELETE | `/api/progress` | delete the caller's runs | — | `{ deleted }` |
 
@@ -81,6 +81,18 @@ cookie, and every query is scoped to the caller's `user.id`.
   one row is a session with a topic *set*, so a wrong answer cannot be attributed to a
   single topic inside it.
 - **`totals`** sums the four cells over the returned runs, in SQL-returned order.
+- **`momentum`** is the dashboard's gamification, and it is derived, never stored:
+  `{ streak: { current, longest, today }, week: { sessions, goal }, badges[] }`. Every badge is a
+  boolean over the same `runs`, so no number on screen can be invented
+  (`apps/api/src/lib/momentum.ts`):
+  `first-session` (≥1 run), `streak-3` (longest run of consecutive days ≥3), `clean-sweep`
+  (any run with `post.correct === post.total`), `calibrated` (any run with no lucky guess and no
+  confident miss), `map-builder` (any run with `mapScore ≥ 0.8`). Each badge carries
+  `earned`, `hint`, and `current`/`target` (capped at `target`). There is no points or XP score.
+- **`tzOffset`** is `Date#getTimezoneOffset()` in minutes, i.e. minutes to add to local time to
+  reach UTC: UTC+7 sends `-420`. Optional, clamped to `-840..840`, default `0` (UTC). Streaks are
+  calendar facts, so the client supplies its offset; the server never guesses one. A day that is
+  not over yet does not break a streak, and two runs on one day count as one day.
 
 ## Rules the routes enforce
 

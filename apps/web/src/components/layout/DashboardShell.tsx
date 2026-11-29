@@ -51,7 +51,7 @@ export default function DashboardShell(props: { children: JSX.Element }) {
 	async function signOut() {
 		const { error } = await authClient.signOut();
 		if (error) return;
-		navigate("/masuk", { replace: true });
+		navigate("/sign-in", { replace: true });
 	}
 
 	const navLinks = (onNavigate?: () => void) => (

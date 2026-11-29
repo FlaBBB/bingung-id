@@ -38,15 +38,39 @@ export type CellTotals = {
 
 export type WeakTopic = { topic: string; misconception: number; unknown: number; runs: number };
 
+export type BadgeId = "first-session" | "streak-3" | "clean-sweep" | "calibrated" | "map-builder";
+
+export type Badge = {
+	id: BadgeId;
+	label: string;
+	/** What unlocks it, shown as the chip's tooltip while locked. */
+	hint: string;
+	earned: boolean;
+	current: number;
+	target: number;
+};
+
+/** Mirrors `apps/api/src/lib/momentum.ts`: every field is derived from the stored runs. */
+export type Momentum = {
+	streak: { current: number; longest: number; today: boolean };
+	week: { sessions: number; goal: number };
+	badges: Badge[];
+};
+
 export type ProgressSummary = {
 	runs: ProgressRun[];
 	totals: CellTotals;
 	last: ProgressRun | null;
 	weakTopics: WeakTopic[];
+	momentum: Momentum;
 };
 
 export async function fetchProgress(): Promise<ProgressSummary> {
-	const response = await fetch("/api/progress", { headers: { accept: "application/json" } });
+	// The streak is a calendar fact, so the server needs the caller's offset (UTC+7 → -420).
+	const tzOffset = new Date().getTimezoneOffset();
+	const response = await fetch(`/api/progress?tzOffset=${tzOffset}`, {
+		headers: { accept: "application/json" },
+	});
 	if (!response.ok) throw new Error(`GET /api/progress failed: ${response.status}`);
 	return (await response.json()) as ProgressSummary;
 }
