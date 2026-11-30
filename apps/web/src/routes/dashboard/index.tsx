@@ -14,11 +14,23 @@ import { Separator, Skeleton } from "~/components/ui/separator";
 import { authClient } from "~/lib/auth-client";
 import { cn } from "~/lib/cn";
 import {
+	CELLS,
+	answeredTotal,
+	badgeSummary,
+	cellSplit,
+	claimSentence,
+	formatWhen,
+	nextStepFor,
+	plural,
+	runCells,
+	streakHeadline,
+	streakNote,
+	sumAnswers,
+} from "~/lib/dashboard-view";
+import {
 	fetchProgress,
 	postRun,
-	type CellTotals,
 	type Momentum,
-	type ProgressRun,
 	type ProgressSummary,
 } from "~/lib/progress";
 import { runClaimState, readRunOwner, writeRunClaim, writeRunDeclined } from "~/lib/run-claim";
@@ -34,39 +46,6 @@ import { readRunSnapshot, type RunSnapshot } from "@/lib/snapshot";
  * `clientRunId` in `~/lib/run-claim`. The server still dedupes by `(user, clientRunId)`,
  * so a double click cannot store two rows.
  */
-
-const CELLS = [
-	{ key: "mastery", label: "Right, sure", bar: "bg-mastery", text: "text-mastery" },
-	{ key: "lucky", label: "Right, guessed", bar: "bg-lucky", text: "text-lucky" },
-	{ key: "misconception", label: "Wrong, sure", bar: "bg-miscon", text: "text-miscon" },
-	{ key: "unknown", label: "Wrong, guessed", bar: "bg-notyet", text: "text-notyet" },
-] as const satisfies readonly { key: keyof CellTotals; label: string; bar: string; text: string }[];
-
-const when = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
-
-function formatWhen(iso: string | null): string {
-	if (!iso) return "not recorded";
-	const date = new Date(iso);
-	return Number.isNaN(date.getTime()) ? "not recorded" : when.format(date);
-}
-
-function percent(part: number, total: number): number {
-	return total > 0 ? Math.round((part / total) * 100) : 0;
-}
-
-/** `plural(1, "answer")` → `"1 answer"`; `plural(2, "answer")` → `"2 answers"`. */
-function plural(count: number, noun: string): string {
-	return `${count} ${noun}${count === 1 ? "" : "s"}`;
-}
-
-function runCells(run: ProgressRun): CellTotals {
-	return {
-		mastery: run.mastery,
-		lucky: run.lucky,
-		misconception: run.misconception,
-		unknown: run.unknown,
-	};
-}
 
 /**
  * The gamified strip: streak, weekly goal, five badges. Every number is a count over the
@@ -90,22 +69,8 @@ function MomentumCard(props: { momentum: Momentum; class?: string }) {
 					</span>
 					<div>
 						<p class="text-xs font-semibold uppercase tracking-widest text-muted">Streak</p>
-						<p class="mt-0.5 font-display text-2xl font-bold text-ink">
-							<Show when={props.momentum.streak.current > 0} fallback="None yet">
-								{plural(props.momentum.streak.current, "day")}
-							</Show>
-						</p>
-						<p class="mt-1 text-xs leading-relaxed text-muted">
-							<Show when={props.momentum.streak.current > 0} fallback="Finish a session today to start one.">
-								{props.momentum.streak.today
-									? "Today is counted. Come back tomorrow to extend it."
-									: "A session today keeps it alive."}
-							</Show>
-							<Show when={props.momentum.streak.longest > props.momentum.streak.current}>
-								{" "}
-								Longest: {plural(props.momentum.streak.longest, "day")}.
-							</Show>
-						</p>
+						<p class="mt-0.5 font-display text-2xl font-bold text-ink">{streakHeadline(props.momentum)}</p>
+						<p class="mt-1 text-xs leading-relaxed text-muted">{streakNote(props.momentum)}</p>
 					</div>
 				</div>
 
@@ -158,10 +123,7 @@ function MomentumCard(props: { momentum: Momentum; class?: string }) {
 							)}
 						</For>
 					</ul>
-					<p class="mt-2 text-xs leading-relaxed text-muted">
-						{props.momentum.badges.filter((badge) => badge.earned).length} of {props.momentum.badges.length} earned.
-						Hover a badge to see what unlocks it.
-					</p>
+					<p class="mt-2 text-xs leading-relaxed text-muted">{badgeSummary(props.momentum.badges)}</p>
 				</div>
 			</CardContent>
 		</Card>
@@ -229,44 +191,12 @@ export default function Dashboard() {
 	const runs = createMemo(() => summary()?.runs ?? []);
 	const answered = createMemo(() => {
 		const totals = summary()?.totals;
-		return totals ? totals.mastery + totals.lucky + totals.misconception + totals.unknown : 0;
+		return totals ? answeredTotal(totals) : 0;
 	});
 
-	/** Pre and post correct answers summed over every stored run. */
-	const answers = createMemo(() => {
-		let pre = 0;
-		let preTotal = 0;
-		let post = 0;
-		let postTotal = 0;
-		for (const run of runs()) {
-			pre += run.preCorrect;
-			preTotal += run.preTotal;
-			post += run.postCorrect;
-			postTotal += run.postTotal;
-		}
-		return {
-			pre,
-			preTotal,
-			post,
-			postTotal,
-			deltaPoints: percent(post, postTotal) - percent(pre, preTotal),
-		};
-	});
+	const answers = createMemo(() => sumAnswers(runs()));
 
-	const nextStep = createMemo(() => {
-		const weak = summary()?.weakTopics[0];
-		if (weak) {
-			const wrong = weak.misconception + weak.unknown;
-			return {
-				title: "Revisit a finished session",
-				body: `${plural(wrong, "wrong answer")} on ${weak.topic} across ${plural(weak.runs, "session")}; ${weak.misconception} ${weak.misconception === 1 ? "was" : "were"} answered with confidence.`,
-			};
-		}
-		return {
-			title: "Run a session on a new topic",
-			body: "Every stored post-test answer was right, so no topic stands out for review. A new transcript is the fastest way to find where understanding breaks.",
-		};
-	});
+	const nextStep = createMemo(() => nextStepFor(summary()?.weakTopics ?? []));
 
 	return (
 		<div class="flex flex-col gap-6">
@@ -286,9 +216,7 @@ export default function Dashboard() {
 							<CardTitle>Add this session to {firstName()}'s account?</CardTitle>
 							<CardDescription>
 								This browser has a finished session that is not stored on any account yet:{" "}
-								<span class="font-medium text-ink">{snapshot().topic}</span> — pre-test{" "}
-								{snapshot().pre.correct}/{snapshot().pre.total}, post-test {snapshot().post.correct}/
-								{snapshot().post.total}, {plural(snapshot().mapAttempts, "map attempt")}. Adding it copies
+								<span class="font-medium text-ink">{claimSentence(snapshot())}</span> Adding it copies
 								those numbers to this account; nothing is recalculated.
 							</CardDescription>
 						</CardHeader>
@@ -396,15 +324,18 @@ export default function Dashboard() {
 										}))}
 									/>
 									<ul class="grid gap-2 sm:grid-cols-2">
-										<For each={CELLS}>
+										<For each={cellSplit(data().totals)}>
 											{(cell) => (
 												<li class="flex items-baseline justify-between gap-3 text-sm">
 													<span class="flex items-center gap-2">
-														<span aria-hidden="true" class={`size-2.5 rounded-full ${cell.bar}`} />
+														<span
+															aria-hidden="true"
+															class={`size-2.5 rounded-full ${CELLS.find((entry) => entry.key === cell.key)?.bar ?? ""}`}
+														/>
 														<span class="text-ink">{cell.label}</span>
 													</span>
 													<span class="font-mono text-xs text-muted">
-														{data().totals[cell.key]} · {percent(data().totals[cell.key], answered())}%
+														{cell.count} · {cell.share}%
 													</span>
 												</li>
 											)}
