@@ -422,7 +422,7 @@ export const MEDIA: {
   interviews: [
     {
       photo: "/media/interviews/session.jpg",
-      alt: "Video-call grid from one of our student interview sessions, with every name and face pixelated.",
+      alt: "Video-call grid from one of our student interview sessions, with participant names blurred.",
       quote: null,
       who: "One of our interview sessions, run over a video call",
     },
