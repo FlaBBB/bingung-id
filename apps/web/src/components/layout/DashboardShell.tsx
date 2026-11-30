@@ -4,6 +4,7 @@ import LayoutDashboard from "lucide-solid/icons/layout-dashboard";
 import LogOut from "lucide-solid/icons/log-out";
 import Menu from "lucide-solid/icons/menu";
 import Plus from "lucide-solid/icons/plus";
+import SettingsIcon from "lucide-solid/icons/settings";
 import X from "lucide-solid/icons/x";
 import { type Component, type JSX, For, Show, createSignal } from "solid-js";
 import Wordmark from "~/components/landing/Wordmark";
@@ -27,6 +28,7 @@ const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visi
 const NAV: { href: string; label: string; icon: Component<{ class?: string }> }[] = [
 	{ href: "/dashboard", label: "Overview", icon: LayoutDashboard },
 	{ href: "/app", label: "New session", icon: Plus },
+	{ href: "/settings", label: "Settings", icon: SettingsIcon },
 ];
 
 function roleLabel(role: User["role"]): string {
@@ -47,6 +49,8 @@ export default function DashboardShell(props: { children: JSX.Element }) {
 	const user = () => session().data?.user;
 	const name = () => user()?.name ?? "Your account";
 	const role = () => user()?.role ?? "student";
+	/** The header names the section: `/settings` is its own page, everything else is the dashboard. */
+	const pageTitle = () => (location.pathname === "/settings" ? "Settings" : "Dashboard");
 
 	async function signOut() {
 		const { error } = await authClient.signOut();
@@ -182,7 +186,7 @@ export default function DashboardShell(props: { children: JSX.Element }) {
 						</SheetContent>
 					</Sheet>
 
-					<p class="font-display text-base font-semibold text-ink">Dashboard</p>
+					<p class="font-display text-base font-semibold text-ink">{pageTitle()}</p>
 
 					<div class="ml-auto flex items-center gap-2">
 						<PrototypeLink

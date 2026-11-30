@@ -44,6 +44,10 @@ not the static catch-all. Config lives in `apps/api/src/lib/auth.ts`.
 | POST | `/api/auth/sign-up/email` | create an account and sign in | `{ name, email, password, role?: "student" \| "lecturer" }` | `{ token, user }` + `Set-Cookie` |
 | POST | `/api/auth/sign-in/email` | sign in | `{ email, password }` | `{ token, user }` + `Set-Cookie` |
 | POST | `/api/auth/sign-out` | drop the session | — | `{ success: true }`, cookie cleared |
+| POST | `/api/auth/change-password` | replace the password (session required) | `{ currentPassword, newPassword, revokeOtherSessions? }` | `{ token, user }` + `Set-Cookie` |
+| POST | `/api/auth/request-password-reset` | create a one-hour reset token | `{ email, redirectTo }` | `{ status: true, message }` |
+| GET | `/api/auth/reset-password/:token?callbackURL=…` | forward the token to the app | — | `302` to `callbackURL?token=…` or `?error=INVALID_TOKEN` |
+| POST | `/api/auth/reset-password` | set a new password from a token | `{ newPassword, token }` | `{ status: true }` |
 | GET | `/api/auth/get-session` | current session | — | `{ session, user }` or `null` |
 | GET | `/api/auth/ok` | handler liveness | — | `{ ok: true }` |
 
@@ -53,10 +57,25 @@ Rules:
   `400 { code: "INVALID_ROLE" }` and no row is written.
 - **Password minimum is 8 characters.** A duplicate email answers ≥ 400 with
   `"… already exists"`; a wrong password on sign-in answers 401.
-- **Session cookie** is Better Auth's (`httpOnly`, signed) with a 5-minute cookie cache, so
-  a sign-out takes effect within that window.
-- **No email verification, no password reset, no OAuth.** `emailVerified` stays `false`;
-  nothing is ever mailed.
+- **Session cookie** is Better Auth's (`httpOnly`, signed). There is no cookie cache: a
+  revoked session stops working on the next request, not within a five-minute window.
+  That is what makes "change the password, other devices are out" true rather than
+  eventual.
+- **`change-password`** verifies `currentPassword` (wrong → `400 { code: "INVALID_PASSWORD" }`)
+  and, with `revokeOtherSessions: true`, deletes every other session and answers with a
+  fresh `Set-Cookie` for the caller. A password reset always revokes every session.
+- **Reset tokens are single-use and expire after one hour**
+  (`resetPasswordTokenExpiresIn`), stored as a `verification` row
+  `identifier = "reset-password:<token>"`, `value = <userId>`. A used or expired token
+  answers `400 { code: "INVALID_TOKEN" }`. A too-short `newPassword` fails *before* the
+  token is consumed, so a typo does not burn the link.
+- **`request-password-reset` does not reveal whether an address has an account**: known
+  and unknown emails get the identical `{ status: true, message }` body. `redirectTo` must
+  be a trusted origin.
+- **Nothing is emailed.** There is no mailer on this deployment, so `sendResetPassword`
+  writes the link to the server log (`[auth] password reset link for <email>: <url>`); the
+  `/forgot-password` page says so instead of promising an email. `emailVerified` stays
+  `false`, and there is no OAuth.
 
 ## Progress — `/api/progress*` (session required)
 

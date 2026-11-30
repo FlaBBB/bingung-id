@@ -6,7 +6,14 @@
 const path = location.pathname;
 const isPrototype = path === "/app" || path.startsWith("/app/");
 const isAccount =
-	path === "/sign-in" || path === "/sign-up" || path === "/dashboard" || path.startsWith("/dashboard/");
+	path === "/sign-in" ||
+	path === "/sign-up" ||
+	path === "/forgot-password" ||
+	path === "/reset-password" ||
+	path === "/dashboard" ||
+	path.startsWith("/dashboard/") ||
+	path === "/settings" ||
+	path.startsWith("/settings/");
 
 if (isPrototype) void import("./app/main");
 else if (isAccount) void import("./dashboard");

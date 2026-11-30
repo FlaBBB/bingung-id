@@ -57,7 +57,15 @@ export default function SignIn() {
 				</div>
 
 				<div class="flex flex-col gap-1.5">
-					<Label for="password">Password</Label>
+					<div class="flex items-baseline justify-between gap-2">
+						<Label for="password">Password</Label>
+						<A
+							href="/forgot-password"
+							class="text-xs font-medium text-muted underline-offset-4 hover:text-brand-ink hover:underline"
+						>
+							Forgot it?
+						</A>
+					</div>
 					<Input
 						id="password"
 						name="password"

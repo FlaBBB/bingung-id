@@ -4,9 +4,11 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { db, schema } from "./db/index.ts";
 
 /**
- * Email/password accounts only: no OAuth provider, no email verification, no reset.
- * `emailVerified` therefore stays false and no mail is ever sent — recorded as a
- * known limitation in docs/status.md.
+ * Email/password accounts only: no OAuth provider, no email verification. Password *reset*
+ * exists (a forgotten password is not a dead end) but there is no mail server on this
+ * deployment, so `sendResetPassword` writes the link to the server log instead of sending
+ * it — the one honest delivery channel we have. `emailVerified` therefore stays false.
+ * Recorded in docs/status.md.
  *
  * Roles are chosen by the user at sign-up. Anyone can pick `lecturer`; L2 makes the
  * lecturer the owner of a class, and that gap is written down, not papered over.
@@ -56,7 +58,21 @@ export const auth = betterAuth({
 	secret: secret(),
 	trustedOrigins: trustedOrigins(),
 	database: drizzleAdapter(db, { provider: "sqlite", schema }),
-	emailAndPassword: { enabled: true, minPasswordLength: 8 },
+	emailAndPassword: {
+		enabled: true,
+		minPasswordLength: 8,
+		// One hour: long enough to find the link in the log, short enough that a leaked
+		// token dies the same day.
+		resetPasswordTokenExpiresIn: 60 * 60,
+		// A reset is how someone recovers a stolen account, so every other session must
+		// die with the old password.
+		revokeSessionsOnPasswordReset: true,
+		sendResetPassword: async ({ user, url }) => {
+			// No mailer: the link is the operator's to hand over. Never pretend it was
+			// emailed — the sign-in form says exactly where it goes.
+			console.info(`[auth] password reset link for ${user.email}: ${url}`);
+		},
+	},
 	user: {
 		additionalFields: {
 			role: {
@@ -82,9 +98,11 @@ export const auth = betterAuth({
 		},
 	},
 	session: {
-		// A signed cookie cache skips a DB read on every dashboard request. Short on
-		// purpose: a sign-out must take effect quickly, and 5 min is the default.
-		cookieCache: { enabled: true, maxAge: 5 * 60 },
+		// No signed cookie cache. It saves one indexed SQLite read per request but keeps a
+		// deleted session alive until the cache expires, and this app promises that a
+		// password change or reset signs other devices out *now*. A revoked session must be
+		// revoked on the next request, so the session row is the only authority.
+		cookieCache: { enabled: false },
 	},
 });
 

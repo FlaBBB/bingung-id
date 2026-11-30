@@ -4,6 +4,9 @@ import DashboardShell from "~/components/layout/DashboardShell";
 import { Skeleton } from "~/components/ui/separator";
 import { authClient } from "~/lib/auth-client";
 import Dashboard from "~/routes/dashboard";
+import ForgotPassword from "~/routes/forgot-password";
+import ResetPassword from "~/routes/reset-password";
+import Settings from "~/routes/settings";
 import SignIn from "~/routes/sign-in";
 import SignUp from "~/routes/sign-up";
 
@@ -63,8 +66,13 @@ export default function App() {
 		<Router explicitLinks>
 			<Route path="/sign-in" component={SignIn} />
 			<Route path="/sign-up" component={SignUp} />
+			<Route path="/forgot-password" component={ForgotPassword} />
+			<Route path="/reset-password" component={ResetPassword} />
 			<Route path="/dashboard" component={DashboardLayout}>
 				<Route component={Dashboard} />
+			</Route>
+			<Route path="/settings" component={DashboardLayout}>
+				<Route component={Settings} />
 			</Route>
 			<Route path="*" component={NotFound} />
 		</Router>
