@@ -1,8 +1,11 @@
 # Concept-map flow v2 — UX plan
 
 Agreed 2026-11-30, revised the same day after reading `wip/ingest-audio-pdf`: **the prototype's source
-flow is the product's source flow.** This is not built yet; `docs/status.md` remains the source of truth
-for what works.
+flow is the product's source flow.** `docs/status.md` remains the source of truth for what works.
+
+The first slice of P0 has landed: the provider layer and the two ingest routes (audio → transcript,
+PDF → text) are on this branch, behind a session, with 29 ported tests. Nothing of the flow — material
+persistence, the gate, the board, the feedback — is built yet.
 
 Decisions taken in review:
 

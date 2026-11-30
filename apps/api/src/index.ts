@@ -1,6 +1,7 @@
 import { Elysia } from "elysia";
 import { authRoutes } from "./routes/auth";
 import { classRoutes } from "./routes/class";
+import { ingestRoutes } from "./routes/ingest";
 import { mapsRoutes } from "./routes/maps";
 import { progressRoutes } from "./routes/progress";
 import { prototypeRoutes } from "./routes/prototype";
@@ -12,6 +13,7 @@ import { webRoutes } from "./web";
 export const app = new Elysia()
 	.use(authRoutes)
 	.use(prototypeRoutes)
+	.use(ingestRoutes)
 	.use(mapsRoutes)
 	.use(progressRoutes)
 	.use(classRoutes)
