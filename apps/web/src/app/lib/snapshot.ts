@@ -4,7 +4,8 @@ import type { TestScore } from "@/lib/types";
 /**
  * Read-only bridge from the prototype's persisted run (localStorage, prefix `bingung.v2`)
  * to the dashboard's lesson row. The prototype never posts anything itself: it stays
- * offline-capable, and the dashboard asks for this snapshot once per mount.
+ * offline-capable, and the dashboard reads this snapshot and asks the person whether the
+ * run belongs to their account (the answer is kept in `~/lib/run-claim`).
  *
  * Nothing here is recomputed or invented — every field is copied from a stored signal.
  * When a run is incomplete (no pre-test, no post-test, no extraction) this returns null
@@ -67,43 +68,4 @@ export function readRunSnapshot(): RunSnapshot | null {
 		mapScore: attempts.length > 0 ? attempts[attempts.length - 1]!.score : null,
 		startedAt,
 	};
-}
-
-/**
- * Which account already took charge of the run currently in the snapshot.
- *
- * The snapshot lives in the browser, not in the account, so without this record a second
- * person signing in on the same machine would have the first person's finished session
- * posted into their account. Once a run is bound to an account it is never posted to a
- * different one; a new run has a new `clientRunId` and is unbound again.
- */
-export type RunOwner = { clientRunId: string; userId: string };
-
-const OWNER_KEY = "bingung.v2.runOwner";
-
-export function readRunOwner(): RunOwner | null {
-	try {
-		const raw = localStorage.getItem(OWNER_KEY);
-		if (!raw) return null;
-		const parsed: unknown = JSON.parse(raw);
-		if (!parsed || typeof parsed !== "object") return null;
-		const { clientRunId, userId } = parsed as Partial<RunOwner>;
-		return typeof clientRunId === "string" && typeof userId === "string" ? { clientRunId, userId } : null;
-	} catch {
-		return null;
-	}
-}
-
-/** Call only after the server accepted the run, so a failed post can be retried. */
-export function writeRunOwner(clientRunId: string, userId: string): void {
-	try {
-		localStorage.setItem(OWNER_KEY, JSON.stringify({ clientRunId, userId } satisfies RunOwner));
-	} catch {
-		// Storage full or blocked: the server still dedupes by (user, clientRunId).
-	}
-}
-
-/** True when this run belongs to another account, so this one must not claim it. */
-export function isForeignRun(owner: RunOwner | null, clientRunId: string, userId: string): boolean {
-	return owner !== null && owner.clientRunId === clientRunId && owner.userId !== userId;
 }

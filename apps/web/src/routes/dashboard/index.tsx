@@ -7,6 +7,7 @@ import Target from "lucide-solid/icons/target";
 import { For, Show, createMemo, createSignal, onMount } from "solid-js";
 import PrototypeLink from "~/components/layout/PrototypeLink";
 import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { Progress } from "~/components/ui/progress";
 import { Separator, Skeleton } from "~/components/ui/separator";
@@ -20,13 +21,18 @@ import {
 	type ProgressRun,
 	type ProgressSummary,
 } from "~/lib/progress";
-import { isForeignRun, readRunOwner, readRunSnapshot, writeRunOwner } from "@/lib/snapshot";
+import { runClaimState, readRunOwner, writeRunClaim, writeRunDeclined } from "~/lib/run-claim";
+import { readRunSnapshot, type RunSnapshot } from "@/lib/snapshot";
 
 /**
  * Dashboard overview. Every figure below is summed by the API from `lesson_run` rows for
  * this account — nothing is a placeholder and nothing is recomputed from a local blob.
- * The one thing this page writes is the finished prototype run, posted once per mount;
- * the server dedupes it by `clientRunId`, so reloading cannot double count.
+ *
+ * The one write this page makes is a finished prototype run, and only after the person
+ * confirms it: a run found in this browser that no account has decided about is offered in
+ * a card ("Add to my account" / "Not mine"), and the answer is remembered per
+ * `clientRunId` in `~/lib/run-claim`. The server still dedupes by `(user, clientRunId)`,
+ * so a double click cannot store two rows.
  */
 
 const CELLS = [
@@ -167,6 +173,9 @@ export default function Dashboard() {
 	const [summary, setSummary] = createSignal<ProgressSummary | null>(null);
 	const [loadError, setLoadError] = createSignal<string | null>(null);
 	const [recordError, setRecordError] = createSignal<string | null>(null);
+	/** A finished run in this browser that no account has decided about yet. */
+	const [pending, setPending] = createSignal<RunSnapshot | null>(null);
+	const [claiming, setClaiming] = createSignal(false);
 
 	const user = () => session().data?.user;
 	const firstName = () => (user()?.name ?? "").split(/\s+/)[0] || "there";
@@ -179,19 +188,42 @@ export default function Dashboard() {
 	async function load() {
 		const snapshot = readRunSnapshot();
 		const userId = user()?.id;
-		if (snapshot && userId && !isForeignRun(readRunOwner(), snapshot.clientRunId, userId)) {
-			try {
-				await postRun(snapshot);
-				writeRunOwner(snapshot.clientRunId, userId);
-			} catch {
-				setRecordError("Your last session could not be saved to this account. It is still on this device.");
-			}
+		// Never post on mount. The run is in this browser, not in the account, so the person
+		// has to say it is theirs — that is the whole difference between this and the old
+		// silent claim, which handed one learner's finished session to the next sign-in.
+		if (snapshot && userId && runClaimState(readRunOwner(), snapshot.clientRunId, userId) === "unclaimed") {
+			setPending(snapshot);
 		}
 		try {
 			setSummary(await fetchProgress());
 		} catch {
 			setLoadError("Could not load your progress. Check that the API is running, then reload.");
 		}
+	}
+
+	async function addRun() {
+		const snapshot = pending();
+		const userId = user()?.id;
+		if (!snapshot || !userId || claiming()) return;
+		setClaiming(true);
+		setRecordError(null);
+		try {
+			await postRun(snapshot);
+			writeRunClaim(snapshot.clientRunId, userId);
+			setPending(null);
+			setSummary(await fetchProgress());
+		} catch {
+			setRecordError("Your last session could not be saved to this account. It is still on this device.");
+		} finally {
+			setClaiming(false);
+		}
+	}
+
+	function declineRun() {
+		const snapshot = pending();
+		if (!snapshot) return;
+		writeRunDeclined(snapshot.clientRunId);
+		setPending(null);
 	}
 
 	const runs = createMemo(() => summary()?.runs ?? []);
@@ -246,6 +278,35 @@ export default function Dashboard() {
 						: "Your learning progress, recorded from the sessions you finished."}
 				</p>
 			</header>
+
+			<Show when={pending()}>
+				{(snapshot) => (
+					<Card class="border-brand/30 bg-brand-soft" data-testid="claim-run">
+						<CardHeader>
+							<CardTitle>Add this session to {firstName()}'s account?</CardTitle>
+							<CardDescription>
+								This browser has a finished session that is not stored on any account yet:{" "}
+								<span class="font-medium text-ink">{snapshot().topic}</span> — pre-test{" "}
+								{snapshot().pre.correct}/{snapshot().pre.total}, post-test {snapshot().post.correct}/
+								{snapshot().post.total}, {plural(snapshot().mapAttempts, "map attempt")}. Adding it copies
+								those numbers to this account; nothing is recalculated.
+							</CardDescription>
+						</CardHeader>
+						<CardContent class="flex flex-wrap items-center gap-2">
+							<Button variant="brand" disabled={claiming()} onClick={() => void addRun()}>
+								{claiming() ? "Adding…" : "Add to my account"}
+							</Button>
+							<Button variant="outline" disabled={claiming()} onClick={declineRun}>
+								Not mine
+							</Button>
+							<p class="w-full text-xs leading-relaxed text-muted">
+								"Not mine" leaves the session on this device and records no run on your account. It is asked
+								once per finished session, so a shared computer never hands your numbers to the next person.
+							</p>
+						</CardContent>
+					</Card>
+				)}
+			</Show>
 
 			<Show when={recordError()}>
 				{(message) => (
