@@ -1,3 +1,4 @@
+import { LINK_INLINE } from "./SectionIntro";
 import Wordmark from "./Wordmark";
 
 export default function Footer() {
@@ -8,6 +9,17 @@ export default function Footer() {
           <div>
             <Wordmark />
             <p class="mt-3 text-muted">Confused shouldn't mean silent.</p>
+            <p class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+              <a href="/sign-in" class={LINK_INLINE}>
+                Sign in
+              </a>
+              <a href="/sign-up" class={LINK_INLINE}>
+                Create an account
+              </a>
+              <a href="/app" class={LINK_INLINE}>
+                Open the demo
+              </a>
+            </p>
           </div>
           <div class="text-sm text-muted md:text-right">
             <p>Built for STACK 2026, Case 1: Smarter Campus and Learning</p>

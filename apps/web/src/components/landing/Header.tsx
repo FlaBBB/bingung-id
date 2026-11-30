@@ -12,11 +12,19 @@ export default function Header() {
           <Wordmark />
         </a>
         <HeaderNav />
-        <Magnetic strength={0.25}>
-          <a href="#demo" class={BUTTON_PRIMARY_SM}>
-            Try a question
+        <div class="flex shrink-0 items-center gap-3">
+          <a
+            href="/sign-in"
+            class={`rounded-lg whitespace-nowrap text-sm font-medium text-muted transition-colors hover:text-ink ${FOCUS_RING}`}
+          >
+            Sign in
           </a>
-        </Magnetic>
+          <Magnetic strength={0.25}>
+            <a href="#demo" class={BUTTON_PRIMARY_SM}>
+              Try a question
+            </a>
+          </Magnetic>
+        </div>
       </div>
       <ScrollProgress />
     </header>

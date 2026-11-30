@@ -375,10 +375,14 @@ export const COMPARE_SAMPLE: readonly {
 ];
 
 /**
- * Real media for the Video and Voices sections. Everything is `null` until the team has the real file,
- * and each section shows a "coming soon" placeholder for every `null` slot (never fake content).
+ * Real media for the Video and Voices sections. A `null` slot renders a "coming soon" placeholder
+ * (never fake content), so this file is the single switch between placeholder and real material.
  *
- * How to fill it:
+ * The pitch video and both interview photos are real: `public/media/pitch-video.mp4` (the STACK 2026
+ * semifinal cut) with a poster frame, and two interview stills. The interview names in the video-call
+ * screenshot are pixelated out — the participants did not agree to be named on a public page.
+ *
+ * To add or replace one:
  * 1. Drop the file under `public/media/` (paths below are relative to `public/`, starting with `/media/`).
  * 2. Set the matching field here, e.g. `src: "/media/pitch.mp4"`.
  */
@@ -406,18 +410,28 @@ export type MediaInterview = {
 
 export const MEDIA: {
   video: MediaVideo;
-  interviews: readonly [MediaInterview, MediaInterview, MediaInterview];
+  /** Only the interviews we actually have material for; an empty array hides the section's cards. */
+  interviews: readonly MediaInterview[];
 } = {
   video: {
-    src: null,
-    poster: null,
+    src: "/media/pitch-video.mp4",
+    poster: "/media/pitch-poster.jpg",
     title: "bingung.id pitch video",
     captions: null,
   },
   interviews: [
-    { photo: null, alt: null, quote: null, who: null },
-    { photo: null, alt: null, quote: null, who: null },
-    { photo: null, alt: null, quote: null, who: null },
+    {
+      photo: "/media/interviews/session.jpg",
+      alt: "Video-call grid from one of our student interview sessions, with every name and face pixelated.",
+      quote: null,
+      who: "One of our interview sessions, run over a video call",
+    },
+    {
+      photo: "/media/interviews/students.jpg",
+      alt: "Two students at a wooden table with their laptops open during one of our in-person interviews.",
+      quote: null,
+      who: "One of our in-person interview sessions",
+    },
   ],
 };
 

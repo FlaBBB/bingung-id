@@ -76,58 +76,77 @@ function VoiceCard(props: { item: MediaInterview; index: number }) {
       <Show
         when={props.item.quote}
         fallback={
-          <div class="relative mx-1 mt-5 rounded-2xl border border-dashed border-line bg-bg px-4 py-3">
-            <span
-              aria-hidden="true"
-              class="absolute -top-1.5 left-6 size-3 rotate-45 border-l border-t border-dashed border-line bg-bg"
-            />
-            <p class="flex items-center gap-2 text-sm text-muted">
-              <span aria-hidden="true" class="flex gap-1">
-                <span class="size-1.5 rounded-full bg-muted/50 animate-pulse motion-reduce:animate-none" />
-                <span class="size-1.5 rounded-full bg-muted/50 animate-pulse [animation-delay:150ms] motion-reduce:animate-none" />
-                <span class="size-1.5 rounded-full bg-muted/50 animate-pulse [animation-delay:300ms] motion-reduce:animate-none" />
-              </span>
-              Quote coming soon
-            </p>
-          </div>
+          <Show
+            when={props.item.who}
+            fallback={
+              <div class="relative mx-1 mt-5 rounded-2xl border border-dashed border-line bg-bg px-4 py-3">
+                <span
+                  aria-hidden="true"
+                  class="absolute -top-1.5 left-6 size-3 rotate-45 border-l border-t border-dashed border-line bg-bg"
+                />
+                <p class="flex items-center gap-2 text-sm text-muted">
+                  <span aria-hidden="true" class="flex gap-1">
+                    <span class="size-1.5 rounded-full bg-muted/50 animate-pulse motion-reduce:animate-none" />
+                    <span class="size-1.5 rounded-full bg-muted/50 animate-pulse [animation-delay:150ms] motion-reduce:animate-none" />
+                    <span class="size-1.5 rounded-full bg-muted/50 animate-pulse [animation-delay:300ms] motion-reduce:animate-none" />
+                  </span>
+                  Quote coming soon
+                </p>
+              </div>
+            }
+          >
+            {(who) => <figcaption class="mx-1 mt-5 text-sm leading-relaxed text-ink">{who()}</figcaption>}
+          </Show>
         }
       >
         {(quote) => (
-          <blockquote class="relative mx-1 mt-5 rounded-2xl bg-brand-soft px-4 py-3 text-ink">
-            <span aria-hidden="true" class="absolute -top-1.5 left-6 size-3 rotate-45 bg-brand-soft" />
-            <p class="relative leading-relaxed">“{quote()}”</p>
-          </blockquote>
+          <>
+            <blockquote class="relative mx-1 mt-5 rounded-2xl bg-brand-soft px-4 py-3 text-ink">
+              <span aria-hidden="true" class="absolute -top-1.5 left-6 size-3 rotate-45 bg-brand-soft" />
+              <p class="relative leading-relaxed">“{quote()}”</p>
+            </blockquote>
+            <Show when={props.item.who}>
+              {(who) => <figcaption class="mx-1 mt-3 text-sm font-medium text-muted">{who()}</figcaption>}
+            </Show>
+          </>
         )}
-      </Show>
-
-      <Show when={props.item.who}>
-        {(who) => <figcaption class="mx-1 mt-3 text-sm font-medium text-muted">{who()}</figcaption>}
       </Show>
     </figure>
   );
 }
 
+/** One column for a single card, two or three as the material allows. Literal classes for Tailwind. */
+const GRID = {
+  1: "md:grid-cols-1",
+  2: "md:grid-cols-2",
+  3: "md:grid-cols-3",
+} as const;
+
 export default function Voices() {
+  const interviews = MEDIA.interviews;
+  const columns = () => GRID[Math.min(interviews.length, 3) as 1 | 2 | 3];
   return (
     <section id="voices" class={SECTION_CLASS}>
       <SectionIntro eyebrow="From our interviews" title="We asked students first." mark="students">
-        Photos and quotes from the first-year students we interviewed.
+        Stills from the sessions where we asked first-year students what confuses them.
       </SectionIntro>
-      <ul class="mt-14 grid gap-8 px-1 md:grid-cols-3 md:gap-8 md:px-0">
-        <For each={MEDIA.interviews}>
-          {(item, i) => (
-            <li
-              class={`w-[86%] max-w-80 md:w-auto md:max-w-none md:justify-self-stretch ${CARD_STYLES[i() % CARD_STYLES.length].place}`}
-            >
-              <Reveal delay={i() * 0.1} class="h-full">
-                <Tilt max={8} class="group h-full">
-                  <VoiceCard item={item} index={i()} />
-                </Tilt>
-              </Reveal>
-            </li>
-          )}
-        </For>
-      </ul>
+      <Show when={interviews.length > 0}>
+        <ul class={`mt-14 grid gap-8 px-1 md:gap-8 md:px-0 ${columns()}`}>
+          <For each={interviews}>
+            {(item, i) => (
+              <li
+                class={`w-[86%] max-w-80 md:w-auto md:max-w-none md:justify-self-stretch ${CARD_STYLES[i() % CARD_STYLES.length].place}`}
+              >
+                <Reveal delay={i() * 0.1} class="h-full">
+                  <Tilt max={8} class="group h-full">
+                    <VoiceCard item={item} index={i()} />
+                  </Tilt>
+                </Reveal>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
     </section>
   );
 }

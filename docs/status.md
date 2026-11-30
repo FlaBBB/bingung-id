@@ -92,7 +92,7 @@ Evidence column says *how* it was checked, not that it "should" work.
 
 | Item | State | Note |
 |---|---|---|
-| Landing page (English, animated design-preview mockups, 3-question interactive demo, interactive topic map, logo, illustrations, video + interview-photo slots) | 🟢 | nothing in it is a working product feature; mockups use sample data; video/photos show "coming soon" until `MEDIA` in `content.ts` is filled |
+| Landing page (English, animated design-preview mockups, 3-question interactive demo, interactive topic map, logo, illustrations, pitch video, two interview stills, sign-in / sign-up links) | 🟢 | nothing in it is a working product feature; mockups use sample data. The pitch video (`public/media/pitch-video.mp4`, 1:52, with poster) and the two interview stills (`public/media/interviews/`) are real files set in `MEDIA` in `content.ts`. The video-call still has every participant's name **and face** pixelated: they did not agree to be named or shown on a public page. No interview quote is published yet, so the photo cards carry captions only. Header, hero, closing CTA and footer link to `/sign-in` and `/sign-up` |
 | CI: lint, typecheck, build on push/PR | 🟢 | `.github/workflows/deploy.yml` |
 | CD: Docker image → VPS, healthcheck + rollback | 🟢 | `deploy/`; see README "Deployment" |
 | Public URL https://bingung-id.noopal.my.id | 🟢 | Caddy → 127.0.0.1:3110, Let's Encrypt cert |

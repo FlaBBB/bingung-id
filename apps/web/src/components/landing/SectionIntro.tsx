@@ -6,6 +6,9 @@ export const SECTION_CLASS = "mx-auto w-full max-w-6xl px-5 md:px-8 py-20 md:py-
 export const FOCUS_RING =
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand";
 
+/** A link inside running text (sign in / create an account), not a button. */
+export const LINK_INLINE = `rounded-sm font-medium text-ink underline decoration-brand decoration-2 underline-offset-4 hover:text-brand-ink ${FOCUS_RING}`;
+
 // One button system: fixed heights + leading-none keep labels optically centred,
 // and size lives in one place so callers never stack conflicting paddings.
 const BUTTON_BASE = `inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium leading-none transition-colors ${FOCUS_RING}`;
@@ -17,6 +20,7 @@ const SECONDARY = "border border-line bg-surface text-ink hover:border-ink";
 export const BUTTON_PRIMARY = `${BUTTON_BASE} ${SIZE_MD} ${PRIMARY}`;
 export const BUTTON_SECONDARY = `${BUTTON_BASE} ${SIZE_MD} ${SECONDARY}`;
 export const BUTTON_PRIMARY_SM = `${BUTTON_BASE} ${SIZE_SM} ${PRIMARY}`;
+export const BUTTON_SECONDARY_SM = `${BUTTON_BASE} ${SIZE_SM} ${SECONDARY}`;
 
 export default function SectionIntro(props: {
   eyebrow: string;

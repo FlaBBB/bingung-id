@@ -3,7 +3,7 @@ import { For, type JSX } from "solid-js";
 import HeroVisual from "./HeroVisual";
 import Magnetic from "./motion/Magnetic";
 import SampleTag from "./SampleTag";
-import { BUTTON_PRIMARY, BUTTON_SECONDARY, SECTION_CLASS } from "./SectionIntro";
+import { BUTTON_PRIMARY, BUTTON_SECONDARY, LINK_INLINE, SECTION_CLASS } from "./SectionIntro";
 
 // Hero text animates with CSS (styles.css `.hero-*`), so it starts on first paint and the OS
 // reduce-motion setting turns it off.
@@ -80,6 +80,13 @@ export default function Hero() {
               </a>
             </Magnetic>
           </div>
+          <p class="hero-rise mt-4 text-sm text-muted" style={delay(780)}>
+            Already have an account?{" "}
+            <a href="/sign-in" class={LINK_INLINE}>
+              Sign in
+            </a>{" "}
+            to see your sessions.
+          </p>
         </div>
 
         <div class="flex flex-col items-center gap-4">
