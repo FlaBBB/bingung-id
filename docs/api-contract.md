@@ -7,16 +7,31 @@ Every mutation validates its body with Elysia's `t` schema. The LLM drafts conte
 never produces a score. All scoring is deterministic code in `apps/api/src/lib/`
 (`diagnosis.ts`, `items.ts`), so the same input always yields the same numbers.
 
-## Extraction and scoring (no account required)
+## Extraction (session required) and scoring (open)
 
 | Method | Route | Purpose | Input | Output |
 |---|---|---|---|---|
 | GET | `/api/health` | liveness + limits (container healthcheck; the web reads `limits`) | — | `{ ok, limits }` |
-| POST | `/api/extract` | transcript → draft map + kit | `{ transcript }` | `{ draft, map\|null, kit\|null, problems[], model, promptVersion, durationMs }` |
-| POST | `/api/items` | transcript → 5 pre/post item pairs | `{ transcript, concepts?[] }` | `{ items\|null, problems[], model, promptVersion, durationMs, disclaimer }` |
+| POST | `/api/extract` | transcript → draft map + kit | `{ transcript }` | `{ draft, map\|null, kit\|null, problems[], model, promptVersion, durationMs, sessionId\|null }` |
+| POST | `/api/items` | transcript → 5 pre/post item pairs | `{ transcript, concepts?[] }` | `{ items\|null, problems[], model, promptVersion, durationMs, disclaimer, sessionId\|null }` |
 | POST | `/api/score/test` | score one form (`pre` or `post`) | `{ items, form, answers[{ itemId, optionId, confidence }] }` | `{ form, items[], correct, total, mastery, lucky, misconception, unknown, disclaimer, basis }` |
 | POST | `/api/diagnose` | goal map vs learner map | `{ goalMap, learnerMap }` | `{ items[], correct, missing, excessive, score, totalGoalPropositions, totalLearnerPropositions, basis, disclaimer }` |
 | POST | `/api/report` | "report a wrong map" | `{ kind, detail?, context? }` | `{ id }` — one JSONL line in `REPORT_PATH` |
+
+`/api/extract` and `/api/items` spend a paid model call, so both require a session and both
+are metered per account:
+
+- `401 { error }` without a session. The message names the way out: the offline demo on the
+  same screen needs no account.
+- `503 { error }` when `LLM_API_KEY` is unset. No budget is consumed — the key is checked
+  before the counter.
+- `429 { error }` when the account has used its `LLM_DAILY_LIMIT` (default 20) drafts for
+  the UTC day. The counter increments *before* the upstream call, so a call that times out
+  is still billed; the message names the limit and the 00:00 UTC reset.
+
+`sessionId` is the stored copy of what the route just issued (`lesson_session`, keyed by
+`(user_id, fingerprint)`). It is additive — a caller that ignores it behaves as before.
+
 
 ## Accounts — `/api/auth/*` (Better Auth 1.7)
 
@@ -96,8 +111,10 @@ cookie, and every query is scoped to the caller's `user.id`.
 
 ## Rules the routes enforce
 
-- **Correctness is server-derived.** `/api/score/test` reads `correct` from the item payload it was given and
-  rejects an answer that does not belong to the form; the client never sends a verdict.
+- **Correctness is server-derived.** `/api/score/test` rejects an answer that does not belong to the form;
+  the client never sends a verdict. When the caller is signed in and the item set matches one this server
+  issued, the *stored* copy is scored, so an edited payload cannot rescore itself. `basis` says which copy
+  decided the result: `server_items` or `client_items`.
 - **A wrong answer can name its misconception.** Every distractor without `correct: true` must carry
   `misconception` and `explanation`; `/api/items` returns `problems[]` and `items: null` when the draft breaks
   that contract.
@@ -107,18 +124,23 @@ cookie, and every query is scoped to the caller's `user.id`.
   Transcripts are capped at `MAX_TRANSCRIPT_CHARS` (default 60 000 — a 30-minute lecture).
 - **CORS is not wildcard.** Localhost on any port plus any origin listed in `WEB_ORIGIN`. Better Auth
   separately trusts `WEB_ORIGIN` plus the localhost dev origins.
-- **Scores carry their basis.** Both scoring routes return `basis: "ai_reference"` and a `disclaimer` string;
-  the UI renders the returned disclaimer instead of hardcoding it, so an L2 `lecturer_approved` basis cannot
-  silently keep the AI label.
+- **Results carry their basis.** `/api/score/test` returns `basis: "server_items" | "client_items"` and
+  `/api/diagnose` returns `basis: "server_map" | "client_map"`, plus a `disclaimer` string. The `server_*`
+  values mean a signed-in caller's own issued copy decided the numbers; the `client_*` values mean the
+  payload did, which is what the signed-out offline demo gets. The UI renders the returned disclaimer
+  instead of hardcoding it, so an L2 `lecturer_approved` basis cannot silently keep the AI label.
 - **A learner's rows are theirs.** No route reads across accounts; `/api/progress` and `/api/progress/lesson`
-  are the only endpoints that touch `lesson_run`, and both filter on the session's `user.id`.
-- **Extraction and scoring stay open.** `/api/extract`, `/api/items`, `/api/score/test`, `/api/diagnose` and
-  `/api/report` need no session — the `/app` prototype must run signed out and offline. They are also
-  unauthenticated and not rate-limited; see `docs/status.md`.
+  are the only endpoints that touch `lesson_run`, and both filter on the session's `user.id`. `lesson_session`
+  is read and written under the same rule, and `/api/diagnose` finds an issued map only among the caller's own rows.
+- **Scoring and diagnosis stay open.** `/api/score/test`, `/api/diagnose` and `/api/report` need no session —
+  the `/app` prototype must score its shipped fixture while signed out and offline. Only the two routes that
+  spend a model call (`/api/extract`, `/api/items`) require an account, and only those are metered; see
+  `docs/status.md`.
 
 ## Not implemented
 
 `/api/materi`, `/api/materi/transkrip` (audio), `/api/draft/label`, `/api/draft/freeze`, `/api/kit`, `/api/sesi`,
-`/api/jawaban`, `/api/peta`, `/api/hasil`, and every `/api/kelas*` route from the old draft. An unfinished run
-still lives in the browser; only a finished run is posted, once, by `/dashboard`. Class aggregates and sharing
-are L2.
+`/api/jawaban`, `/api/peta`, `/api/hasil`, and every `/api/kelas*` route from the old draft. There is no route
+that lists or resumes a stored `lesson_session`: the map and item set are reachable only through the reply that
+issued them, so "pick up this lesson on another device" is not implemented. A finished run is still posted once,
+by `/dashboard`. Class aggregates and sharing are L2.

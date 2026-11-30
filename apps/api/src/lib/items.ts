@@ -191,6 +191,24 @@ export function isTestItem(value: unknown): value is TestItem {
 	});
 }
 
+/**
+ * The item set as the browser receives it: options carry `id` and `text` only, because the
+ * correct one is the answer. Scoring resolves the full set from `lesson_session` by this
+ * projection's fingerprint (`lib/sessions.ts`).
+ */
+export function isIssuedItem(value: unknown): boolean {
+	if (!isRecord(value)) return false;
+	if (typeof value.id !== "string" || typeof value.topic !== "string") return false;
+	return (["pre", "post"] as const).every((key) => {
+		const form = value[key];
+		if (!isRecord(form) || typeof form.stem !== "string" || !Array.isArray(form.options)) return false;
+		return form.options.every(
+			(option: unknown) =>
+				isRecord(option) && typeof option.id === "string" && typeof option.text === "string",
+		);
+	});
+}
+
 export function isTestAnswer(value: unknown): value is TestAnswer {
 	if (!isRecord(value)) return false;
 	if (typeof value.itemId !== "string" || typeof value.optionId !== "string") return false;

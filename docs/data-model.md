@@ -1,10 +1,10 @@
 # Data model
 
-**Implemented today (SQLite):** the four Better Auth tables and one table of our own,
-`lesson_run`. Everything below "Target model" is still design for L2 — no code, no
-migration. The interim schema is `apps/api/src/lib/db/schema.ts` and the DDL that runs at
-boot is `apps/api/src/lib/db/migrate.ts`; `apps/api/tests/db.test.ts` fails when the two
-drift.
+**Implemented today (SQLite):** the four Better Auth tables and five tables of our own —
+`lesson_run`, `llm_usage`, `lesson_session`, `class`, `class_member`. Everything below
+"Target model" is still design for L2 — no code, no migration. The interim schema is
+`apps/api/src/lib/db/schema.ts` and the DDL that runs at boot is
+`apps/api/src/lib/db/migrate.ts`; `apps/api/tests/db.test.ts` fails when the two drift.
 
 ## Implemented: `apps/api/src/lib/db/`
 
@@ -56,6 +56,54 @@ Rules the table already enforces:
 4. **Granularity limit:** one row is one session, with aggregate cells. A wrong answer
    cannot be attributed to a single topic inside it, which is why the dashboard groups by
    the run's topic *set*.
+
+### `llm_usage` — the drafting budget
+
+| Column | Meaning |
+|---|---|
+| `user_id` | fk → `user`, cascade |
+| `day` | `YYYY-MM-DD` in **UTC** |
+| `count` | attempts started that day |
+
+`(user_id, day)` is the primary key, so one row per account per UTC day; `consumeLlmQuota`
+inserts 1 or increments and returns `{ ok, used, limit }`. The row is written **before** the
+upstream call, so a timed-out attempt still counts — it was billed. The limit is read from
+`LLM_DAILY_LIMIT` at call time (default 20), never stored.
+
+### `lesson_session` — what the server issued
+
+| Column | Meaning |
+|---|---|
+| `id` | pk (random hex) |
+| `user_id` | fk → `user`, cascade |
+| `kind` | `"map"` or `"items"` |
+| `fingerprint` | sha256 over the canonical JSON of the *answer-free* projection |
+| `payload` | JSON: `{ map, kit }` for `map`, the full `TestItem[]` (answers included) for `items` |
+| `created_at` | integer ms |
+
+`(user_id, fingerprint)` is unique: re-issuing identical content reuses the row and returns
+the same id. Rules:
+
+1. The fingerprint is computed over the same projection the browser receives (options keep
+   only `id` and `text`), so both sides hash one value. Flipping `correct` does not move it;
+   rewording a stem does.
+2. `findSession` answers only for the exact fingerprint, and only for the caller's own rows.
+   An edited item set therefore matches nothing, and scoring falls back to `client_items`.
+3. `issuedMapFor` matches on the **sorted node-id set** among the account's 20 newest `map`
+   rows, not on the whole map: label editing is the only edit L1 allows and ids survive it.
+   The stored labels are what diagnosis compares against.
+
+### `class` and `class_member` — the lecturer slice
+
+**Tables exist; no route uses them yet** (slice 7 is in progress).
+
+| Table | Columns |
+|---|---|
+| `class` | `id` (pk), `lecturer_id` (fk → `user`), `name`, `join_code` (unique), `created_at` |
+| `class_member` | `class_id` (fk → `class`, cascade), `user_id` (fk → `user`, cascade), `joined_at`; PK on both |
+
+The Drizzle export is `classGroup` because `class` is a reserved-ish word in TypeScript;
+the table name stays `class`. The join code is short and class-scoped, not a session code.
 
 ## Target model (L2 — design only, nothing implemented)
 

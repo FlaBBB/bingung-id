@@ -79,6 +79,39 @@ CREATE TABLE IF NOT EXISTS "lesson_run" (
   "created_at" integer NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "lesson_run_user_client_idx" ON "lesson_run" ("user_id", "client_run_id");
+
+CREATE TABLE IF NOT EXISTS "llm_usage" (
+  "user_id" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
+  "day" text NOT NULL,
+  "count" integer NOT NULL DEFAULT 0,
+  PRIMARY KEY ("user_id", "day")
+);
+
+CREATE TABLE IF NOT EXISTS "lesson_session" (
+  "id" text PRIMARY KEY NOT NULL,
+  "user_id" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
+  "kind" text NOT NULL,
+  "fingerprint" text NOT NULL,
+  "payload" text NOT NULL,
+  "created_at" integer NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "lesson_session_user_fingerprint_idx" ON "lesson_session" ("user_id", "fingerprint");
+CREATE INDEX IF NOT EXISTS "lesson_session_user_kind_idx" ON "lesson_session" ("user_id", "kind");
+
+CREATE TABLE IF NOT EXISTS "class" (
+  "id" text PRIMARY KEY NOT NULL,
+  "lecturer_id" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
+  "name" text NOT NULL,
+  "join_code" text NOT NULL UNIQUE,
+  "created_at" integer NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS "class_member" (
+  "class_id" text NOT NULL REFERENCES "class"("id") ON DELETE CASCADE,
+  "user_id" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
+  "joined_at" integer NOT NULL,
+  PRIMARY KEY ("class_id", "user_id")
+);
 `;
 
 /** Minimal surface of a `bun:sqlite` handle, so tests can pass their own. */

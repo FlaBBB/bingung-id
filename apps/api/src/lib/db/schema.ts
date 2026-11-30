@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, real, uniqueIndex, index } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, real, uniqueIndex, index, primaryKey } from "drizzle-orm/sqlite-core";
 
 /**
  * SQLite schema. `migrate.ts` holds the matching DDL and runs it at boot; a test
@@ -116,3 +116,85 @@ export const lessonRun = sqliteTable(
 
 export type LessonRunRow = typeof lessonRun.$inferSelect;
 export type LessonRunInsert = typeof lessonRun.$inferInsert;
+
+/**
+ * LLM budget per account per UTC day. `/api/extract` and `/api/items` each spend real
+ * money, so an authenticated account gets a fixed number of *attempts* per day — a failed
+ * draft still costs a call, so the counter increments before the request, not after.
+ *
+ * `day` is the UTC date (`YYYY-MM-DD`), so the window resets at midnight UTC for everyone;
+ * a caller's local midnight would let one account straddle two windows.
+ */
+export const llmUsage = sqliteTable(
+	"llm_usage",
+	{
+		userId: text("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		day: text("day").notNull(),
+		count: integer("count").notNull().default(0),
+	},
+	(table) => [primaryKey({ columns: [table.userId, table.day] })],
+);
+
+/**
+ * Content the server issued and will score against: the drafted map (`kind = "map"`) or
+ * the item set (`kind = "items"`), keyed by the fingerprint of the *stripped* copy that
+ * was handed to the browser. Scoring looks the row up by that fingerprint and reads the
+ * payload, so a client cannot rescore against an item set it edited — and, for items, the
+ * correct option never leaves this table.
+ *
+ * `id` is returned to the client as `sessionId` (additive; the prototype ignores it) so a
+ * future client can address the session directly instead of by fingerprint.
+ */
+export const lessonSession = sqliteTable(
+	"lesson_session",
+	{
+		id: text("id").primaryKey(),
+		userId: text("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		kind: text("kind").notNull(),
+		fingerprint: text("fingerprint").notNull(),
+		/** JSON: the full map/kit or item set, answers included. Never leaves the server. */
+		payload: text("payload").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+	},
+	(table) => [
+		uniqueIndex("lesson_session_user_fingerprint_idx").on(table.userId, table.fingerprint),
+		index("lesson_session_user_kind_idx").on(table.userId, table.kind),
+	],
+);
+
+/**
+ * A class is a lecturer's group and a join code. There is deliberately no approved goal map
+ * and no "open session" yet (docs/scope-l2.md K4/K5 are still 🔴): the only thing this buys
+ * is an anonymous aggregate over the runs members finish *after* joining.
+ */
+export const classGroup = sqliteTable("class", {
+	id: text("id").primaryKey(),
+	lecturerId: text("lecturer_id")
+		.notNull()
+		.references(() => user.id, { onDelete: "cascade" }),
+	name: text("name").notNull(),
+	joinCode: text("join_code").notNull().unique(),
+	createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+/** Membership, with the moment the student joined: earlier runs are not counted. */
+export const classMember = sqliteTable(
+	"class_member",
+	{
+		classId: text("class_id")
+			.notNull()
+			.references(() => classGroup.id, { onDelete: "cascade" }),
+		userId: text("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		joinedAt: integer("joined_at", { mode: "timestamp_ms" }).notNull(),
+	},
+	(table) => [primaryKey({ columns: [table.classId, table.userId] })],
+);
+
+export type ClassRow = typeof classGroup.$inferSelect;
+export type ClassMemberRow = typeof classMember.$inferSelect;
