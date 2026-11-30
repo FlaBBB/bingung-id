@@ -74,6 +74,11 @@ export const auth = betterAuth({
 		},
 	},
 	user: {
+		// Deleting an account is a promise the settings page makes, so the endpoint must
+		// exist. A password is required (the page sends it); the session is then deleted
+		// and every `lesson_run`, `llm_usage`, `lesson_session`, `class` and `class_member`
+		// row goes with it through `ON DELETE CASCADE`.
+		deleteUser: { enabled: true },
 		additionalFields: {
 			role: {
 				type: ["student", "lecturer"],

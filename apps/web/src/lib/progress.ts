@@ -84,3 +84,17 @@ export async function postRun(snapshot: RunSnapshot): Promise<void> {
 	});
 	if (!response.ok) throw new Error(`POST /api/progress/lesson failed: ${response.status}`);
 }
+
+/**
+ * Delete every run stored on the signed-in account. Scoped server-side to `user.id`, so
+ * this can only ever remove the caller's own rows; the response says how many went.
+ */
+export async function deleteRuns(): Promise<number> {
+	const response = await fetch("/api/progress", {
+		method: "DELETE",
+		headers: { accept: "application/json" },
+	});
+	if (!response.ok) throw new Error(`DELETE /api/progress failed: ${response.status}`);
+	const body = (await response.json()) as { deleted?: unknown };
+	return typeof body.deleted === "number" ? body.deleted : 0;
+}

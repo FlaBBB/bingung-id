@@ -48,6 +48,7 @@ not the static catch-all. Config lives in `apps/api/src/lib/auth.ts`.
 | POST | `/api/auth/request-password-reset` | create a one-hour reset token | `{ email, redirectTo }` | `{ status: true, message }` |
 | GET | `/api/auth/reset-password/:token?callbackURL=…` | forward the token to the app | — | `302` to `callbackURL?token=…` or `?error=INVALID_TOKEN` |
 | POST | `/api/auth/reset-password` | set a new password from a token | `{ newPassword, token }` | `{ status: true }` |
+| POST | `/api/auth/delete-user` | delete the account and everything tied to it | `{ password }` | `{ success: true }` + cookie cleared |
 | GET | `/api/auth/get-session` | current session | — | `{ session, user }` or `null` |
 | GET | `/api/auth/ok` | handler liveness | — | `{ ok: true }` |
 
@@ -72,6 +73,12 @@ Rules:
 - **`request-password-reset` does not reveal whether an address has an account**: known
   and unknown emails get the identical `{ status: true, message }` body. `redirectTo` must
   be a trusted origin.
+- **`delete-user` requires the password** (`user.deleteUser.enabled` is on; without the
+  password Better Auth falls back to session freshness, which would make the button fail
+  after 24 h). Wrong password → `400 { code: "INVALID_PASSWORD" }` and nothing is touched.
+  On success the session rows go, the cookie is cleared, and every table that references
+  `user` — `lesson_run`, `llm_usage`, `lesson_session`, `class`, `class_member` — drops its
+  rows through `ON DELETE CASCADE` (`PRAGMA foreign_keys = ON` in `lib/db/migrate.ts`).
 - **Nothing is emailed.** There is no mailer on this deployment, so `sendResetPassword`
   writes the link to the server log (`[auth] password reset link for <email>: <url>`); the
   `/forgot-password` page says so instead of promising an email. `emailVerified` stays
@@ -123,6 +130,10 @@ cookie, and every query is scoped to the caller's `user.id`.
   (any run with `post.correct === post.total`), `calibrated` (any run with no lucky guess and no
   confident miss), `map-builder` (any run with `mapScore ≥ 0.8`). Each badge carries
   `earned`, `hint`, and `current`/`target` (capped at `target`). There is no points or XP score.
+- **`DELETE /api/progress` is scoped to the caller.** It removes every `lesson_run` of the
+  signed-in account and answers `{ deleted }` (a second call answers `{ deleted: 0 }`); the
+  account, password and class memberships are untouched. Deleting the *account* is
+  `POST /api/auth/delete-user`.
 - **`tzOffset`** is `Date#getTimezoneOffset()` in minutes, i.e. minutes to add to local time to
   reach UTC: UTC+7 sends `-420`. Optional, clamped to `-840..840`, default `0` (UTC). Streaks are
   calendar facts, so the client supplies its offset; the server never guesses one. A day that is
