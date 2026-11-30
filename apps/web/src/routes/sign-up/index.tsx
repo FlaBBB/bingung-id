@@ -53,7 +53,7 @@ export default function SignUp() {
 			setError(messageFor(result.error));
 			return;
 		}
-		navigate("/dashboard", { replace: true });
+		navigate("/maps", { replace: true });
 	}
 
 	return (
