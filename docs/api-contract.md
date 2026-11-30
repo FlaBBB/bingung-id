@@ -139,6 +139,62 @@ cookie, and every query is scoped to the caller's `user.id`.
   calendar facts, so the client supplies its offset; the server never guesses one. A day that is
   not over yet does not break a streak, and two runs on one day count as one day.
 
+## Class — `/api/class*` (session required)
+
+A class is a name and a join code; membership is a row in `class_member`. The only thing a
+class returns is an **anonymous** aggregate of its members' finished runs.
+
+| Method | Route | Purpose | Input | Output |
+|---|---|---|---|---|
+| GET | `/api/class` | the caller's own classes | — | `{ owned: [{ id, name, createdAt, members }], joined: [{ id, name, createdAt, members, lecturerName }] }` |
+| POST | `/api/class` | create a class (lecturer only) | `{ name }` | `{ id, name, joinCode, createdAt, members: 0 }` |
+| POST | `/api/class/join` | join by code | `{ code }` | `{ id, name, alreadyJoined }` |
+| GET | `/api/class/:id` | one class and its aggregate | — | see below |
+
+- **Only a `lecturer` account creates.** A student's `POST /api/class` is `403`. The name is
+  trimmed and must be 2..80 characters (`400` otherwise).
+- **The server generates the code, never the client.** Six characters from a 32-symbol
+  alphabet with no `I`/`O`/`0`/`1` (so a code read off a slide cannot be mistyped); a
+  collision is redrawn, and five failures answer `503`. `join_code` is `unique`.
+- **Joining is case- and space-insensitive and idempotent.** `" 29lcpj "` joins the class
+  whose code is `29LCPJ`; a second join answers `{ alreadyJoined: true }` and does **not**
+  move `joined_at`, so the run floor stays where it was. An unknown code is `404`, and the
+  owner joining their own class is `400`.
+- **A non-member cannot tell a class from a missing one.** Both answer the same
+  `404 { "error": "Class not found." }`. `GET /api/class` lists only the caller's rows, so
+  there is no way to enumerate classes.
+- **`GET /api/class/:id` shape:**
+
+```ts
+{
+  id, name, createdAt,
+  role: "owner" | "member",
+  joinCode: string | null,   // null for a member
+  members: number,           // every membership row
+  contributors: number,      // members with at least one counted run
+  threshold: 5,
+  aggregate: null | {
+    runs, students,
+    preCorrect, preTotal, postCorrect, postTotal,
+    mastery, lucky, misconception, unknown,
+    topics: [{ topic, students, runs, misconception, unknown }],
+    hiddenTopics: number,
+  },
+}
+```
+
+- **Only runs recorded on or after `joined_at` count**, matched per member
+  (`lesson_run.created_at >= class_member.joined_at`). A session finished before joining was
+  not done as part of the class. The lecturer's own runs never count: they are not a member.
+- **Below five contributors `aggregate` is `null`.** No sum, no mean, no partial bucket is
+  returned — a mean over four people is a description of those four people. The response
+  still carries `contributors` and `threshold` so the page can say how many are missing.
+- **Every topic bucket has the same floor.** A topic contributed by fewer than five students
+  is omitted from `topics` and counted in `hiddenTopics`; the client says how many were
+  hidden and never averages them.
+- **The owner and a member see the same aggregate.** The only difference is `joinCode` and
+  `role`; no route returns a per-student row.
+
 ## Rules the routes enforce
 
 - **Correctness is server-derived.** `/api/score/test` rejects an answer that does not belong to the form;
@@ -159,9 +215,11 @@ cookie, and every query is scoped to the caller's `user.id`.
   values mean a signed-in caller's own issued copy decided the numbers; the `client_*` values mean the
   payload did, which is what the signed-out offline demo gets. The UI renders the returned disclaimer
   instead of hardcoding it, so an L2 `lecturer_approved` basis cannot silently keep the AI label.
-- **A learner's rows are theirs.** No route reads across accounts; `/api/progress` and `/api/progress/lesson`
-  are the only endpoints that touch `lesson_run`, and both filter on the session's `user.id`. `lesson_session`
-  is read and written under the same rule, and `/api/diagnose` finds an issued map only among the caller's own rows.
+- **A learner's rows are theirs.** No route returns another account's row; `/api/progress` and
+  `/api/progress/lesson` are the only endpoints that touch `lesson_run` under the session's `user.id`, and
+  `lesson_session` is read and written under the same rule. The one place a route reads across accounts is
+  `/api/class/:id`, and it can only ever return sums over at least five members — never a per-student row,
+  never a bucket below the floor.
 - **Scoring and diagnosis stay open.** `/api/score/test`, `/api/diagnose` and `/api/report` need no session —
   the `/app` prototype must score its shipped fixture while signed out and offline. Only the two routes that
   spend a model call (`/api/extract`, `/api/items`) require an account, and only those are metered; see
@@ -170,7 +228,9 @@ cookie, and every query is scoped to the caller's `user.id`.
 ## Not implemented
 
 `/api/materi`, `/api/materi/transkrip` (audio), `/api/draft/label`, `/api/draft/freeze`, `/api/kit`, `/api/sesi`,
-`/api/jawaban`, `/api/peta`, `/api/hasil`, and every `/api/kelas*` route from the old draft. There is no route
+`/api/jawaban`, `/api/peta`, `/api/hasil`, and every `/api/kelas*` route from the old draft (`/api/class*` is a
+different, smaller thing: create, join, and an anonymous aggregate). There is no route
 that lists or resumes a stored `lesson_session`: the map and item set are reachable only through the reply that
 issued them, so "pick up this lesson on another device" is not implemented. A finished run is still posted once,
-by `/dashboard`. Class aggregates and sharing are L2.
+by `/dashboard`. Class material, an approved goal map per class, a class session, and normalized gain are L2 and
+unbuilt.

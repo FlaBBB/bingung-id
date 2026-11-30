@@ -3,6 +3,7 @@ import { type JSX, Show } from "solid-js";
 import DashboardShell from "~/components/layout/DashboardShell";
 import { Skeleton } from "~/components/ui/separator";
 import { authClient } from "~/lib/auth-client";
+import Classes from "~/routes/classes";
 import Dashboard from "~/routes/dashboard";
 import ForgotPassword from "~/routes/forgot-password";
 import ResetPassword from "~/routes/reset-password";
@@ -73,6 +74,9 @@ export default function App() {
 			</Route>
 			<Route path="/settings" component={DashboardLayout}>
 				<Route component={Settings} />
+			</Route>
+			<Route path="/classes" component={DashboardLayout}>
+				<Route component={Classes} />
 			</Route>
 			<Route path="*" component={NotFound} />
 		</Router>

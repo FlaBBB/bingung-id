@@ -10,8 +10,8 @@
 
 SQLite through Drizzle (`sqlite-core`), one file at `DATABASE_PATH` (default
 `./.data/bingung.db`, `:memory:` when `NODE_ENV=test`). **Interim, not the final model:** a
-single writer, no connection pool, no replicas. Postgres arrives with L2, when a class
-writes in bursts and more than one API process may run.
+single writer, no connection pool, no replicas. Postgres arrives with L2, when more than one
+API process may run and class-sized write bursts are expected.
 
 ### Auth tables (Better Auth's own model)
 
@@ -95,7 +95,8 @@ the same id. Rules:
 
 ### `class` and `class_member` — the lecturer slice
 
-**Tables exist; no route uses them yet** (slice 7 is in progress).
+Used by `apps/api/src/routes/class.ts` (`POST /api/class`, `POST /api/class/join`,
+`GET /api/class`, `GET /api/class/:id`).
 
 | Table | Columns |
 |---|---|
@@ -103,7 +104,19 @@ the same id. Rules:
 | `class_member` | `class_id` (fk → `class`, cascade), `user_id` (fk → `user`, cascade), `joined_at`; PK on both |
 
 The Drizzle export is `classGroup` because `class` is a reserved-ish word in TypeScript;
-the table name stays `class`. The join code is short and class-scoped, not a session code.
+the table name stays `class`. The join code is short and class-scoped, not a session code:
+six characters from a 32-symbol alphabet without `I`/`O`/`0`/`1`, generated server-side.
+
+Two invariants matter more than the columns:
+
+1. **`joined_at` is the run floor.** The class aggregate joins `lesson_run` to `class_member`
+   on `user_id` and keeps only rows with `created_at >= joined_at`, so a session finished
+   before joining is not counted. A rejoin is `ON CONFLICT DO NOTHING` and therefore never
+   moves the floor.
+2. **Nothing is aggregated below five members.** The class total needs five *distinct*
+   contributors, and each topic bucket needs five too; below that the API answers
+   `aggregate: null` (or omits the bucket) rather than a partial mean. The lecturer is not a
+   member, so their own runs never enter the class numbers.
 
 ## Target model (L2 — design only, nothing implemented)
 

@@ -13,8 +13,8 @@ Team: **Paguyuban Lara Ati** — Naufal Ardian, Aqsa Herry Prastyo, Fikri Muhamm
 |---|---|---|
 | **Prototype** | source → pre-test → board → post-test → result, five screens | 🟡 see `docs/status.md` |
 | **L1 — Core flow** | text → AI map + items → confidence-rated pre-test → rebuild → feedback → post-test → personal result | 🟡 runs end to end at `/app` (live drafting needs `LLM_API_KEY`; open audit findings); ASR missing |
-| **Accounts + dashboard** | email/password sign-up for `student`/`lecturer`, finished runs stored per account, progress overview at `/dashboard` | 🟢 built and browser-verified; no verification email or password reset |
-| **L2 — Class** | class + join code → lecturer approves map/items → class topic map | 🔴 not started — see `docs/scope-l2.md` |
+| **Accounts + dashboard** | email/password sign-up for `student`/`lecturer`, finished runs stored per account, progress overview at `/dashboard` | 🟢 built and browser-verified; password change and reset (the link goes to the server log — no mailer), no verification email |
+| **L2 — Class** | class + join code → lecturer approves map/items → class topic map | 🟡 class creation, join code and an anonymous aggregate at `/classes`; material upload, map approval and a class session are not built — see `docs/scope-l2.md` |
 | **L3 — Expansion** | practice mode, peer suggestions, cross-session history | ⚪ out of scope |
 
 What works today, at `/app`: paste a lecture transcript (or load the offline demo) → the map and kit are generated →
@@ -23,9 +23,11 @@ placed → the server reports matched / missing / excessive → parallel post-te
 resolved misconceptions from persisting ones. The landing page is at `/`.
 Sign up at `/sign-up`, sign in at `/sign-in`; `/dashboard` shows the runs stored against your account, and every
 number there comes from `GET /api/progress` — no placeholders. It also keeps a streak, a weekly goal and five
-badges, all derived from those same stored runs (no points, no XP).
-What does **not** work: audio transcription, label editing, class features, and an in-flight session surviving a
-cleared browser (only a finished run is stored server-side).
+badges, all derived from those same stored runs (no points, no XP). A lecturer can create a class at `/classes` and a
+student can join it with the code; the class view is an anonymous aggregate of its members' finished sessions, and it
+stays empty until five students have contributed.
+What does **not** work: audio transcription, label editing, class material or a class-run session, and an in-flight
+session surviving a cleared browser (only a finished run is stored server-side).
 `docs/status.md` is the authority — do not describe anything as working that isn't listed there.
 Before changing extraction, prompts, or ingestion, read `docs/agent-prd.md`: it is the harness contract
 (no user-facing model failures, deterministic repair before model repair, bounded loop, labelled fallback).

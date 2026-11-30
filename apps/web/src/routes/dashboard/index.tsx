@@ -1,3 +1,4 @@
+import { A } from "@solidjs/router";
 import ArrowRight from "lucide-solid/icons/arrow-right";
 import Check from "lucide-solid/icons/check";
 import Flame from "lucide-solid/icons/flame";
@@ -491,15 +492,21 @@ export default function Dashboard() {
 			</Show>
 
 			<Show when={isLecturer()}>
-				<Card class="border-dashed">
+				<Card class="border-brand/30 bg-brand-soft">
 					<CardHeader>
-						<CardTitle>Class tools are not built yet</CardTitle>
+						<CardTitle>Teach a class</CardTitle>
 						<CardDescription>
-							Your account can run sessions, and this page shows your own. Per-class leakage, join codes and cohort
-							reports are still 🔴 in <span class="font-mono text-xs">docs/status.md</span>, so nothing here
-							pretends to be a class view.
+							Create a class, share its join code, and see an anonymous aggregate of what its students know
+							after the map. It appears once five students have each finished a session since joining — below
+							that, nothing about the class is shown.
 						</CardDescription>
 					</CardHeader>
+					<CardContent>
+						<A href="/classes" class="inline-flex items-center gap-1.5 text-sm font-medium text-brand-ink">
+							Open classes
+							<ArrowRight class="size-4" />
+						</A>
+					</CardContent>
 				</Card>
 			</Show>
 		</div>
