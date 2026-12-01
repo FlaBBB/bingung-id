@@ -202,6 +202,21 @@ describe("/api/maps", () => {
 		expect(maps[0]!.completedAt).not.toBeNull();
 	});
 
+	test("the map score is the first attempt, not the latest after a correction", async () => {
+		const cookie = await signUp();
+		const { id } = (await json(await create(cookie))) as { id: string };
+
+		await patch(cookie, id, {
+			attempts: [
+				{ iteration: 1, score: 0.2, correct: 1, missing: 4, excessive: 0, at: Date.now() },
+				{ iteration: 2, score: 0.9, correct: 4, missing: 1, excessive: 0, at: Date.now(), referenceViewed: true },
+			],
+		});
+
+		const maps = (await json(await list(cookie))).maps as Record<string, unknown>[];
+		expect(maps[0]).toMatchObject({ mapAttempts: 2, mapScore: 0.2 });
+	});
+
 	test("a post-test whose cells do not add up is rejected and changes nothing", async () => {
 		const cookie = await signUp();
 		const { id } = (await json(await create(cookie))) as { id: string };

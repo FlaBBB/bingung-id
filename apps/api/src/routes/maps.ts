@@ -269,7 +269,6 @@ export const mapsRoutes = new Elysia({ name: "maps" })
 			if (body.board) payload.board = body.board;
 
 			const now = new Date();
-			const latest = body.attempts?.at(-1);
 			const completed = body.status === "completed";
 
 			await db
@@ -294,7 +293,9 @@ export const mapsRoutes = new Elysia({ name: "maps" })
 					...(body.attempts
 						? {
 								mapAttempts: body.attempts.length,
-								mapScore: latest ? latest.score : null,
+								// The first attempt is the learner's map score. Every later attempt follows a
+								// revealed correction, so it measures the correction as much as the learner.
+								mapScore: body.attempts.length > 0 ? body.attempts[0]!.score : null,
 							}
 						: {}),
 					updatedAt: now,

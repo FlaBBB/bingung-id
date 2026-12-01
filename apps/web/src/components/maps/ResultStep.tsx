@@ -110,12 +110,12 @@ export default function ResultStep(props: { flow: Flow; readOnly?: boolean }) {
 					<Figure
 						label="Map similarity"
 						value={
-							attempts().length > 0 ? `${Math.round((attempts().at(-1)?.score ?? 0) * 100)}%` : "—"
+							attempts().length > 0 ? `${Math.round((attempts()[0]?.score ?? 0) * 100)}%` : "—"
 						}
 						detail={
 							attempts().length === 0
 								? "no map submitted"
-								: `${diagnosis()?.correct ?? 0} of ${diagnosis()?.totalGoalPropositions ?? 0} relations · ${attempts().length} attempt${attempts().length === 1 ? "" : "s"}`
+								: `first attempt · ${attempts()[0]?.correct ?? 0} of ${diagnosis()?.totalGoalPropositions ?? 0} relations`
 						}
 					/>
 					<Figure
