@@ -15,7 +15,8 @@
     "typecheck": "bun run --filter '@bingung/*' typecheck",
     "test": "bun run --filter '@bingung/*' test",
     "fixture": "bun scripts/gen-fixture.ts",
-    "eval:maps": "bun scripts/eval-maps.ts"
+    "eval:maps": "bun scripts/eval-maps.ts",
+    "bench": "bun scripts/bench-extract.ts"
   },
   "devDependencies": {
     "eslint": "^9",
