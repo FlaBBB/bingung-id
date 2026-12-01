@@ -18,20 +18,21 @@
  * category, both sides of every contrast the lecturer warns about are kept, and each
  * specific idea carries its defining mechanism.
  *
- * extract-6 fixes the word choice of link labels (notes: catatan-perbaikan-concept-map.md).
- * extract-5 links were grammatical but read like translated English: "faktorial
- * mengilustrasikan rekursi", "iterasi menggantikan rekursi", "call stack bertambah seiring
- * recursive case". A link is now chosen by reading the proposition out loud as a sentence a
- * lecturer would say, from a short reusable vocabulary; literal translations of the English
- * verb are named and banned, six rejected/accepted pairs are shown, and quality.ts rejects
- * the banned labels so the repair loop can ask again.
+ * extract-11 accepts several sources: material is rendered as labelled SOURCE blocks instead of one
+ * transcript, and a learner's topic choice arrives as a FOCUS block that narrows what to map.
+ *
+ * extract-12 merges the two lineages. The prototype branch kept tuning its own copy of this file
+ * (sizing with hard bounds the rubric can read, the parking lot in the relation stage, a repair-stage
+ * prompt for terminology) while the product branch was four versions behind on extract-7. Merged, the
+ * prompt and the rubric ask for the same size: a 60-word note is asked for 6 to 8 concepts, not for
+ * 7 to 9 while the rubric rejects fewer than 8.
  *
  * Every relation must carry a verbatim evidence span. A relation the transcript
  * does not contain is a hallucination, and the server drops it before the map
  * is built.
  */
 
-export const PROMPT_VERSION = "extract-7";
+export const PROMPT_VERSION = "extract-12";
 
 /**
  * What the learner chose to map, when the gate asked.
@@ -45,21 +46,73 @@ export function renderBuildFocus(focus: BuildFocus | undefined): string {
 	if (!focus || focus.topics.length === 0) return "";
 	const kept = focus.topics.join("; ");
 	const dropped = (focus.ignored ?? []).filter((topic) => topic.trim() !== "");
-	return `\n\nFOCUS (the learner chose this): map ${kept}.${
+	return `FOCUS (the learner chose this): map ${kept}.${
 		dropped.length > 0 ? `\nDo NOT map: ${dropped.join("; ")}.` : ""
 	}\nThe whole map must stay inside the focused subject; material about other topics is context, not content.`;
 }
 
-/** Concept and proposition targets scale with the lecture: a 2-minute clip is not a semester. */
-export function sizeTargets(transcript: string) {
+/**
+ * Concept and proposition targets scale with the lecture: a 2-minute clip is not a semester.
+ *
+ * The ranges are numeric, not prose, because the rubric reads the same numbers. For a map to be
+ * satisfiable, the proposition range must overlap [concepts-1, 2.2 x concepts]: fewer edges than
+ * concepts-1 cannot connect the graph, and the hub ratio leaves no room for a few edges to carry
+ * many concepts. A 266-word lecture aimed at "7 to 9 concepts / 7 to 10 propositions" handed the
+ * model a target where almost every answer failed a HARD check, on every attempt.
+ */
+export type SizeTarget = {
+	/** Soft target asked of the model. */
+	concepts: readonly [number, number];
+	propositions: readonly [number, number];
+	/** Hard bounds. The rubric rejects outside these; the model is told the same numbers. */
+	minConcepts: number;
+	maxConcepts: number;
+};
+
+export function sizeTargets(transcript: string): SizeTarget {
 	const words = transcript.trim().split(/\s+/).length;
-	if (words < 400) return { concepts: "7 to 9", propositions: "7 to 10" };
-	if (words < 1500) return { concepts: "8 to 12", propositions: "9 to 14" };
-	return { concepts: "10 to 15", propositions: "12 to 18" };
+	if (words < 400) return { concepts: [6, 8], propositions: [6, 10], minConcepts: 5, maxConcepts: 9 };
+	if (words < 1500) return { concepts: [8, 12], propositions: [9, 16], minConcepts: 6, maxConcepts: 14 };
+	return { concepts: [10, 15], propositions: [12, 20], minConcepts: 8, maxConcepts: 20 };
 }
 
-export function buildConceptPrompt(transcript: string, problems: string[] = [], focus?: BuildFocus): string {
-	const size = sizeTargets(transcript);
+/** Human-readable form of a SizeTarget for the prompts ("6 to 8"). */
+export const describeRange = ([min, max]: readonly [number, number]) => `${min} to ${max}`;
+
+/** Characters of material the reconcile stage reads: it only needs context for the terms. */
+const RECONCILE_CHARS = 24_000;
+
+/**
+ * Shares a character budget across several sources instead of taking it from whichever came first.
+ * Each source gets an equal share of the budget (bounded by its own length), so a long recording
+ * cannot hide the slides that define the same terms.
+ */
+export function shareBudget(parts: string[], budget: number): string {
+	const perPart = Math.max(1, Math.floor(budget / Math.max(1, parts.length)));
+	return parts.map((part) => (part.length <= perPart ? part : part.slice(0, perPart))).join("\n\n");
+}
+
+/**
+ * The material section of every drafting prompt.
+ *
+ * `material` is the transcript, or the labelled SOURCE blocks when a request carried several. The
+ * focus block sits immediately before it so the instruction is the last thing read before the text.
+ * The label changes from "TRANSCRIPT" to "MATERIAL" deliberately: with several sources the model
+ * must not assume one continuous speaker.
+ */
+function materialSection(material: string, focus: string | undefined, withColon = true): string {
+	const label = material.includes("\nSOURCE s") ? "MATERIAL" : "TRANSCRIPT";
+	const focusBlock = focus ? `${focus}\n\n` : "";
+	return `${focusBlock}${label}${withColon ? ":" : ""}\n"""\n${material}\n"""`;
+}
+
+export function buildConceptPrompt(
+	material: string,
+	problems: string[] = [],
+	sizing: string = material,
+	focus?: BuildFocus,
+): string {
+	const size = sizeTargets(sizing);
 	const repair =
 		problems.length > 0
 			? `\n\nREPAIR: your previous answer was rejected for:\n- ${problems.join("\n- ")}\nReturn a corrected answer that fixes exactly these problems.`
@@ -73,17 +126,14 @@ Return STRICT JSON only, no markdown fence, no commentary:
 
 Rules:
 - "focusQuestion": one question in the transcript's language that the whole lecture answers, preferably a
-  "Bagaimana …?" / "How …?" question about a mechanism or change (e.g. "Bagaimana Big O notation menjelaskan
+  "Bagaimana …?" / "How …?" question about a mechanism or change (e.g. "Bagaimana Big O notation menggambarkan
   pertumbuhan jumlah langkah ketika input bertambah?").
 - "root": the key of the MOST GENERAL concept, the one the focus question is about.
-- ${size.concepts} concepts. Include the root, a few INTERMEDIATE concepts that group the details (a category,
+- ${describeRange(size.concepts)} concepts (never fewer than ${size.minConcepts} or more than ${size.maxConcepts}). Include the root, a few INTERMEDIATE concepts that group the details (a category,
   a mechanism, a quantity such as "ukuran input"), and the specific details/examples the lecturer explains.
   Intermediate concepts are what let the map have levels instead of a star around one hub.
-- A concept is a noun phrase of 1-3 words in the lecturer's own words (same spelling, Indonesian stays
+- A concept is a noun phrase of 1-3 words copied from the transcript (same spelling, Indonesian stays
   Indonesian). Never a verb on its own, never an adjective on its own, never a sentence, no trailing punctuation.
-- Keep the qualifier a claim needs: if what is exponential is the recursive form, the concept is
-  "Fibonacci rekursif", not "Fibonacci"; if a rule holds only for the iterative form, name that form. A concept
-  that is too general makes every proposition about it false, and the relation stage cannot fix it.
 - Keep technical notation exactly as written in the transcript: O(1), O(log N), O(N²), n.
 - Labels are unique and one idea appears only once: never both "Big O" and "Big O notation".
 - Skip things mentioned only in passing (greetings, the channel, tools, people's names) and meta talk.
@@ -92,19 +142,84 @@ Rules:
 - When the lecture lists kinds of something, include every kind the lecturer explains and the category they
   belong to.${repair}
 
+${materialSection(material, renderBuildFocus(focus))}`;
+}
+
+/**
+ * Second stage: RECONCILE before drafting further.
+ *
+ * The material is not authority. A transcript comes from ASR and misspells the lecturer's own
+ * terms ("ON" for O(N), "O1" for O(1), "O n" and "O log N" for O(log N)); a PDF can be a slide
+ * summary with the same error. So the harness first decides what each term *means*, using
+ * outside knowledge (web results when available, the model's own domain knowledge otherwise),
+ * and only then writes the map from the reconciled terminology.
+ *
+ * The model must not silently "fix" things it is unsure about: every rewrite carries a
+ * confidence and a reason, and the caller only applies the ones above threshold. A wrong silent
+ * correction teaches a misconception just as well as a wrong copied label.
+ */
+export function buildReconcilePrompt(
+	transcript: string,
+	terms: { key: string; label: string }[],
+	webEvidence: string | null,
+): string {
+	return buildReconcilePromptFor({ material: transcript }, terms, webEvidence);
+}
+
+/**
+ * Reconcile reads only the terms and a bounded slice of the material, so with several sources the
+ * slice is shared rather than taken from whichever source sorted first.
+ */
+export function buildReconcilePromptFor(
+	material: { material: string; ifSources?: string[] },
+	terms: { key: string; label: string }[],
+	webEvidence: string | null,
+): string {
+	const transcript = material.ifSources ? shareBudget(material.ifSources, RECONCILE_CHARS) : material.material.slice(0, RECONCILE_CHARS);
+	const list = terms.map((term) => `- ${term.key}: ${term.label}`).join("\n");
+	const web = webEvidence
+		? `\nOutside sources found by the harness:\n${webEvidence}\n`
+		: "\nNo outside web results are available: use your own knowledge of this subject.\n";
+
+	return `You are checking the TERMINOLOGY of a teaching concept map before it is built.
+The source material below was typed, transcribed from audio (automatic speech recognition), or
+converted from a PDF. Transcriptions mis-hear technical terms, PDFs carry slide abbreviations, so
+a term that appears in the source is NOT proof that it is written correctly.
+
+Terms the extractor took from the source:
+${list}
+${web}
+Read the transcript carefully and decide, for each term, what the lecturer actually means and how
+that concept is normally written in this subject. Correct only what you are confident about: a
+mis-heard name, a missing symbol, a wrong capitalisation of a well-known notation. Do NOT invent
+new concepts, do NOT change the meaning of a term, and do NOT "improve" a term that is already a
+valid way of writing it in this lecture.
+
+Return STRICT JSON only, no markdown fence, no commentary:
+{ "terms": [ { "key": "c4", "canonical": "O(N)", "confidence": 0.95, "reason": "ASR wrote ON; Big O notation writes O(N)", "basis": "knowledge" } ], "unresolved": ["c12"] }
+
+Rules:
+- One entry per term you want to rewrite. A term you leave out stays exactly as it is.
+- "confidence": 0 to 1. Use at least 0.85 only when you are sure; below that the harness ignores it
+  anyway, so an honest low number costs nothing.
+- "basis": "web" when an outside source above states it, "knowledge" when it comes from your own
+  knowledge of the subject.
+- "canonical": 1-4 words, the form a textbook would print. Keep the lecturer's language (Indonesian
+  stays Indonesian) and keep the concept distinct from the others.
+- "unresolved": keys whose spelling you suspect is wrong but cannot decide.
+
 TRANSCRIPT:
-"""
-${transcript}${renderBuildFocus(focus)}
-"""`;
+${transcript}`;
 }
 
 export function buildRelationPrompt(
-	transcript: string,
+	material: string,
 	stage: { concepts: { key: string; label: string }[]; root?: string; focusQuestion?: string },
 	problems: string[] = [],
+	sizing: string = material,
 	focus?: BuildFocus,
 ): string {
-	const size = sizeTargets(transcript);
+	const size = sizeTargets(sizing);
 	const list = stage.concepts.map((concept) => `- ${concept.key}: ${concept.label}`).join("\n");
 	const root = stage.concepts.find((concept) => concept.key === stage.root);
 	const repair =
@@ -118,65 +233,70 @@ reconnect them. A wrong connection is reported as a misconception, so every prop
 specific, testable claim the lecturer makes.
 
 Return STRICT JSON only, no markdown fence, no commentary:
-{ "propositions": [ { "concept": "c1", "link": "...", "to": "c2", "evidence": "..." } ] }
+{ "propositions": [ { "concept": "c1", "link": "...", "to": "c2", "evidence": "..." } ], "parked": ["c7"] }
 
 Focus question: ${stage.focusQuestion ?? "(none)"}
 Root (most general concept): ${root ? `${root.key}: ${root.label}` : "(none)"}
-Concepts (use ONLY these keys, every key at least once):
+Concepts (use ONLY these keys). Every concept you can connect with a TRUE relation from the lecture belongs in
+the propositions; a concept with no honest relation moves to "parked" (Novak & Cañas' parking lot):
 ${list}
 
 Rules:
-- ${size.propositions} propositions.
+- ${describeRange(size.propositions)} propositions. Do NOT invent a relation to reach a number: a parked concept is
+  left out of the map, an invented link is a misconception the learner is taught as truth.
+- "parked": the keys you could not connect with a relation the lecturer states. Leave it out or empty when every
+  concept has a real relation. Never park a concept only because writing the link is hard.
 - Read every proposition as a sentence "<concept> <link> <to>". It must be grammatical, true, and what the
   lecturer says. Direction matters: the subject comes first.
 - STRUCTURE: start from the root, go to the intermediate concepts, then to the details (general → specific).
   No concept may take part in more than 4 propositions as "to", and no concept may start more than 4.
   Never attach many concepts to one shared target; relate them through an intermediate concept instead.
-  Add at least one cross-link: a proposition the lecturer states between two different branches.
+  When the map has 9 or more concepts, add at least one cross-link: a proposition the lecturer states between two
+  different branches. Below that the map is a tree by definition, and a forced cross-link is an invented edge.
   Kinds of the same category hang from the same parent: if the root or an intermediate concept opens one kind,
   it opens all of them (or they hang from an intermediate category concept). Every example connects to the
-  general idea it belongs to, so no pair of concepts floats on its own.
+  idea it illustrates, so no pair of concepts floats on its own.
+  ONE CATEGORY, ONE LINK: members of the same set share the same link label. If O(1), O(N), O(N^2) and
+  O(log N) are all kinds of Big O notation, every one of them uses the same phrase ("jenis dari"); never
+  mix synonyms ("jenis dari" for two and "bagian dari" for the others), because the kit treats the label
+  as the measurement and a synonym looks like a different relation.
+  NAME THE LINK BETWEEN A THING AND ITS EXAMPLE: a notation and the algorithm it is measured on are
+  related ("binary search berjalan dalam O(log N)"), not merely siblings under the root. If the lecture
+  uses an example to explain a term, say so with a relation between them.
   At most one proposition per pair of concepts.
-- LINK — read it out loud first. "<concept> <link> <to>" must be a sentence a lecturer would actually say in
-  class, in the transcript's language. If it sounds like a word-for-word translation from English, it is wrong.
-  - 1-3 words. Never more.
-  - Prefer this vocabulary: short, common, and reusable is exactly what the kit needs.
+- LINK — read it out loud first. "<concept> <link> <to>" must be a sentence a lecturer would say in class, in
+  the transcript's language. If it sounds like a word-for-word translation from English, it is wrong.
+  Length follows clarity: prefer 1-3 words, but a longer phrase is right when a bare verb cannot be
+  understood. "O(1) menjaga jumlah tahapan" says nothing; "O(1) membuat jumlah tahapan tetap sama"
+  is what the lecturer means. The link is a phrase, never a full sentence ("jumlah tahapan menjadi
+  tetap karena data bertambah" is two propositions).
+  Prefer this vocabulary: short, common and reusable is exactly what the kit needs.
       definition or kind: adalah, merupakan, jenis dari, bagian dari
       example: adalah contoh, contohnya   (the example is the subject: "faktorial adalah contoh rekursi")
       composition: terdiri dari, memiliki, berisi
       requirement: membutuhkan, memerlukan, bergantung pada
-      action: memanggil, menyimpan, mengembalikan, menambah, menghentikan, mewarisi
-      cause or effect: menyebabkan, mencegah, menghasilkan
+      action: memanggil, menyimpan, mengembalikan, menambah, menghentikan, mewarisi, membagi dua
+      cause or effect: menyebabkan, mencegah, menghasilkan, dihitung dari
       comparison or alternative: dapat diganti dengan, lebih cepat dari, berbeda dengan
-      purpose: digunakan untuk, mempercepat
-    Use another phrase only when none of these states the relation.
-  - Never use: mengilustrasikan, menggambarkan, mendemonstrasikan (an example IS "adalah contoh" of the general
-    idea; the idea does not get illustrated by it), menggantikan ("dapat diganti dengan", with the concept that
-    gets replaced first), bertambah seiring, seiring dengan (name what actually changes), terkait, berkaitan
-    dengan, berhubungan dengan, tentang, mengenai, melibatkan, dan, dengan.
-  - Use at most 2 of: memiliki, mempunyai, adalah, merupakan, termasuk, menggunakan, menjelaskan, menghasilkan,
-    mengikuti, menerapkan, menunjukkan — only when it is literally the relation.
-  - Never a bare intransitive verb ("meningkat", "tumbuh", "bertambah", "berkurang", "naik", "turun"): add the
-    complement that makes it a sentence ("tumbuh kuadratik terhadap", "berkurang setengahnya").
-  - The link must not contain a concept label, and no link label may be used more than twice. Two examples may
-    share "adalah contoh"; two unrelated relations may not share one label.
-- Rewrites of the mistakes this kind of lecture invites (left rejected, right accepted). They show the shape of
-  a link, not content: do not add a proposition about them unless this transcript states it.
-    "faktorial mengilustrasikan rekursi"              → "faktorial adalah contoh rekursi"
-    "iterasi menggantikan rekursi"                    → "rekursi dapat diganti dengan iterasi"
-    "call stack bertambah seiring recursive case"     → "recursive case menambah call stack"
-    "base case menghentikan recursive case"           → "base case menghentikan rekursi"
-    "Fibonacci menyebabkan kompleksitas eksponensial" → "Fibonacci rekursif menyebabkan kompleksitas eksponensial"
-    "memoisasi menghindari perhitungan ulang"         → "memoisasi mempercepat Fibonacci rekursif"
-- If the lecture explains a process or a change (growth, a loop, recursion, sorting, searching), include at least
-  two propositions that state the change ("membagi dua", "tumbuh linear terhadap", "tidak bergantung pada").
+      purpose: digunakan untuk, mempercepat, mengukur
+  Use another phrase only when none of these states the relation.
+  Never use: mengilustrasikan, menggambarkan, mendemonstrasikan (an example IS "adalah contoh" of the general
+  idea), menggantikan ("dapat diganti dengan", with the concept that gets replaced first), bertambah seiring,
+  seiring dengan (name what actually changes), terkait, berkaitan dengan, berhubungan dengan, tentang, mengenai,
+  melibatkan, dan, dengan.
+  Use at most 2 of: memiliki, mempunyai, adalah, merupakan, termasuk, menggunakan, menjelaskan, menghasilkan,
+  mengikuti, menerapkan, menunjukkan — only when it is literally the relation.
+  Never a bare intransitive verb ("meningkat", "tumbuh", "bertambah", "berkurang", "naik", "turun"): add the
+  complement that makes it a sentence ("tumbuh kuadratik terhadap", "berkurang setengahnya").
+  Never a verb whose effect the reader cannot see ("menjaga", "mengatur", "menangani", "berhubungan dengan"):
+  say what it makes the other concept do.
+  The link must not contain a concept label, and no link label may be used more than twice. Two examples may
+  share "adalah contoh"; two unrelated relations may not share one label.
+- If the lecture explains a process or a change (growth, a loop, recursion, sorting, searching), state what
+  actually changes: "tumbuh kuadratik terhadap", "membagi dua", "tidak bergantung pada". A link that only says
+  two things move together ("bertambah seiring") names no relation.
 - MEANING (check every proposition before you answer):
   - The subject is the concept the claim is about: "stack bekerja secara LIFO", not "LIFO dimiliki stack".
-  - The subject is the one that acts: "recursive case menambah call stack", not "call stack bertambah seiring
-    recursive case". A passive is allowed only when it is genuinely the sentence the lecturer would say.
-  - An example points at the general idea it belongs to: "faktorial adalah contoh rekursi", never the reverse.
-  - Never widen a claim. If the lecturer's statement holds only for one variant, connect the concept for that
-    variant; if no concept is specific enough, connect the claim to the mechanism that owns it.
   - Keep the lecturer's strength: a requirement ("syarat", "harus", "wajib") is "mensyaratkan"/"wajib", never
     "mempercepat" or "membantu"; "kalau ada"/optional is never "selalu"; "atau" is never "hanya".
   - An example belongs to the category the lecturer gives it: a deadlock case is an example of deadlock, not of
@@ -191,11 +311,9 @@ Rules:
   relation. Do not paraphrase, do not merge sentences. A sentence that merely mentions both words is not enough.
 - Never use introductions, greetings, "di video ini", channel/meta talk, or summaries as evidence.${repair}
 
-TRANSCRIPT:
-"""
-${transcript}${renderBuildFocus(focus)}
-"""`;
+${materialSection(material, renderBuildFocus(focus))}`;
 }
+
 /**
  * Topic gate prompt, run before the build when a request carries several sources.
  *
@@ -248,72 +366,4 @@ Rules:
 
 MATERIAL:
 ${sourcesBlock}`;
-}
-
-/**
- * Terminology reconciliation, run between the concept and relation stages.
- *
- * ASR mis-hears technical terms ("ON" for O(N)) and slides carry abbreviations; every later
- * question and every diagnosis inherits that error. The model is asked to decide what each term
- * means and how it is normally written, but a rewrite is only applied above a confidence floor —
- * a confident wrong "correction" teaches a misconception exactly like a copied typo does.
- */
-const RECONCILE_CHARS = 6_000;
-
-/** With several sources the slice is shared, not taken from whichever source sorted first. */
-function shareBudget(parts: string[], total: number): string {
-	const share = Math.max(1, Math.floor(total / parts.length));
-	return parts.map((part) => part.slice(0, share)).join("\n\n");
-}
-
-export function buildReconcilePrompt(
-	transcript: string,
-	terms: { key: string; label: string }[],
-	webEvidence: string | null,
-): string {
-	return buildReconcilePromptFor({ material: transcript }, terms, webEvidence);
-}
-
-export function buildReconcilePromptFor(
-	material: { material: string; ifSources?: string[] },
-	terms: { key: string; label: string }[],
-	webEvidence: string | null,
-): string {
-	const transcript = material.ifSources
-		? shareBudget(material.ifSources, RECONCILE_CHARS)
-		: material.material.slice(0, RECONCILE_CHARS);
-	const list = terms.map((term) => `- ${term.key}: ${term.label}`).join("\n");
-	const web = webEvidence
-		? `\nOutside sources found by the harness:\n${webEvidence}\n`
-		: "\nNo outside web results are available: use your own knowledge of this subject.\n";
-
-	return `You are checking the TERMINOLOGY of a teaching concept map before it is built.
-The source material below was typed, transcribed from audio (automatic speech recognition), or
-converted from a PDF. Transcriptions mis-hear technical terms, PDFs carry slide abbreviations, so
-a term that appears in the source is NOT proof that it is written correctly.
-
-Terms the extractor took from the source:
-${list}
-${web}
-Read the transcript carefully and decide, for each term, what the lecturer actually means and how
-that concept is normally written in this subject. Correct only what you are confident about: a
-mis-heard name, a missing symbol, a wrong capitalisation of a well-known notation. Do NOT invent
-new concepts, do NOT change the meaning of a term, and do NOT "improve" a term that is already a
-valid way of writing it in this lecture.
-
-Return STRICT JSON only, no markdown fence, no commentary:
-{ "terms": [ { "key": "c4", "canonical": "O(N)", "confidence": 0.95, "reason": "ASR wrote ON; Big O notation writes O(N)", "basis": "knowledge" } ], "unresolved": ["c12"] }
-
-Rules:
-- One entry per term you want to rewrite. A term you leave out stays exactly as it is.
-- "confidence": 0 to 1. Use at least 0.85 only when you are sure; below that the harness ignores it
-  anyway, so an honest low number costs nothing.
-- "basis": "web" when an outside source above states it, "knowledge" when it comes from your own
-  knowledge of the subject.
-- "canonical": 1-4 words, the form a textbook would print. Keep the lecturer's language (Indonesian
-  stays Indonesian) and keep the concept distinct from the others.
-- "unresolved": keys whose spelling you suspect is wrong but cannot decide.
-
-TRANSCRIPT:
-${transcript}`;
 }

@@ -88,6 +88,23 @@ describe("relation stage", () => {
 		expect(propositions[0]!.concept).toBe("c1");
 	});
 
+	test("the key and the label in one string (\"c1: inheritance\") is resolved to the key", () => {
+		// The shape the model actually writes, and the one that cost a whole relation stage per attempt.
+		const propositions = parsePropositions(
+			{
+				propositions: [
+					{ concept: "c1: inheritance", link: "bertujuan untuk", to: "c2 - reuse" },
+					{ concept: "c1 (inheritance)", link: "membuat", to: "reuse" },
+				],
+			},
+			concepts,
+		);
+		expect(propositions.map((p) => [p.concept, p.to])).toEqual([
+			["c1", "c2"],
+			["c1", "c2"],
+		]);
+	});
+
 	test("a proposition without a link is rejected", () => {
 		expect(() =>
 			parsePropositions({ propositions: [{ concept: "c1", link: " ", to: "c2" }] }, concepts),

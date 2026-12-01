@@ -252,6 +252,17 @@ Two routes added with the topic gate and the single build request (2026-12-01):
 | `POST /api/topics` | material → did the learner attach one subject or several? Runs **before** an expensive build and never blocks one: an unreadable reply falls back to "one subject". Only a provider failure (bad key, outage) is reported, because that would stop the build anyway. Metered. |
 | `POST /api/build` | material → the map **and** its five question pairs in one request. `/api/extract` and `/api/items` stay: the eval scores a map alone, and regenerating only the questions must not pay for another full build. Metered. |
 
+### The process trace on `/api/build` and `/api/topics`
+
+Both replies carry `trace: TraceEvent[]` (and `/api/build` a `buildId`): the same events the server writes to
+`.traces/<buildId>.jsonl`, returned to the caller that sent the material so the prototype can show what the
+harness did. Events are `build.start`, `attempt.start`, `stage.start` / `stage.reply` / `stage.error` (one per
+model call: `concepts`, `reconcile`, `relations`, `items n-m`, `topics`), `tool.call` / `tool.result` (web search,
+transcription, vision page), `guard` (deterministic checks that dropped something), `rubric` (what blocked an
+attempt), `rewrite` (terminology corrections applied or rejected) and `build.end`. Prompts are truncated to 2 000
+characters and replies to 4 000, and both are redacted; the trace never leaves the request that produced it and
+`TRACE=off` stops the file, not the reply. The trace is additive: a client that ignores it behaves as before.
+
 Ingest and the LLM routes are the metered ones; see the daily cap in `docs/status.md`.
 
 ## Not implemented

@@ -91,32 +91,36 @@ describe("link wording (concept-map notes §3)", () => {
 			),
 			null,
 		);
-	const problems = (text: string) => withLink(text).hard.filter((problem) => problem.startsWith("proposition 1:"));
+	/** Only the problems this link caused; the fixture's own structure problems are noise here. */
+	const problems = (text: string) => withLink(text).hard.filter((problem) => problem.includes(text));
 
 	test("a literal translation is rejected with the label that says it in Indonesian", () => {
 		expect(problems("mengilustrasikan")).toEqual([
-			'proposition 1: "mengilustrasikan" is a literal translation; use "adalah contoh"',
+			'proposition "rekursi mengilustrasikan base case" translates the English verb; write "adalah contoh" instead',
 		]);
 		expect(problems("menggantikan")).toEqual([
-			'proposition 1: "menggantikan" is a literal translation; use "dapat diganti dengan"',
+			'proposition "rekursi menggantikan base case" translates the English verb; write "dapat diganti dengan" instead',
 		]);
 	});
 
-	test("a link longer than three words is rejected", () => {
-		expect(problems("menghindari perhitungan ulang total")).toEqual([
-			'proposition 1: the link "menghindari perhitungan ulang total" is 4 words; keep it to 3',
+	test("a phrase may be longer than three words, a full sentence may not", () => {
+		// extract-12 follows the prototype branch here: "membuat jumlah tahapan tetap sama" is a phrase
+		// a lecturer says, while cutting every link to three words forced vaguer claims.
+		expect(problems("menghindari perhitungan ulang total")).toEqual([]);
+		expect(problems("ini membuat jumlah tahapan tetap sama")).toEqual([
+			'proposition link "ini membuat jumlah tahapan tetap sama" is a full sentence; keep it a phrase and move the claim into concepts',
 		]);
 	});
 
 	test("a link that repeats a node label is rejected", () => {
 		expect(problems("membutuhkan base case")).toEqual([
-			'proposition 1: the link "membutuhkan base case" repeats a node label; the link must only name the relation',
+			'proposition link "membutuhkan base case" repeats a node label; the link must only name the relation',
 		]);
 	});
 
 	test("a vague co-variation link is rejected", () => {
 		expect(problems("bertambah seiring")).toEqual([
-			'proposition 1: "bertambah seiring" names no relation; state the verb that does',
+			'proposition "rekursi bertambah seiring base case" names no relation; say what actually changes, e.g. "menambah" or "tumbuh sebanding dengan"',
 		]);
 	});
 

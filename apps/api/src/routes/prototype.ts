@@ -13,6 +13,7 @@ import {
 } from "@/lib/items.ts";
 import { draftWithRepair } from "@/lib/draft.ts";
 import { analyseMaterial } from "@/lib/gate.ts";
+import { createTracer, type TraceEvent } from "@/lib/trace.ts";
 import { type GroundingMaterial, type Kit, buildKit, draftToMap, normaliseForGrounding } from "@/lib/kit.ts";
 import { MIN_TRANSCRIPT } from "@/lib/limits.ts";
 import { type LlmConfig, extractItems, llmConfigFromEnv, llmDrafter } from "@/lib/llm.ts";
@@ -175,29 +176,55 @@ type MapRun = {
 	attempts: number;
 	problems: string[];
 	durationMs: number;
+	/** Identity and process trace of this build: the trajectory panel reads both. */
+	buildId: string;
+	trace: TraceEvent[];
 };
 
 /**
  * Drafts the map for one request. Shared by `/api/extract` (map only) and `/api/build`
  * (map and questions), so the two can never drift in how they size, focus or ground a build.
+ *
+ * The trace is created here and travels back in the reply. It is not a log for the operator
+ * alone: the prototype exists to be inspected, and a build the learner waited 50 s for should
+ * say which stage took the time, what the model was asked, and what came back.
  */
 async function runMap(args: { material: Material; cfg: LlmConfig; focus?: string[] }): Promise<MapRun> {
 	const text = joinedText(args.material.working.sources);
 	const focused = args.focus !== undefined && args.focus.length > 0;
 	const started = Date.now();
+	const buildId = `b${Date.now().toString(36)}`;
+	const trace: TraceEvent[] = [];
+	const tracer = createTracer(buildId, process.env, trace);
+	tracer.event({
+		kind: "build.start",
+		transcriptChars: text.length,
+		words: text.trim().split(/\s+/).filter(Boolean).length,
+		sources: args.material.working.sources.length,
+	});
 	const result = await draftWithRepair(
 		text,
 		llmDrafter(
 			text,
 			args.cfg,
-			{ callTimeoutMs: LLM_CALL_TIMEOUT_MS, deadline: AbortSignal.timeout(LLM_TOTAL_TIMEOUT_MS) },
+			{ callTimeoutMs: LLM_CALL_TIMEOUT_MS, deadline: AbortSignal.timeout(LLM_TOTAL_TIMEOUT_MS), tracer },
 			focused ? { topics: args.focus! } : undefined,
 		),
 		groundingFor(args.material),
 		focused ? { minConcepts: 5, maxConcepts: 12 } : undefined,
+		tracer,
 	);
 	const draft = result.draft;
 	const map = draft && draft.concepts.length >= 2 && draft.propositions.length >= 1 ? draftToMap(draft) : null;
+	const durationMs = Date.now() - started;
+	tracer.event({
+		kind: "build.end",
+		ms: durationMs,
+		concepts: draft?.concepts.length ?? 0,
+		propositions: draft?.propositions.length ?? 0,
+		attempts: result.attempts,
+		map: map !== null,
+	});
 	return {
 		draft,
 		map,
@@ -205,7 +232,9 @@ async function runMap(args: { material: Material; cfg: LlmConfig; focus?: string
 		dropped: result.dropped.length,
 		attempts: result.attempts,
 		problems: result.problems,
-		durationMs: Date.now() - started,
+		durationMs,
+		buildId,
+		trace,
 	};
 }
 
@@ -300,13 +329,18 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 				return { error: gate.error };
 			}
 			try {
-				const analysis = await analyseMaterial({ sources: material.working.sources, binding });
+				// The gate is a model call too, so its stage lands in the same trajectory the build
+				// reports: "one subject" and "two subjects" are answers a reader must be able to check.
+				const trace: TraceEvent[] = [];
+				const tracer = createTracer(`g${Date.now().toString(36)}`, process.env, trace);
+				const analysis = await analyseMaterial({ sources: material.working.sources, binding, tracer });
 				return {
 					...analysis,
 					model: binding.config.model,
 					provider: binding.provider,
 					promptVersion: TOPIC_PROMPT_VERSION,
 					material: materialReply(material),
+					trace,
 				};
 			} catch (error) {
 				const failure = llmFailure(error);
@@ -370,9 +404,12 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 
 				const text = joinedText(material.working.sources);
 				const concepts = built.draft?.concepts.map((concept) => concept.label) ?? [];
+				// The questions belong to the same build, so their calls land in the same trace file
+				// and the same trajectory: a reader should not have to guess which build an item came from.
 				const items = await extractItems(text, concepts, cfg, {
 					callTimeoutMs: LLM_CALL_TIMEOUT_MS,
 					deadline: AbortSignal.timeout(LLM_TOTAL_TIMEOUT_MS),
+					tracer: createTracer(built.buildId, process.env, built.trace),
 				});
 				const problems = validateItems(items.draft);
 				const itemsSessionId =

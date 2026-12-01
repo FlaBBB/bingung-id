@@ -7,6 +7,7 @@ import {
 	buildRelationPrompt,
 } from "@/lib/prompt.ts";
 import { applyRewrites, parseRewrites } from "@/lib/reconcile.ts";
+import { type Tracer, tracePrompt, traceReply } from "@/lib/trace.ts";
 import { formatHits, searchChain } from "@/lib/web.ts";
 import type { DraftConcept, DraftItems, DraftProposition, TestItem } from "@/lib/types.ts";
 
@@ -42,12 +43,52 @@ export type LlmBudget = {
 	callTimeoutMs: number;
 	/** Whole request, across every attempt and every stage. */
 	deadline?: AbortSignal;
+	/** Where the build's process trace goes, when a caller wants to show it. */
+	tracer?: Tracer;
 };
 
 /** The signal for one call: the per-call timeout, bounded by the request deadline. */
 function callSignal(budget: LlmBudget): AbortSignal {
 	const perCall = AbortSignal.timeout(budget.callTimeoutMs);
 	return budget.deadline ? AbortSignal.any([perCall, budget.deadline]) : perCall;
+}
+
+/**
+ * Runs one model stage and records what was asked and what came back.
+ *
+ * The trace is what makes a build explainable after the fact: a reply that parsed into two
+ * propositions instead of ten is invisible unless the reply itself sits next to the stage that
+ * asked for it. Every exit is recorded, including a failure, because "attempt 2 never asked" and
+ * "attempt 2 asked and timed out" are different bugs.
+ */
+async function traced(
+	budget: LlmBudget,
+	stage: string,
+	prompt: string,
+	ask: () => Promise<string>,
+): Promise<string> {
+	const tracer: Tracer | undefined = budget.tracer;
+	const started = Date.now();
+	tracer?.event({ kind: "stage.start", stage, prompt: tracePrompt(prompt), promptChars: prompt.length });
+	try {
+		const reply = await ask();
+		tracer?.event({
+			kind: "stage.reply",
+			stage,
+			ms: Date.now() - started,
+			reply: traceReply(reply),
+			empty: reply.trim() === "",
+		});
+		return reply;
+	} catch (error) {
+		tracer?.event({
+			kind: "stage.error",
+			stage,
+			ms: Date.now() - started,
+			error: error instanceof Error ? error.message : String(error),
+		});
+		throw error;
+	}
 }
 
 export function contentToText(content: unknown): string {
@@ -133,10 +174,23 @@ export function parsePropositions(value: unknown, concepts: DraftConcept[]): Dra
 	const v = value as { propositions?: unknown };
 	if (!Array.isArray(v.propositions)) throw new Error("JSON is missing propositions[]");
 
-	// The model sometimes writes the label ("binary search") where the key ("c4") belongs.
+	// The model sometimes writes the label ("binary search") where the key ("c4") belongs, and
+	// often both at once ("c4: binary search"), which the concept prompt's own JSON example shows.
+	// Rejecting that shape threw away an otherwise correct relation stage on every attempt.
 	const keys = new Set(concepts.map((concept) => concept.key));
 	const keyOfLabel = new Map(concepts.map((concept) => [concept.label.toLowerCase(), concept.key]));
-	const resolve = (ref: string) => (keys.has(ref) ? ref : keyOfLabel.get(ref.toLowerCase()));
+	const resolve = (ref: string) => {
+		const trimmed = ref.trim();
+		if (keys.has(trimmed)) return trimmed;
+		// "c4: binary search" / "c4 - binary search" / "c4 (binary search)".
+		const keyed = /^([A-Za-z]\w*)\s*[:\-–(]\s*(.+?)\)?$/.exec(trimmed);
+		if (keyed && keys.has(keyed[1]!)) return keyed[1];
+		const byLabel = keyOfLabel.get(trimmed.toLowerCase());
+		if (byLabel) return byLabel;
+		// Last resort: the part after the separator is exactly one of the labels.
+		if (keyed) return keyOfLabel.get(keyed[2]!.trim().toLowerCase());
+		return undefined;
+	};
 	return v.propositions.map((proposition, index) => {
 		const o = proposition as { concept?: unknown; link?: unknown; to?: unknown; evidence?: unknown };
 		const concept = resolve(typeof o.concept === "string" ? o.concept.trim() : "");
@@ -297,26 +351,32 @@ export function llmDrafter(transcript: string, cfg: LlmConfig, budget: LlmBudget
 	let stage: ConceptStage | null = null;
 	return async (feedback) => {
 		if (!stage || feedback.concepts.length > 0) {
+			const conceptPrompt = buildConceptPrompt(transcript, feedback.concepts, transcript, focus);
 			const conceptRaw = await askStage("concepts", () =>
-				chatJson(cfg, buildConceptPrompt(transcript, feedback.concepts, focus), {
-					maxTokens: 1200,
-					temperature: 0,
-					signal: callSignal(budget),
-					effort: cfg.jsonEffort,
-				}),
+				traced(budget, "concepts", conceptPrompt, () =>
+					chatJson(cfg, conceptPrompt, {
+						maxTokens: 1200,
+						temperature: 0,
+						signal: callSignal(budget),
+						effort: cfg.jsonEffort,
+					}),
+				),
 			);
 			stage = parseStage("concepts", () => parseConceptStage(coerceJson(conceptRaw)));
 			stage = await reconcileTerminology(stage, transcript, cfg, budget);
 		}
 		const current = stage;
 
+		const relationPrompt = buildRelationPrompt(transcript, current, feedback.relations, transcript, focus);
 		const relationRaw = await askStage("relations", () =>
-			chatJson(cfg, buildRelationPrompt(transcript, current, feedback.relations, focus), {
-				maxTokens: 3000,
-				temperature: 0,
-				signal: callSignal(budget),
-				effort: cfg.jsonEffort,
-			}),
+			traced(budget, "relations", relationPrompt, () =>
+				chatJson(cfg, relationPrompt, {
+					maxTokens: 3000,
+					temperature: 0,
+					signal: callSignal(budget),
+					effort: cfg.jsonEffort,
+				}),
+			),
 		);
 
 		return {
@@ -342,20 +402,29 @@ async function reconcileTerminology(
 ): Promise<ConceptStage> {
 	try {
 		const query = `${stage.concepts.slice(0, 8).map((concept) => concept.label).join(" ")} terminology`;
-		const outcome = await searchChain({ query, limit: 5, signal: callSignal(budget) });
+		const outcome = await searchChain({ query, limit: 5, signal: callSignal(budget), tracer: budget.tracer });
 		const web = outcome.hits.length > 0 ? formatHits(outcome.hits) : null;
-		const raw = await chatJson(cfg, buildReconcilePromptFor({ material: transcript }, stage.concepts, web), {
-			maxTokens: 1200,
-			temperature: 0,
-			signal: callSignal(budget),
-			effort: cfg.jsonEffort,
-		});
+		const prompt = buildReconcilePromptFor({ material: transcript }, stage.concepts, web);
+		const raw = await traced(budget, "reconcile", prompt, () =>
+			chatJson(cfg, prompt, {
+				maxTokens: 1200,
+				temperature: 0,
+				signal: callSignal(budget),
+				effort: cfg.jsonEffort,
+			}),
+		);
 		const reply = coerceJson(raw);
 		const unresolvedValue = (reply as { unresolved?: unknown }).unresolved;
 		const unresolved = Array.isArray(unresolvedValue)
 			? unresolvedValue.filter((value): value is string => typeof value === "string")
 			: [];
 		const result = applyRewrites(stage.concepts, parseRewrites(reply), unresolved);
+		budget.tracer?.event({
+			kind: "rewrite",
+			applied: result.applied,
+			rejected: result.rejected.map((entry) => `${entry.canonical} — ${entry.why}`),
+			unresolved,
+		});
 		return { ...stage, concepts: result.concepts };
 	} catch {
 		return stage;
@@ -426,10 +495,9 @@ export async function extractItems(
 
 		for (let attempt = 0; attempt < 2 && !batch; attempt += 1) {
 			try {
-				const raw = await chatJson(
-					cfg,
-					buildItemPrompt(transcript, menu.length >= count ? menu : concepts, from, count, attempt > 0, covered),
-					{ maxTokens: 2400, temperature: 0.2, signal: callSignal(budget), effort: cfg.jsonEffort },
+				const prompt = buildItemPrompt(transcript, menu.length >= count ? menu : concepts, from, count, attempt > 0, covered);
+				const raw = await traced(budget, `items ${from + 1}-${from + count}`, prompt, () =>
+					chatJson(cfg, prompt, { maxTokens: 2400, temperature: 0.2, signal: callSignal(budget), effort: cfg.jsonEffort }),
 				);
 				batch = parseItems(coerceJson(raw), from).items;
 			} catch (error) {

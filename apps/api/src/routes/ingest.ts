@@ -10,7 +10,7 @@
  */
 
 import { Elysia } from "elysia";
-import { createTracer } from "@/lib/trace.ts";
+import { createTracer, type TraceEvent } from "@/lib/trace.ts";
 import { authPlugin } from "@/routes/auth-plugin.ts";
 import { ingestLimits } from "@/lib/ingest-limits.ts";
 import {
@@ -126,7 +126,10 @@ export const ingestRoutes = new Elysia({ name: "ingest" })
 
 		const rawLanguage = (new URL(request.url).searchParams.get("language") ?? "auto").toLowerCase();
 		const language = LANGS.has(rawLanguage) ? rawLanguage : "auto";
-		const tracer = createTracer(`t${Date.now().toString(36)}`);
+		// The trace travels back with the transcript: a learner who waited 40 s for a recording deserves
+		// to see which provider read it, in what language and for how long.
+		const trace: TraceEvent[] = [];
+		const tracer = createTracer(`t${Date.now().toString(36)}`, process.env, trace);
 
 		try {
 			const outcome = await transcribeAudio({
@@ -151,6 +154,7 @@ export const ingestRoutes = new Elysia({ name: "ingest" })
 				notation: outcome.notation,
 				overDuration: outcome.overDuration,
 				accept: ACCEPT_ATTRIBUTE,
+				trace,
 			};
 		} catch (error) {
 			if (error instanceof NoSpeechError) {
@@ -218,10 +222,13 @@ export const ingestRoutes = new Elysia({ name: "ingest" })
 					};
 
 		try {
+			const trace: TraceEvent[] = [];
+			const tracer = createTracer(`p${Date.now().toString(36)}`, process.env, trace);
 			const outcome = await readPdf(upload.data, {
 				reader,
 				limits,
 				signal: AbortSignal.timeout(limits.ingestTimeoutMs),
+				tracer,
 			});
 			const text = outcome.pages
 				.map((page) => page.markdown)
@@ -241,6 +248,7 @@ export const ingestRoutes = new Elysia({ name: "ingest" })
 				scannedPages: outcome.scannedPages,
 				emptyPages: outcome.emptyPages,
 				pages: outcome.pages.map((page) => ({ number: page.number, source: page.source, chars: page.markdown.length })),
+				trace,
 			};
 		} catch (error) {
 			if (error instanceof VisionUnavailable) {
