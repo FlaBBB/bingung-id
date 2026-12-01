@@ -163,7 +163,13 @@ export const LIMITS = {
  * Runs the deterministic rubric. `transcript` enables the grounding check E1;
  * pass null when it is not available.
  */
-export function checkQuality(draft: DraftMap, transcript: string | null): QualityReport {
+export type SizeBounds = { minConcepts: number; maxConcepts: number };
+
+export function checkQuality(
+	draft: DraftMap,
+	transcript: string | null,
+	bounds?: SizeBounds,
+): QualityReport {
 	const hard: string[] = [];
 	const soft: string[] = [];
 	const C = draft.concepts.length;
@@ -305,8 +311,12 @@ export function checkQuality(draft: DraftMap, transcript: string | null): Qualit
 	}
 
 	// D. Size
-	if (C < LIMITS.minConcepts || C > LIMITS.maxConcepts) {
-		hard.push(`concept count ${C} outside ${LIMITS.minConcepts}–${LIMITS.maxConcepts}`);
+	// A focused build maps one topic, so it is judged against that smaller size: the default
+	// floor would reject a map that is correctly narrow.
+	const minConcepts = bounds?.minConcepts ?? LIMITS.minConcepts;
+	const maxConcepts = bounds?.maxConcepts ?? LIMITS.maxConcepts;
+	if (C < minConcepts || C > maxConcepts) {
+		hard.push(`concept count ${C} outside ${minConcepts}–${maxConcepts}`);
 	} else if (C < LIMITS.softMinConcepts || C > LIMITS.softMaxConcepts) {
 		soft.push(`concept count ${C} outside ${LIMITS.softMinConcepts}–${LIMITS.softMaxConcepts}`);
 	}
@@ -347,7 +357,7 @@ export function checkQuality(draft: DraftMap, transcript: string | null): Qualit
 }
 
 /** Problems the repair loop should send back: every HARD failure, plus SOFT ones when there are too many. */
-export function qualityProblems(draft: DraftMap, transcript: string | null): string[] {
-	const report = checkQuality(draft, transcript);
+export function qualityProblems(draft: DraftMap, transcript: string | null, bounds?: SizeBounds): string[] {
+	const report = checkQuality(draft, transcript, bounds);
 	return report.soft.length > LIMITS.maxSoftWarnings ? [...report.hard, ...report.soft] : report.hard;
 }

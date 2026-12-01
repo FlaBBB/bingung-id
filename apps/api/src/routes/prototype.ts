@@ -221,6 +221,7 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 						body.topicTitles && body.topicTitles.length > 0 ? { topics: body.topicTitles } : undefined,
 					),
 					groundingFor(material),
+					body.topicTitles && body.topicTitles.length > 0 ? { minConcepts: 5, maxConcepts: 12 } : undefined,
 				);
 				const problems = result.problems;
 				const draft = result.draft;
