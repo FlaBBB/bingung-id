@@ -249,7 +249,7 @@ Two routes added with the topic gate and the single build request (2026-12-01):
 
 | Route | Purpose |
 |---|---|
-| `POST /api/topics` | material → did the learner attach one subject or several? Runs **before** an expensive build and never blocks one: an unreadable reply falls back to "one subject". Only a provider failure (bad key, outage) is reported, because that would stop the build anyway. Metered. |
+| `POST /api/topics` | material → did the learner attach one subject or several? Runs **before** an expensive build and never blocks one: an unreadable reply falls back to "one subject". A reply with no distant/unrelated pair is reported as **one topic** (the model's sections of one lecture are not a choice), so `mixed: false` and the UI never asks. Only a provider failure (bad key, outage) is reported, because that would stop the build anyway. Metered. |
 | `POST /api/build` | material → the map **and** its five question pairs in one request. `/api/extract` and `/api/items` stay: the eval scores a map alone, and regenerating only the questions must not pay for another full build. Metered. |
 
 ### The process trace on `/api/build` and `/api/topics`

@@ -324,8 +324,13 @@ ${materialSection(material, renderBuildFocus(focus))}`;
  * judgement is a separate field rather than a threshold on a number, because "berhubungan tapi
  * jauh" (stack vs linked list) is a distinction a similarity score cannot make: both are data
  * structures, and they belong in different lectures.
+ *
+ * topics-2 pins the size of a topic. Measured on the 4 820-word Big O lecture, topics-1 split one
+ * session into "Big O notation dan empat kelas" / "praktik O(1) dan O(N)" / "praktik O(N^2) dan
+ * O(log N)": three sections of one subject, all judged related. That is an outline, not a choice a
+ * learner should ever be asked to make, so the prompt now names that exact split as the mistake.
  */
-export const TOPIC_PROMPT_VERSION = "topics-1";
+export const TOPIC_PROMPT_VERSION = "topics-2";
 
 export function buildTopicPrompt(sourcesBlock: string, sourceCount: number): string {
 	return `You decide whether the material below is about ONE subject or several.
@@ -341,9 +346,17 @@ Return STRICT JSON only, no markdown fence, no commentary:
   "main": [1], "label": "Topik utama", "reason": "..." }
 
 Rules:
-- 1 to 6 topics, in the language of the material. A topic is what a lecturer would name as the
-  subject of one session ("Rekursi dan basis kasus", "Big O notation"), not a section heading and
-  not a single concept.
+- 1 to 4 topics, in the language of the material. A topic is the subject of one lecture or session,
+  at the size a lecturer writes on a title slide ("Rekursi dan basis kasus", "Big O notation"),
+  never a chapter, a section, an example, or a single concept.
+- A lecture that explains a subject and then demonstrates it in code is ONE topic. "Big O notation:
+  the four classes, then O(1), O(N), O(N^2) and O(log N) in Python" is one topic; it is not
+  "concept", "practice O(1)/O(N)" and "practice O(N^2)/O(log N)".
+- Return ONE topic when every part serves the same subject, and leave "relations" empty then. Ask
+  yourself whether a learner would want two different maps: if one map explains all of it, there is
+  one topic.
+- Split only when the request truly needs two maps: another session of the same course (last week's
+  stack vs this week's Big O), a different course, or a subject the lecturer sets aside.
 - "summary": one sentence saying what the material actually says about it.
 - "sources": which source ids (${sourceCount > 1 ? "s1 through s" + sourceCount : "s1"}) contain it. A topic that only
   appears in the first and last paragraph of a source is still that source's topic.
@@ -358,9 +371,9 @@ Rules:
   coherent is worse than missing a weak boundary.
 - "why": for distant or unrelated pairs, one clause a student would understand
   ("rekursi menjelaskan cara fungsi memanggil dirinya; Big O menjelaskan biaya waktunya").
-- "main": the topics that form the main subject of the request, by 1-based index. When everything is
-  one subject, list every topic. When the material mixes topics, name the group a student would most
-  likely want mapped: usually what the longest or the most detailed source covers, not the recap.
+- "main": the topics that form the main subject of the request, by 1-based index. With one topic
+  that is just [1]. When the material mixes topics, name the group a student would most likely want
+  mapped: usually what the longest or the most detailed source covers, not the recap.
 - "label": a short name for that group, in the material's language ("Topik utama: Rekursi").
 - "reason": one sentence explaining the choice.
 
