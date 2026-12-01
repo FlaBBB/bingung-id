@@ -21,7 +21,7 @@ import {
 	toWireSources,
 } from "@/lib/ingest";
 import { store } from "@/lib/store";
-import { graphHash, newRunId, recordBuild, step, beginRun, finishRun } from "@/lib/trajectory";
+import { beginRun, finishRun, graphHash, newRunId, recordBuild, recordTrace, step } from "@/lib/trajectory";
 
 /**
  * Screen 01 — Source.
@@ -156,6 +156,10 @@ export default function SourceScreen() {
 		const material = entries();
 		if (material.length === 0) return;
 
+		// One run spans the whole action: the gate, the build and the questions. A learner who waited
+		// should be able to see that the gate answered, not have it appear as a separate run.
+		beginRun(material);
+
 		// A gate answer that was already given is reused: pressing build again must not ask twice.
 		const decided = choice();
 		if (decided) {
@@ -165,15 +169,24 @@ export default function SourceScreen() {
 
 		setBusy(true);
 		const gateStarted = Date.now();
-		step("POST /api/topics", `${material.length} sources · ${material.reduce((sum, entry) => sum + entry.text.length, 0)} chars`);
+		step({
+			phase: "gate",
+			kind: "note",
+			name: "check the subject",
+			detail: `${material.length} source(s) · ${material.reduce((sum, entry) => sum + entry.text.length, 0)} chars`,
+		});
 		try {
-			const analysis = await analyseTopics(material);
+			const analysis = await analyseTopics(material, (trace, at) => recordTrace(trace, "gate", at));
 			// No usable answer, or one subject: build now. The gate never blocks a learner.
-			step(
-				"gate answered",
-				analysis ? `mixed=${analysis.mixed} · ${analysis.topics.length} topics` : "no answer (building anyway)",
-				Date.now() - gateStarted,
-			);
+			step({
+				phase: "gate",
+				kind: "note",
+				name: analysis ? (analysis.mixed ? "several subjects" : "one subject") : "no answer",
+				detail: analysis
+					? `${analysis.topics.length} topic(s) · ${analysis.mixed ? "asking which to map" : "building straight away"}`
+					: "the gate could not be read · building anyway",
+				ms: Date.now() - gateStarted,
+			});
 			if (!analysis || !analysis.mixed || analysis.topics.length <= 1) {
 				await build(null);
 				return;
@@ -196,7 +209,12 @@ export default function SourceScreen() {
 		const sourceCount = entries().length;
 		const chars = entries().reduce((sum, entry) => sum + entry.text.length, 0);
 		const startedAt = Date.now();
-		step("POST /api/build", `${sourceCount} sources · ${chars} chars${topicChoice ? ` · focus ${topicChoice.topicTitles.join(", ")}` : ""}`);
+		step({
+			phase: "build",
+			kind: "note",
+			name: "build the map",
+			detail: `${sourceCount} source(s) · ${chars} chars${topicChoice ? ` · focus ${topicChoice.topicTitles.join(", ")}` : ""}`,
+		});
 		try {
 			// One request for the whole action: the map and the five questions come back together, so the
 			// learner waits once instead of on two screens.
@@ -227,14 +245,12 @@ export default function SourceScreen() {
 				);
 			}
 
-			step(
-				"map delivered",
-				`${json.map.nodes.filter((node) => node.type === "concept").length} concepts · ${json.kit.links.length} links · ${json.attempts ?? 1} attempt(s)`,
-				Date.now() - startedAt,
-			);
+			// Every stage the server ran, with what it asked and what came back. This is the curve the
+			// panel draws: reading it must not require opening a trace file on the machine.
+			recordTrace(json.trace, "build", startedAt);
 			const deliveredAt = Date.now();
 			recordBuild({
-				buildId: newRunId(),
+				buildId: typeof json.buildId === "string" ? json.buildId : newRunId(),
 				graphHash: graphHash(json.map),
 				model: json.model,
 				promptVersion: json.promptVersion,
@@ -278,6 +294,7 @@ export default function SourceScreen() {
 		} catch (e) {
 			const message = e instanceof Error ? e.message : "extraction failed";
 			setError(message);
+			step({ phase: "build", kind: "error", name: "build failed", detail: message, ms: Date.now() - startedAt });
 			finishRun("error", message);
 		} finally {
 			setBusy(false);
@@ -424,7 +441,10 @@ export default function SourceScreen() {
 						<TopicGate
 							analysis={analysis()}
 							busy={busy()}
-							onCancel={() => setGate(null)}
+							onCancel={() => {
+								setGate(null);
+								finishRun("cancelled", "the learner closed the topic question");
+							}}
 							onConfirm={(picked) => {
 								setChoice(picked);
 								setGate(null);

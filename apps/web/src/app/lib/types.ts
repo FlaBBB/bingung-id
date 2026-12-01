@@ -36,6 +36,9 @@ export type ExtractResponse = {
 	/** Extra fields the combined `/pipeline` route adds; absent on `/extract`. */
 	items?: TestItem[] | null;
 	itemsProblems?: string[];
+	/** Identity of this build on the server, and the process trace it ran. */
+	buildId?: string;
+	trace?: unknown;
 	/** How the material was concentrated for this build. */
 	material?: {
 		sources: number;

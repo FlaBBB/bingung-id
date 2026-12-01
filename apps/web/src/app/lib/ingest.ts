@@ -1,5 +1,5 @@
 import { apiUrl } from "@/lib/api-base";
-import { step } from "@/lib/trajectory";
+import { recordTrace, step } from "@/lib/trajectory";
 import { isRecord } from "@/lib/guards";
 
 /**
@@ -81,7 +81,7 @@ export function formatDuration(seconds: number): string {
 /** Uploads a PDF and returns the transcript-shaped text plus the per-page provenance. */
 export async function uploadPdf(file: File): Promise<{ text: string; note: IngestNote }> {
 	const startedAt = Date.now();
-	step("POST /api/ingest/pdf", `${file.name} · ${formatBytes(file.size)}`);
+	step({ phase: "read", kind: "note", name: "read the PDF", detail: `${file.name} · ${formatBytes(file.size)}` });
 	const form = new FormData();
 	form.set("file", file);
 	const res = await fetch(apiUrl("/ingest/pdf"), { method: "POST", body: form });
@@ -100,7 +100,15 @@ export async function uploadPdf(file: File): Promise<{ text: string; note: Inges
 		: [];
 
 	const pdfMs = Date.now() - startedAt;
-	step("pdf read", `${body.text.length} chars · ${pages.length} pages`, pdfMs);
+	recordTrace(body.trace, "read", startedAt);
+	const fromModel = pages.filter((page) => page.source === "vision").length;
+	step({
+		phase: "read",
+		kind: "note",
+		name: "text extracted",
+		detail: `${body.text.length} chars · ${pages.length} pages${fromModel > 0 ? ` · ${fromModel} read by the model` : " · text layer"}`,
+		ms: pdfMs,
+	});
 	return {
 		text: body.text,
 		note: {
@@ -116,7 +124,12 @@ export async function uploadPdf(file: File): Promise<{ text: string; note: Inges
 /** Uploads an audio file or recording and returns the transcript plus what the provider reported. */
 export async function uploadAudio(blob: Blob, filename: string, language: string): Promise<{ text: string; note: IngestNote }> {
 	const startedAt = Date.now();
-	step("POST /api/ingest/transcribe", `${filename} · ${formatBytes(blob.size)} · ${language}`);
+	step({
+		phase: "read",
+		kind: "note",
+		name: "transcribe audio",
+		detail: `${filename} · ${formatBytes(blob.size)} · ${language}`,
+	});
 	const form = new FormData();
 	form.set("file", new File([blob], filename, { type: blob.type || "application/octet-stream" }));
 	const query = language && language !== "auto" ? `?language=${encodeURIComponent(language)}` : "";
@@ -125,7 +138,14 @@ export async function uploadAudio(blob: Blob, filename: string, language: string
 	const body: unknown = await res.json().catch(() => null);
 	if (!isRecord(body) || typeof body.text !== "string") throw new IngestError("the transcription reply was malformed", res.status);
 
-	step("transcribed", `${body.text.length} chars`, Date.now() - startedAt);
+	recordTrace(body.trace, "read", startedAt);
+	step({
+		phase: "read",
+		kind: "note",
+		name: "transcript ready",
+		detail: `${body.text.length} chars${typeof body.language === "string" ? ` · ${body.language}` : ""}${typeof body.durationSec === "number" ? ` · ${formatDuration(body.durationSec)}` : ""}`,
+		ms: Date.now() - startedAt,
+	});
 	return {
 		text: body.text,
 		note: {
@@ -331,14 +351,21 @@ export function readTopicAnalysis(value: unknown): TopicAnalysisReply | null {
 }
 
 /** Asks the gate whether the material is about one subject. */
-export async function analyseTopics(entries: MaterialEntry[]): Promise<TopicAnalysisReply | null> {
+export async function analyseTopics(
+	entries: MaterialEntry[],
+	onTrace?: (trace: unknown, startedAt: number) => void,
+): Promise<TopicAnalysisReply | null> {
+	const startedAt = Date.now();
 	const res = await fetch(apiUrl("/topics"), {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({ sources: toWireSources(entries) }),
 	});
 	if (!res.ok) throw await readError(res);
-	const analysis = readTopicAnalysis(await res.json().catch(() => null));
+	const body: unknown = await res.json().catch(() => null);
+	// The gate is a model call like any other, so its stage belongs in the run that follows it.
+	if (isRecord(body)) onTrace?.(body.trace, startedAt);
+	const analysis = readTopicAnalysis(body);
 	// A gate that cannot be read is not worth blocking on: the build decides on its own.
 	return analysis;
 }

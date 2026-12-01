@@ -1,81 +1,240 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
-import { trajectory, type RunRecord } from "@/lib/trajectory";
+import ChevronDown from "lucide-solid/icons/chevron-down";
+import X from "lucide-solid/icons/x";
+import { trajectory, type Phase, type RunRecord, type Step } from "@/lib/trajectory";
 
 /**
- * The trajectory panel: every step the harness took, and every run it has taken before.
+ * The trajectory panel: what the harness did on the way to the map, and what it did on earlier runs.
  *
- * Collapsed to a small tab so it never sits on the flow; it is a lab instrument, not part of the
- * learner's screen. The history is what makes it useful for testing: the same material twice, with
- * the prompt version, model and graph hash of each, is how "did that change help?" gets answered.
+ * Collapsed to a small tab so it never sits on the learner's flow; it is a lab instrument. Opened, it
+ * reads top to bottom in the order the work happened: the material, the subject gate, the build's
+ * stages, the questions, what came out. A row carries its own numbers, and opening one shows the
+ * request and the reply that were exchanged with the server — the two things a build can only be
+ * explained with. The history is what makes it useful for testing: prompt version, model and graph
+ * hash per run, so "did that change help?" is answered by two rows instead of a memory.
  */
 
-const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const clock = (at: number) =>
+	new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const day = (at: number) => new Date(at).toLocaleDateString([], { day: "2-digit", month: "short" });
 
 function since(start: number, at: number) {
-	const ms = at - start;
+	const ms = Math.max(0, at - start);
 	return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
 }
 
-function BuildLine(props: { run: RunRecord }) {
+const PHASES: { key: Phase; label: string; hint: string }[] = [
+	{ key: "read", label: "Read the material", hint: "what the files said, before any drafting" },
+	{ key: "gate", label: "Subject gate", hint: "one subject or several" },
+	{ key: "build", label: "Build the map", hint: "concepts, terminology, relations, and the checks on them" },
+	{ key: "items", label: "Write the questions", hint: "five item pairs for the pre-test" },
+];
+
+/** Step colour by what it is: a model call, a tool, a check, a failure. */
+const DOT: Record<Step["kind"], string> = {
+	note: "bg-muted-foreground",
+	model: "bg-primary",
+	tool: "bg-sky-500",
+	guard: "bg-amber-500",
+	attempt: "bg-violet-500",
+	rubric: "bg-amber-500",
+	rewrite: "bg-emerald-500",
+	error: "bg-destructive",
+};
+
+function Facts(props: { step: Step }) {
 	return (
-		<Show when={props.run.build}>
-			{(build) => (
-				<div class="mt-2 grid grid-cols-2 gap-x-3 gap-y-0.5 border-t border-border pt-2 font-mono text-[10px] text-muted-foreground">
-					<span>graph {build().graphHash}</span>
-					<span>build {build().buildId}</span>
-					<span>prompt {build().promptVersion}</span>
-					<span>model {build().model}</span>
-					<span>
-						{build().concepts} concepts · {build().propositions} props
-					</span>
-					<span>
-						{build().items} items · {Math.round((build().totalDurationMs ?? build().durationMs) / 1000)}s
-					</span>
-					<Show when={build().attempts !== undefined && build().attempts! > 1}>
-						<span>{build().attempts} attempts</span>
-					</Show>
-					<Show when={build().truncated}>
-						<span class="text-destructive">material truncated</span>
-					</Show>
-					<Show when={build().focusedOn.length > 0}>
-						<span class="col-span-2">focus: {build().focusedOn.join(" · ")}</span>
-					</Show>
+		<Show when={props.step.facts && props.step.facts.length > 0}>
+			<dl class="grid grid-cols-[7rem_1fr] gap-x-2 font-mono text-[10px]">
+				<For each={props.step.facts}>
+					{(fact) => (
+						<>
+							<dt class="text-muted-foreground">{fact.label}</dt>
+							<dd class="break-words text-foreground">{fact.value}</dd>
+						</>
+					)}
+				</For>
+			</dl>
+		</Show>
+	);
+}
+
+function Payload(props: { label: string; text?: string; tone: "in" | "out" }) {
+	return (
+		<Show when={props.text}>
+			{(text) => (
+				<div class="mt-1">
+					<p class="font-mono text-[9px] uppercase tracking-wide text-muted-foreground">{props.label}</p>
+					<pre
+						class="mt-0.5 max-h-44 overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-muted/40 px-2 py-1 font-mono text-[10px] leading-relaxed"
+						classList={{ "text-destructive": props.tone === "in" && false }}
+					>
+						{text()}
+					</pre>
 				</div>
 			)}
 		</Show>
 	);
 }
 
-function Steps(props: { run: RunRecord }) {
+function StepRow(props: { step: Step; runStart: number; open: boolean; onToggle: () => void }) {
+	const expandable = () => Boolean(props.step.request || props.step.reply || props.step.facts?.length);
 	return (
-		<ol class="mt-2 flex flex-col gap-1 border-l border-border pl-3">
-			<For each={props.run.steps}>
-				{(entry) => (
-					<li class="relative text-[11px] leading-snug">
-						<span class="absolute -left-[17px] top-1.5 size-1.5 rounded-full bg-primary" />
-						<div class="flex items-baseline justify-between gap-2">
-							<span class="font-medium text-foreground">{entry.name}</span>
-							<span class="shrink-0 font-mono text-[10px] text-muted-foreground">
-								+{since(props.run.startedAt, entry.at)}
+		<li class="relative pl-4">
+			<span class={`absolute left-0 top-[6px] size-1.5 rounded-full ${DOT[props.step.kind]}`} />
+			<span class="absolute bottom-0 left-[2.5px] top-[14px] w-px bg-border last:hidden" />
+			<button
+				type="button"
+				onClick={() => expandable() && props.onToggle()}
+				class="flex w-full items-baseline gap-2 py-0.5 text-left"
+				classList={{ "cursor-default": !expandable() }}
+			>
+				<span class="shrink-0 text-[11px] font-medium leading-snug text-foreground">{props.step.name}</span>
+				<Show when={props.step.detail}>
+					<span class="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground">{props.step.detail}</span>
+				</Show>
+				<span class="ml-auto shrink-0 font-mono text-[10px] text-muted-foreground">
+					+{since(props.runStart, props.step.at)}
+				</span>
+				<Show when={expandable()}>
+					<ChevronDown
+						size={11}
+						class="shrink-0 text-muted-foreground transition-transform"
+						classList={{ "rotate-180": props.open }}
+					/>
+				</Show>
+			</button>
+			<Show when={props.open}>
+				<div class="mb-2 mt-1 rounded border border-border bg-background p-2">
+					<Facts step={props.step} />
+					<Payload label="sent to the server" text={props.step.request} tone="in" />
+					<Payload label="came back" text={props.step.reply} tone="out" />
+				</div>
+			</Show>
+		</li>
+	);
+}
+
+function RunSummary(props: { run: RunRecord }) {
+	return (
+		<div class="rounded-lg border border-border bg-muted/30 p-2.5">
+			<div class="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] text-muted-foreground">
+				<span class="text-foreground">run {props.run.id}</span>
+				<span>
+					{day(props.run.startedAt)} {clock(props.run.startedAt)}
+				</span>
+				<span>
+					{Math.round(((props.run.finishedAt ?? Date.now()) - props.run.startedAt) / 1000)} s
+				</span>
+				<Show when={props.run.build}>
+					{(build) => (
+						<>
+							<span>graph {build().graphHash}</span>
+							<span>build {build().buildId}</span>
+							<span>{build().promptVersion}</span>
+							<span>{build().model}</span>
+							<span>
+								{build().concepts}c · {build().propositions}p · {build().items}q
 							</span>
-						</div>
-						<Show when={entry.detail}>
-							<p class="font-mono text-[10px] text-muted-foreground">{entry.detail}</p>
-						</Show>
-					</li>
+							<Show when={build().attempts !== undefined && build().attempts! > 1}>
+								<span class="text-amber-600">{build().attempts} attempts</span>
+							</Show>
+							<Show when={build().truncated}>
+								<span class="text-destructive">material truncated</span>
+							</Show>
+							<Show when={build().focusedOn.length > 0}>
+								<span>focus: {build().focusedOn.join(" · ")}</span>
+							</Show>
+						</>
+					)}
+				</Show>
+			</div>
+			<Show when={props.run.sources.length > 0}>
+				<p class="mt-1 font-mono text-[10px] text-muted-foreground">
+					{props.run.sources.map((source) => `${source.kind}:${source.label} (${source.chars})`).join(" · ")}
+				</p>
+			</Show>
+		</div>
+	);
+}
+
+function RunBody(props: { run: RunRecord }) {
+	const [open, setOpen] = createSignal<string | null>(null);
+
+	/** Steps keep their order; a phase heading is emitted whenever the phase changes. */
+	const blocks = createMemo(() => {
+		const out: { phase: Phase; steps: { step: Step; index: number }[] }[] = [];
+		props.run.steps.forEach((step, index) => {
+			const last = out[out.length - 1];
+			if (last && last.phase === step.phase) last.steps.push({ step, index });
+			else out.push({ phase: step.phase, steps: [{ step, index }] });
+		});
+		return out;
+	});
+
+	return (
+		<div class="space-y-3">
+			<RunSummary run={props.run} />
+
+			<Show when={props.run.error}>
+				<p class="rounded border border-destructive/40 bg-destructive/5 px-2 py-1.5 text-[11px] text-destructive">
+					{props.run.error}
+				</p>
+			</Show>
+
+			<Show when={props.run.steps.length === 0}>
+				<p class="py-6 text-center text-[11px] text-muted-foreground">
+					Nothing recorded yet. Attach material and build — every stage lands here.
+				</p>
+			</Show>
+
+			<For each={blocks()}>
+				{(block) => (
+					<section>
+						<header class="mb-1 flex items-baseline gap-2">
+							<h3 class="font-mono text-[9px] uppercase tracking-[0.14em] text-muted-foreground">
+								{PHASES.find((phase) => phase.key === block.phase)?.label ?? block.phase}
+							</h3>
+							<span class="h-px flex-1 bg-border" />
+						</header>
+						<ol class="space-y-0.5">
+							<For each={block.steps}>
+								{(entry) => (
+									<StepRow
+										step={entry.step}
+										runStart={props.run.startedAt}
+										open={open() === `${props.run.id}:${entry.index}`}
+										onToggle={() => {
+											const key = `${props.run.id}:${entry.index}`;
+											setOpen((value) => (value === key ? null : key));
+										}}
+									/>
+								)}
+							</For>
+						</ol>
+					</section>
 				)}
 			</For>
-		</ol>
+		</div>
 	);
 }
 
 export default function Trajectory() {
+	// The history lives in localStorage and is read lazily; without this the panel looks empty
+	// until something else starts a run.
+	trajectory.loadHistory();
 	const [open, setOpen] = createSignal(false);
-	const [expanded, setExpanded] = createSignal<string | null>(null);
 	const runs = trajectory.runs;
 	const current = trajectory.current;
+	const selected = trajectory.selected;
 	const count = createMemo(() => runs().length + (current() ? 1 : 0));
+
+	/** The live run wins; otherwise the run the learner picked; otherwise the newest finished one. */
+	const shown = createMemo(() => {
+		if (current() && selected() === null) return current();
+		const picked = selected() ? runs().find((run) => run.id === selected()) : undefined;
+		return picked ?? runs()[0] ?? current();
+	});
 
 	return (
 		<>
@@ -85,18 +244,26 @@ export default function Trajectory() {
 				class="fixed bottom-4 right-4 z-40 flex items-center gap-2 rounded-full border border-border bg-background px-3 py-2 font-mono text-[11px] shadow-sm hover:bg-accent"
 				aria-expanded={open()}
 			>
-				<span class="size-1.5 rounded-full" classList={{ "bg-primary animate-pulse": current() !== null, "bg-muted-foreground": current() === null }} />
+				<span
+					class="size-1.5 rounded-full"
+					classList={{
+						"animate-pulse bg-primary": current() !== null,
+						"bg-muted-foreground": current() === null,
+					}}
+				/>
 				trajectory · {count()}
 			</button>
 
 			<Show when={open()}>
-				<aside class="fixed bottom-16 right-4 z-40 flex max-h-[78vh] w-[26rem] flex-col overflow-hidden rounded-xl border border-border bg-background shadow-xl">
-					<header class="flex items-center justify-between border-b border-border px-4 py-2.5">
+				<aside class="fixed inset-y-4 right-4 z-40 flex w-[36rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl">
+					<header class="flex items-start justify-between border-b border-border px-4 py-2.5">
 						<div>
-							<h2 class="text-sm font-semibold">Trajectory</h2>
-							<p class="font-mono text-[10px] text-muted-foreground">local only · never uploaded</p>
+							<h2 class="text-sm font-semibold leading-tight">Trajectory</h2>
+							<p class="font-mono text-[10px] text-muted-foreground">
+								what the harness did, stage by stage · stored on this device only
+							</p>
 						</div>
-						<div class="flex items-center gap-2">
+						<div class="flex items-center gap-1">
 							<button
 								type="button"
 								onClick={() => trajectory.clearHistory()}
@@ -104,76 +271,118 @@ export default function Trajectory() {
 							>
 								Clear
 							</button>
-							<button type="button" onClick={() => setOpen(false)} class="rounded px-2 py-1 text-sm hover:bg-accent" aria-label="Close">
-								×
+							<button
+								type="button"
+								onClick={() => setOpen(false)}
+								class="rounded p-1.5 hover:bg-accent"
+								aria-label="Close trajectory"
+							>
+								<X size={14} />
 							</button>
 						</div>
 					</header>
 
-					<div class="flex-1 overflow-y-auto px-4 py-3">
+					{/* Run picker: the live one, then every finished one, newest first. */}
+					<div class="flex gap-1 overflow-x-auto border-b border-border px-3 py-2">
 						<Show when={current()}>
 							{(run) => (
-								<section class="mb-4 rounded-lg border border-primary/30 bg-primary/[0.03] p-3">
-									<div class="flex items-center justify-between">
-										<span class="font-mono text-[11px] font-medium">run {run().id}</span>
-										<span class="font-mono text-[10px] text-primary">running</span>
-									</div>
-									<Show when={run().sources.length > 0}>
-										<p class="mt-1 font-mono text-[10px] text-muted-foreground">
-											{run().sources.map((source) => `${source.kind}:${source.label} (${source.chars})`).join(" · ")}
-										</p>
-									</Show>
-									<Steps run={run()} />
-									<BuildLine run={run()} />
-								</section>
+								<button
+									type="button"
+									onClick={() => trajectory.selectRun(null)}
+									class="shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px]"
+									classList={{
+										"border-primary bg-primary/10 text-foreground": selected() === null,
+										"border-border text-muted-foreground hover:bg-accent": selected() !== null,
+									}}
+								>
+									<span class="mr-1 inline-block size-1.5 animate-pulse rounded-full bg-primary align-middle" />
+									live · {run().id}
+								</button>
 							)}
 						</Show>
+						<For each={runs()}>
+							{(run) => (
+								<button
+									type="button"
+									onClick={() => trajectory.selectRun(run.id)}
+									class="shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px]"
+									classList={{
+										"border-foreground bg-accent text-foreground": selected() === run.id,
+										"border-border text-muted-foreground hover:bg-accent": selected() !== run.id,
+									}}
+								>
+									<span
+										class="mr-1 inline-block size-1.5 rounded-full align-middle"
+										classList={{
+											"bg-emerald-500": run.status === "ok",
+											"bg-destructive": run.status === "error",
+											"bg-muted-foreground": run.status === "cancelled",
+										}}
+									/>
+									{run.id}
+								</button>
+							)}
+						</For>
+						<Show when={count() === 0}>
+							<span class="py-0.5 font-mono text-[10px] text-muted-foreground">no runs yet</span>
+						</Show>
+					</div>
 
-						<Show when={runs().length === 0 && current() === null}>
-							<p class="py-8 text-center text-sm text-muted-foreground">
-								No runs yet. Add material and build a map — every step lands here.
+					<div class="flex-1 overflow-y-auto px-4 py-3">
+						<Show when={shown()}>{(run) => <RunBody run={run()} />}</Show>
+						<Show when={!shown()}>
+							<p class="py-10 text-center text-[11px] text-muted-foreground">
+								Attach material and build a map — every stage of that build lands here.
 							</p>
 						</Show>
 
-						<For each={runs()}>
-							{(run) => (
-								<section class="mb-2 rounded-lg border border-border p-3">
-									<button
-										type="button"
-										onClick={() => setExpanded((id) => (id === run.id ? null : run.id))}
-										class="flex w-full items-start justify-between gap-2 text-left"
-									>
-										<span class="min-w-0">
-											<span class="flex items-center gap-2">
-												<span
-													class="size-1.5 shrink-0 rounded-full"
-													classList={{ "bg-emerald-500": run.status === "ok", "bg-destructive": run.status === "error" }}
-												/>
-												<span class="truncate font-mono text-[11px]">run {run.id}</span>
-												<span class="shrink-0 font-mono text-[10px] text-muted-foreground">
-													{day(run.startedAt)} {clock(run.startedAt)}
-												</span>
-											</span>
-											<span class="mt-0.5 block truncate font-mono text-[10px] text-muted-foreground">
-												{run.build
-													? `graph ${run.build.graphHash} · ${run.build.concepts}c/${run.build.propositions}p · ${run.build.promptVersion}`
-													: run.error ?? "no build"}
-											</span>
-										</span>
-										<span class="shrink-0 font-mono text-[10px] text-muted-foreground">
-											{Math.round(((run.finishedAt ?? run.startedAt) - run.startedAt) / 1000)}s
-										</span>
-									</button>
-									<Show when={expanded() === run.id}>
-										<Show when={run.error}>
-											<p class="mt-2 rounded bg-destructive/10 px-2 py-1 text-[11px] text-destructive">{run.error}</p>
-										</Show>
-										<Steps run={run} />
-										<BuildLine run={run} />
-									</Show>
-								</section>
-							)}
-						</For>
+						{/* History, kept short: this row is what two builds are compared on. */}
+						<Show when={runs().length > 0}>
+							<section class="mt-5 border-t border-border pt-3">
+								<header class="mb-1 flex items-baseline gap-2">
+									<h3 class="font-mono text-[9px] uppercase tracking-[0.14em] text-muted-foreground">
+										earlier runs
+									</h3>
+									<span class="h-px flex-1 bg-border" />
+									<span class="font-mono text-[9px] text-muted-foreground">{runs().length}/25</span>
+								</header>
+								<ol class="space-y-1">
+									<For each={runs()}>
+										{(run) => (
+											<li>
+												<button
+													type="button"
+													onClick={() => trajectory.selectRun(run.id)}
+													class="w-full rounded border border-transparent px-1.5 py-1 text-left hover:border-border hover:bg-accent/50"
+													classList={{ "border-border bg-accent/50": selected() === run.id }}
+												>
+													<span class="flex items-baseline gap-2 font-mono text-[10px]">
+														<span
+															class="size-1.5 shrink-0 rounded-full"
+															classList={{
+																"bg-emerald-500": run.status === "ok",
+																"bg-destructive": run.status === "error",
+																"bg-muted-foreground": run.status === "cancelled",
+															}}
+														/>
+														<span class="text-foreground">run {run.id}</span>
+														<span class="text-muted-foreground">{clock(run.startedAt)}</span>
+														<span class="ml-auto text-muted-foreground">
+															{Math.round(((run.finishedAt ?? run.startedAt) - run.startedAt) / 1000)}s
+														</span>
+													</span>
+													<span class="mt-0.5 block truncate font-mono text-[10px] text-muted-foreground">
+														{run.build
+															? `graph ${run.build.graphHash} · ${run.build.concepts}c/${run.build.propositions}p · ${run.build.promptVersion} · ${run.build.attempts ?? 1} attempt(s)`
+															: run.error ?? "no build"}
+													</span>
+												</button>
+											</li>
+										)}
+									</For>
+								</ol>
+							</section>
+						</Show>
 					</div>
 				</aside>
 			</Show>
