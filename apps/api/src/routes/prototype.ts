@@ -131,6 +131,8 @@ function groundingFor(material: Material): string | GroundingMaterial {
 
 const materialBody = t.Object({
 	transcript: t.Optional(t.String()),
+	/** Topics the learner kept at the gate; only `/api/extract` reads it. */
+	topicTitles: t.Optional(t.Array(t.String())),
 	sources: t.Optional(
 		t.Array(t.Object({ kind: t.String(), label: t.Optional(t.String()), text: t.String() })),
 	),
@@ -209,10 +211,15 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 				const started = Date.now();
 				const result = await draftWithRepair(
 					text,
-					llmDrafter(text, cfg, {
-						callTimeoutMs: LLM_CALL_TIMEOUT_MS,
-						deadline: AbortSignal.timeout(LLM_TOTAL_TIMEOUT_MS),
-					}),
+					llmDrafter(
+						text,
+						cfg,
+						{
+							callTimeoutMs: LLM_CALL_TIMEOUT_MS,
+							deadline: AbortSignal.timeout(LLM_TOTAL_TIMEOUT_MS),
+						},
+						body.topicTitles && body.topicTitles.length > 0 ? { topics: body.topicTitles } : undefined,
+					),
 					groundingFor(material),
 				);
 				const problems = result.problems;

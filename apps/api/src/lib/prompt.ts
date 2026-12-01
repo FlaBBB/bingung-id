@@ -31,7 +31,24 @@
  * is built.
  */
 
-export const PROMPT_VERSION = "extract-6";
+export const PROMPT_VERSION = "extract-7";
+
+/**
+ * What the learner chose to map, when the gate asked.
+ *
+ * It is prompt material, not a filter: the model is told which topics to cover and which were
+ * deliberately left out, and the rubric judges the map against the focused size.
+ */
+export type BuildFocus = { topics: string[]; ignored?: string[] };
+
+export function renderBuildFocus(focus: BuildFocus | undefined): string {
+	if (!focus || focus.topics.length === 0) return "";
+	const kept = focus.topics.join("; ");
+	const dropped = (focus.ignored ?? []).filter((topic) => topic.trim() !== "");
+	return `\n\nFOCUS (the learner chose this): map ${kept}.${
+		dropped.length > 0 ? `\nDo NOT map: ${dropped.join("; ")}.` : ""
+	}\nThe whole map must stay inside the focused subject; material about other topics is context, not content.`;
+}
 
 /** Concept and proposition targets scale with the lecture: a 2-minute clip is not a semester. */
 export function sizeTargets(transcript: string) {
@@ -41,7 +58,7 @@ export function sizeTargets(transcript: string) {
 	return { concepts: "10 to 15", propositions: "12 to 18" };
 }
 
-export function buildConceptPrompt(transcript: string, problems: string[] = []): string {
+export function buildConceptPrompt(transcript: string, problems: string[] = [], focus?: BuildFocus): string {
 	const size = sizeTargets(transcript);
 	const repair =
 		problems.length > 0
@@ -77,7 +94,7 @@ Rules:
 
 TRANSCRIPT:
 """
-${transcript}
+${transcript}${renderBuildFocus(focus)}
 """`;
 }
 
@@ -85,6 +102,7 @@ export function buildRelationPrompt(
 	transcript: string,
 	stage: { concepts: { key: string; label: string }[]; root?: string; focusQuestion?: string },
 	problems: string[] = [],
+	focus?: BuildFocus,
 ): string {
 	const size = sizeTargets(transcript);
 	const list = stage.concepts.map((concept) => `- ${concept.key}: ${concept.label}`).join("\n");
@@ -175,7 +193,7 @@ Rules:
 
 TRANSCRIPT:
 """
-${transcript}
+${transcript}${renderBuildFocus(focus)}
 """`;
 }
 /**
