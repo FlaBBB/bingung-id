@@ -122,6 +122,18 @@ const VAGUE: Record<string, true> = {
 const NEGATED = /(?:^|\s)(?:tidak|bukan|tak)\s/;
 
 const has = (table: Record<string, true>, link: string) => Object.hasOwn(table, norm(link));
+
+/**
+ * B8: labels that state the same relation in different words. "Stack adalah jenis dari struktur
+ * data" and "queue adalah bagian dari struktur data" name one relation twice; a learner rebuilding
+ * the map cannot tell whether the two links mean the same thing or not.
+ */
+const SYNONYM_GROUPS: string[][] = [
+	["jenis dari", "bagian dari", "termasuk kategori", "merupakan jenis"],
+	["adalah contoh", "contohnya", "dicontohkan oleh", "adalah ilustrasi"],
+	["membutuhkan", "memerlukan", "mensyaratkan"],
+	["berjalan dalam", "memiliki kompleksitas", "kompleksitasnya"],
+];
 /** Word-boundary containment, so "mengilustrasikan hubungan" is caught too. */
 const banned = (link: string) => ` ${norm(link)} `;
 
@@ -308,6 +320,26 @@ export function checkQuality(
 	}
 	if (C > 0 && (P < C - 1 || P > 2.2 * C)) {
 		soft.push(`proposition density ${P}/${C} outside ${C - 1}–${Math.floor(2.2 * C)}`);
+	}
+
+	// B8: one relation, one label. The children of one concept must not describe the same
+	// relation with two members of one group.
+	const linksByParent = new Map<string, Set<string>>();
+	for (const proposition of draft.propositions) {
+		// Grouped by the parent end: "stack --jenis dari--> struktur data" and
+		// "queue --bagian dari--> struktur data" are two labels for one parent's relation.
+		const links = linksByParent.get(proposition.to) ?? new Set<string>();
+		links.add(norm(proposition.link));
+		linksByParent.set(proposition.to, links);
+	}
+	for (const group of SYNONYM_GROUPS) {
+		for (const [parent, links] of linksByParent) {
+			const used = group.filter((link) => links.has(link));
+			if (used.length < 2) continue;
+			hard.push(
+				`proposition children of "${nameOf(parent)}" use ${used.map((link) => `"${link}"`).join(" and ")} for the same relation; pick one label and use it for every kind of the category`,
+			);
+		}
 	}
 
 	// D. Size
