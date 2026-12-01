@@ -178,3 +178,56 @@ TRANSCRIPT:
 ${transcript}
 """`;
 }
+/**
+ * Topic gate prompt, run before the build when a request carries several sources.
+ *
+ * Deliberately not part of PROMPT_VERSION: it never produces a concept or a relation, so it cannot
+ * change the map's scores; it only decides whether the learner is asked which part to map.
+ *
+ * The model is asked to name topics as a learner would, then judge how far apart each pair is. The
+ * judgement is a separate field rather than a threshold on a number, because "berhubungan tapi
+ * jauh" (stack vs linked list) is a distinction a similarity score cannot make: both are data
+ * structures, and they belong in different lectures.
+ */
+export const TOPIC_PROMPT_VERSION = "topics-1";
+
+export function buildTopicPrompt(sourcesBlock: string, sourceCount: number): string {
+	return `You decide whether the material below is about ONE subject or several.
+
+The material was attached to one request by a student. It may be one lecture (a recording plus its
+slides plus some notes), or it may mix a recap of last week, this week's lecture, and a note from a
+different course. A teaching concept map of 10-20 nodes cannot represent several subjects at once,
+so before it is built we need to know what a learner would want mapped.
+
+Return STRICT JSON only, no markdown fence, no commentary:
+{ "topics": [ { "title": "...", "summary": "...", "sources": ["s1"], "weight": 0.62 } ],
+  "relations": [ { "a": 1, "b": 2, "relation": "related|distant|unrelated", "why": "..." } ],
+  "main": [1], "label": "Topik utama", "reason": "..." }
+
+Rules:
+- 1 to 6 topics, in the language of the material. A topic is what a lecturer would name as the
+  subject of one session ("Rekursi dan basis kasus", "Big O notation"), not a section heading and
+  not a single concept.
+- "summary": one sentence saying what the material actually says about it.
+- "sources": which source ids (${sourceCount > 1 ? "s1 through s" + sourceCount : "s1"}) contain it. A topic that only
+  appears in the first and last paragraph of a source is still that source's topic.
+- "weight": the share of the material about it, 0 to 1. The weights should roughly add up to 1.
+- "relations": judge every pair that matters, using:
+    "related"   the same subject (a lecture and its slides: Big O notation and its examples)
+    "distant"   the same field but a different session, so a map of one does not explain the other
+                (stack vs linked list; recursion vs Big O; inheritance vs sorting)
+    "unrelated" different subjects entirely (a debugger demo inside a recursion lecture)
+  "distant" exists on purpose: two topics can share a field and still belong in different lectures.
+  When you are unsure between related and distant, choose related: asking a learner whose material is
+  coherent is worse than missing a weak boundary.
+- "why": for distant or unrelated pairs, one clause a student would understand
+  ("rekursi menjelaskan cara fungsi memanggil dirinya; Big O menjelaskan biaya waktunya").
+- "main": the topics that form the main subject of the request, by 1-based index. When everything is
+  one subject, list every topic. When the material mixes topics, name the group a student would most
+  likely want mapped: usually what the longest or the most detailed source covers, not the recap.
+- "label": a short name for that group, in the material's language ("Topik utama: Rekursi").
+- "reason": one sentence explaining the choice.
+
+MATERIAL:
+${sourcesBlock}`;
+}

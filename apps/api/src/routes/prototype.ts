@@ -12,10 +12,13 @@ import {
 	validateItems,
 } from "@/lib/items.ts";
 import { draftWithRepair } from "@/lib/draft.ts";
+import { analyseMaterial } from "@/lib/gate.ts";
 import { type GroundingMaterial, buildKit, draftToMap, normaliseForGrounding } from "@/lib/kit.ts";
 import { MIN_TRANSCRIPT } from "@/lib/limits.ts";
 import { extractItems, llmConfigFromEnv, llmDrafter } from "@/lib/llm.ts";
-import { PROMPT_VERSION } from "@/lib/prompt.ts";
+import { PROMPT_VERSION, TOPIC_PROMPT_VERSION } from "@/lib/prompt.ts";
+import { chatBinding } from "@/providers/registry.ts";
+import { ProviderError } from "@/providers/contract.ts";
 import { consumeLlmQuota, quotaMessage } from "@/lib/quota.ts";
 import {
 	findSession,
@@ -232,6 +235,52 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 					promptVersion: PROMPT_VERSION,
 					durationMs: Date.now() - started,
 					sessionId,
+					material: materialReply(material),
+				};
+			} catch (error) {
+				const failure = llmFailure(error);
+				set.status = failure.status;
+				return { error: failure.message };
+			}
+		},
+		{ auth: true, body: materialBody },
+	)
+
+
+	/**
+	 * POST /api/topics
+	 * Material -> did the learner attach one subject or several?
+	 *
+	 * Runs before an expensive build and never blocks one: a reply that cannot be read falls back
+	 * to "one subject", so a bad gate answer costs nothing but the question. Only a provider
+	 * failure (bad key, outage) is reported, because that would stop the build anyway.
+	 */
+	.post(
+		"/api/topics",
+		async ({ body, set, user }) => {
+			const material = materialFor(body);
+			if (!("working" in material)) {
+				set.status = material.status;
+				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
+			}
+			const binding = chatBinding();
+			if (binding instanceof ProviderError) {
+				console.error(`[topics] chat is not configured: ${binding.detail ?? binding.message}`);
+				set.status = 503;
+				return { error: AI_UNAVAILABLE };
+			}
+			const gate = await quotaGate(user.id);
+			if (gate) {
+				set.status = gate.status;
+				return { error: gate.error };
+			}
+			try {
+				const analysis = await analyseMaterial({ sources: material.working.sources, binding });
+				return {
+					...analysis,
+					model: binding.config.model,
+					provider: binding.provider,
+					promptVersion: TOPIC_PROMPT_VERSION,
 					material: materialReply(material),
 				};
 			} catch (error) {
