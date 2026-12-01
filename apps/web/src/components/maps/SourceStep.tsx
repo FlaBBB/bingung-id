@@ -1,4 +1,5 @@
 import AudioLines from "lucide-solid/icons/audio-lines";
+import TopicGate, { type GateAnalysis } from "./TopicGate";
 import FileText from "lucide-solid/icons/file-text";
 import Upload from "lucide-solid/icons/upload";
 import X from "lucide-solid/icons/x";
@@ -44,6 +45,9 @@ export default function SourceStep(props: { flow: Flow }) {
 	const [sources, setSources] = createSignal<Source[]>([]);
 	const [pasted, setPasted] = createSignal(untrack(() => props.flow.transcript()));
 	const [busy, setBusy] = createSignal(false);
+	const [gate, setGate] = createSignal<GateAnalysis | null>(null);
+	const [focus, setFocus] = createSignal<string[]>([]);
+	const [skipGate, setSkipGate] = createSignal(false);
 	const [stage, setStage] = createSignal("");
 	const [problem, setProblem] = createSignal<string | null>(null);
 	const [dragging, setDragging] = createSignal(false);
@@ -201,7 +205,7 @@ export default function SourceStep(props: { flow: Flow }) {
 		});
 	}
 
-	async function build() {
+	async function build(titles?: string[]) {
 		const text = material();
 		if (text.length < 40) return;
 		setBusy(true);
@@ -221,7 +225,31 @@ export default function SourceStep(props: { flow: Flow }) {
 		];
 		const requestBody = attached.length > 0 ? { sources: attached } : { transcript: text };
 
+		const chosen = titles ?? focus();
 		try {
+			// Ask before spending a build: is this one subject, or several?
+			if (!chosen.length && !skipGate() && !gate() && attached.length > 1) {
+				setStage("Checking what this material covers…");
+				const gateResponse = await fetch("/api/topics", {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ ...requestBody, ...(chosen.length > 0 ? { topicTitles: chosen } : {}) }),
+				});
+				const gateBody: unknown = await gateResponse.json().catch(() => null);
+				setStage("");
+				if (
+					gateResponse.ok &&
+					isRecord(gateBody) &&
+					gateBody.mixed === true &&
+					Array.isArray(gateBody.topics) &&
+					isRecord(gateBody.recommendation)
+				) {
+					setGate(gateBody as unknown as GateAnalysis);
+					setBusy(false);
+					return;
+				}
+			}
+
 			// Persist what was read before the build. Reading is the expensive half, so a failed or
 			// abandoned build must not cost the upload again.
 			let stored = materialId();
@@ -236,7 +264,7 @@ export default function SourceStep(props: { flow: Flow }) {
 			const extractResponse = await fetch("/api/extract", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify(requestBody),
+				body: JSON.stringify({ ...requestBody, ...(chosen.length > 0 ? { topicTitles: chosen } : {}) }),
 			});
 			const extractBody: unknown = await extractResponse.json().catch(() => null);
 			if (!extractResponse.ok) {
@@ -449,8 +477,29 @@ export default function SourceStep(props: { flow: Flow }) {
 							)}
 						</Show>
 
+						<Show when={gate()}>
+							{(analysis) => (
+								<div class="mt-4">
+									<TopicGate
+										analysis={analysis()}
+										busy={busy()}
+										onCancel={() => {
+											setSkipGate(true);
+											setGate(null);
+											void build();
+										}}
+										onConfirm={(titles) => {
+											setFocus(titles);
+											setGate(null);
+											void build(titles);
+										}}
+									/>
+								</div>
+							)}
+						</Show>
+
 						<div class="mt-4 flex flex-wrap items-center gap-2">
-							<Button size="lg" class="rounded-full" disabled={!ready()} onClick={() => void build()}>
+							<Button size="lg" class="rounded-full" disabled={!ready() || gate() !== null} onClick={() => void build()}>
 								{busy() ? "Building…" : "Build map & questions"}
 							</Button>
 							<Show when={busy() && stage()}>
