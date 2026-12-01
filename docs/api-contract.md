@@ -12,8 +12,10 @@ never produces a score. All scoring is deterministic code in `apps/api/src/lib/`
 | Method | Route | Purpose | Input | Output |
 |---|---|---|---|---|
 | GET | `/api/health` | liveness + limits (container healthcheck; the web reads `limits`) | — | `{ ok, limits }` |
-| POST | `/api/extract` | transcript → draft map + kit | `{ transcript }` | `{ draft, map\|null, kit\|null, problems[], model, promptVersion, durationMs, sessionId\|null }` |
-| POST | `/api/items` | transcript → 5 pre/post item pairs | `{ transcript, concepts?[] }` | `{ items\|null, problems[], model, promptVersion, durationMs, disclaimer, sessionId\|null }` |
+| POST | `/api/extract` | material → draft map + kit | `{ sources[] }` (or the old `{ transcript }`) | `{ draft, map\|null, kit\|null, problems[], model, promptVersion, durationMs, sessionId\|null, material{ sources, attachedChars, workingChars, truncated } }` |
+| POST | `/api/items` | material → 5 pre/post item pairs | `{ sources[], concepts?[] }` (or the old `{ transcript }`) | `{ items\|null, problems[], model, promptVersion, durationMs, disclaimer, sessionId\|null, material{…} }` |
+| POST | `/api/topics` | material → is it one subject or several? | `{ sources[] }` | `{ topics[], mixed, separation\|null, recommendation{ topicIds, label, reason }, model, provider, promptVersion, material{…} }` |
+| POST | `/api/build` | material → map + kit + items in one request | `{ sources[], topicTitles?[] }` | `{ draft, map\|null, kit\|null, items\|null, problems[], itemsProblems[], model, promptVersion, sessionId, itemsSessionId, totalDurationMs, material{…} }` |
 | POST | `/api/score/test` | score one form (`pre` or `post`) | `{ items, form, answers[{ itemId, optionId, confidence }] }` | `{ form, items[], correct, total, mastery, lucky, misconception, unknown, disclaimer, basis }` |
 | POST | `/api/diagnose` | goal map vs learner map | `{ goalMap, learnerMap }` | `{ items[], correct, missing, excessive, score, totalGoalPropositions, totalLearnerPropositions, basis, disclaimer }` |
 | POST | `/api/report` | "report a wrong map" | `{ kind, detail?, context? }` | `{ id }` — one JSONL line in `REPORT_PATH` |
