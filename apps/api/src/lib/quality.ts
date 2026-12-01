@@ -122,6 +122,18 @@ const VAGUE: Record<string, true> = {
 const NEGATED = /(?:^|\s)(?:tidak|bukan|tak)\s/;
 
 const has = (table: Record<string, true>, link: string) => Object.hasOwn(table, norm(link));
+
+/**
+ * B8: labels that state the same relation in different words. "Stack adalah jenis dari struktur
+ * data" and "queue adalah bagian dari struktur data" name one relation twice; a learner rebuilding
+ * the map cannot tell whether the two links mean the same thing or not.
+ */
+const SYNONYM_GROUPS: string[][] = [
+	["jenis dari", "bagian dari", "termasuk kategori", "merupakan jenis"],
+	["adalah contoh", "contohnya", "dicontohkan oleh", "adalah ilustrasi"],
+	["membutuhkan", "memerlukan", "mensyaratkan"],
+	["berjalan dalam", "memiliki kompleksitas", "kompleksitasnya"],
+];
 /** Word-boundary containment, so "mengilustrasikan hubungan" is caught too. */
 const banned = (link: string) => ` ${norm(link)} `;
 
@@ -163,7 +175,13 @@ export const LIMITS = {
  * Runs the deterministic rubric. `transcript` enables the grounding check E1;
  * pass null when it is not available.
  */
-export function checkQuality(draft: DraftMap, transcript: string | null): QualityReport {
+export type SizeBounds = { minConcepts: number; maxConcepts: number };
+
+export function checkQuality(
+	draft: DraftMap,
+	transcript: string | null,
+	bounds?: SizeBounds,
+): QualityReport {
 	const hard: string[] = [];
 	const soft: string[] = [];
 	const C = draft.concepts.length;
@@ -304,9 +322,33 @@ export function checkQuality(draft: DraftMap, transcript: string | null): Qualit
 		soft.push(`proposition density ${P}/${C} outside ${C - 1}–${Math.floor(2.2 * C)}`);
 	}
 
+	// B8: one relation, one label. The children of one concept must not describe the same
+	// relation with two members of one group.
+	const linksByParent = new Map<string, Set<string>>();
+	for (const proposition of draft.propositions) {
+		// Grouped by the parent end: "stack --jenis dari--> struktur data" and
+		// "queue --bagian dari--> struktur data" are two labels for one parent's relation.
+		const links = linksByParent.get(proposition.to) ?? new Set<string>();
+		links.add(norm(proposition.link));
+		linksByParent.set(proposition.to, links);
+	}
+	for (const group of SYNONYM_GROUPS) {
+		for (const [parent, links] of linksByParent) {
+			const used = group.filter((link) => links.has(link));
+			if (used.length < 2) continue;
+			hard.push(
+				`proposition children of "${nameOf(parent)}" use ${used.map((link) => `"${link}"`).join(" and ")} for the same relation; pick one label and use it for every kind of the category`,
+			);
+		}
+	}
+
 	// D. Size
-	if (C < LIMITS.minConcepts || C > LIMITS.maxConcepts) {
-		hard.push(`concept count ${C} outside ${LIMITS.minConcepts}–${LIMITS.maxConcepts}`);
+	// A focused build maps one topic, so it is judged against that smaller size: the default
+	// floor would reject a map that is correctly narrow.
+	const minConcepts = bounds?.minConcepts ?? LIMITS.minConcepts;
+	const maxConcepts = bounds?.maxConcepts ?? LIMITS.maxConcepts;
+	if (C < minConcepts || C > maxConcepts) {
+		hard.push(`concept count ${C} outside ${minConcepts}–${maxConcepts}`);
 	} else if (C < LIMITS.softMinConcepts || C > LIMITS.softMaxConcepts) {
 		soft.push(`concept count ${C} outside ${LIMITS.softMinConcepts}–${LIMITS.softMaxConcepts}`);
 	}
@@ -347,7 +389,7 @@ export function checkQuality(draft: DraftMap, transcript: string | null): Qualit
 }
 
 /** Problems the repair loop should send back: every HARD failure, plus SOFT ones when there are too many. */
-export function qualityProblems(draft: DraftMap, transcript: string | null): string[] {
-	const report = checkQuality(draft, transcript);
+export function qualityProblems(draft: DraftMap, transcript: string | null, bounds?: SizeBounds): string[] {
+	const report = checkQuality(draft, transcript, bounds);
 	return report.soft.length > LIMITS.maxSoftWarnings ? [...report.hard, ...report.soft] : report.hard;
 }

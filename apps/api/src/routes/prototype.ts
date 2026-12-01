@@ -12,10 +12,13 @@ import {
 	validateItems,
 } from "@/lib/items.ts";
 import { draftWithRepair } from "@/lib/draft.ts";
-import { buildKit, draftToMap } from "@/lib/kit.ts";
-import { transcriptProblem } from "@/lib/limits.ts";
-import { extractItems, llmConfigFromEnv, llmDrafter } from "@/lib/llm.ts";
-import { PROMPT_VERSION } from "@/lib/prompt.ts";
+import { analyseMaterial } from "@/lib/gate.ts";
+import { type GroundingMaterial, type Kit, buildKit, draftToMap, normaliseForGrounding } from "@/lib/kit.ts";
+import { MIN_TRANSCRIPT } from "@/lib/limits.ts";
+import { type LlmConfig, extractItems, llmConfigFromEnv, llmDrafter } from "@/lib/llm.ts";
+import { PROMPT_VERSION, TOPIC_PROMPT_VERSION } from "@/lib/prompt.ts";
+import { chatBinding } from "@/providers/registry.ts";
+import { ProviderError } from "@/providers/contract.ts";
 import { consumeLlmQuota, quotaMessage } from "@/lib/quota.ts";
 import {
 	findSession,
@@ -24,7 +27,17 @@ import {
 	itemsFingerprint,
 	mapFingerprint,
 } from "@/lib/sessions.ts";
-import type { ConceptMap, TestItem } from "@/lib/types.ts";
+import {
+	joinedText,
+	legacySource,
+	parseSources,
+	sourceLimitsFromEnv,
+	workingSet,
+	type Source,
+	type SourceProblem,
+	type WorkingSet,
+} from "@/lib/sources.ts";
+import type { ConceptMap, DraftMap, TestItem } from "@/lib/types.ts";
 import { authPlugin } from "@/routes/auth-plugin.ts";
 
 /**
@@ -47,7 +60,83 @@ const LLM_TOTAL_TIMEOUT_MS = Number(process.env.LLM_TOTAL_TIMEOUT_MS ?? 300_000)
 // `||` on purpose: an empty REPORT_PATH= in an env file must fall back, not become "".
 const REPORT_PATH = process.env.REPORT_PATH || join(process.cwd(), ".reports/reports.jsonl");
 /** Shown to learners: the operator detail (LLM_API_KEY unset) belongs in the server log. */
-const AI_UNAVAILABLE = "AI drafting is not available on this server right now. Use the offline demo.";
+const AI_UNAVAILABLE = "The map service is not available right now. Please try again in a little while.";
+
+/** Request bounds: 256k may be attached, 60k is what one map is actually built on. */
+const SOURCE_LIMITS = sourceLimitsFromEnv();
+
+type MaterialBody = {
+	transcript?: string;
+	sources?: { kind: string; label?: string; text: string }[];
+};
+
+type Material = { sources: Source[]; working: WorkingSet };
+
+/**
+ * Reads the material out of either body shape.
+ *
+ * `sources` is the contract: a learner records the lecture, downloads the slides and pastes
+ * notes into one request. `transcript` stays accepted because `/app` and the older client post
+ * a single text; it becomes one text source, so the build and the reply cannot tell the two
+ * apart except by the count they report.
+ */
+function materialFor(body: MaterialBody): Material | SourceProblem {
+	if (body.sources !== undefined) {
+		const parsed = parseSources({ sources: body.sources }, SOURCE_LIMITS);
+		if (!("sources" in parsed)) return parsed;
+		return prepared(parsed.sources);
+	}
+	if (typeof body.transcript === "string") {
+		const legacy = legacySource(body.transcript, SOURCE_LIMITS);
+		if (!Array.isArray(legacy)) return legacy;
+		return prepared(legacy);
+	}
+	return {
+		status: 400,
+		error: "The request is missing its material.",
+		hint: 'Send { "sources": [{ "kind": "text", "label": "…", "text": "…" }] }.',
+	};
+}
+
+/** The working set, plus the minimum a map can be drafted from. */
+function prepared(sources: Source[]): Material | SourceProblem {
+	const working = workingSet(sources, SOURCE_LIMITS);
+	if (working.chars < MIN_TRANSCRIPT) {
+		return { status: 400, error: `transcript too short — at least ${MIN_TRANSCRIPT} characters are needed` };
+	}
+	return { sources, working };
+}
+
+/** What the reply says about the material, so the UI never claims to have mapped more than it did. */
+function materialReply(material: Material) {
+	return {
+		sources: material.sources.length,
+		attachedChars: material.sources.reduce((sum, source) => sum + source.text.length, 0),
+		workingChars: material.working.chars,
+		truncated: material.working.truncated,
+	};
+}
+
+/** Grounding material: several sources stay apart, one source is the plain transcript. */
+function groundingFor(material: Material): string | GroundingMaterial {
+	if (material.working.sources.length <= 1) return joinedText(material.working.sources);
+	return {
+		kind: "sources",
+		sources: material.working.sources.map((source) => ({
+			id: source.id,
+			normalised: normaliseForGrounding(source.text),
+		})),
+	};
+}
+
+const materialBody = t.Object({
+	transcript: t.Optional(t.String()),
+	/** Topics the learner kept at the gate; only `/api/extract` reads it. */
+	topicTitles: t.Optional(t.Array(t.String())),
+	sources: t.Optional(
+		t.Array(t.Object({ kind: t.String(), label: t.Optional(t.String()), text: t.String() })),
+	),
+});
 
 /**
  * The id of the caller, or null when nobody is signed in. `/api/score/test` and
@@ -77,6 +166,49 @@ function llmFailure(error: unknown): { status: number; message: string } {
 	};
 }
 
+
+type MapRun = {
+	draft: DraftMap | null;
+	map: ConceptMap | null;
+	kit: Kit | null;
+	dropped: number;
+	attempts: number;
+	problems: string[];
+	durationMs: number;
+};
+
+/**
+ * Drafts the map for one request. Shared by `/api/extract` (map only) and `/api/build`
+ * (map and questions), so the two can never drift in how they size, focus or ground a build.
+ */
+async function runMap(args: { material: Material; cfg: LlmConfig; focus?: string[] }): Promise<MapRun> {
+	const text = joinedText(args.material.working.sources);
+	const focused = args.focus !== undefined && args.focus.length > 0;
+	const started = Date.now();
+	const result = await draftWithRepair(
+		text,
+		llmDrafter(
+			text,
+			args.cfg,
+			{ callTimeoutMs: LLM_CALL_TIMEOUT_MS, deadline: AbortSignal.timeout(LLM_TOTAL_TIMEOUT_MS) },
+			focused ? { topics: args.focus! } : undefined,
+		),
+		groundingFor(args.material),
+		focused ? { minConcepts: 5, maxConcepts: 12 } : undefined,
+	);
+	const draft = result.draft;
+	const map = draft && draft.concepts.length >= 2 && draft.propositions.length >= 1 ? draftToMap(draft) : null;
+	return {
+		draft,
+		map,
+		kit: map ? buildKit(map) : null,
+		dropped: result.dropped.length,
+		attempts: result.attempts,
+		problems: result.problems,
+		durationMs: Date.now() - started,
+	};
+}
+
 export const prototypeRoutes = new Elysia({ name: "prototype" })
 	.use(authPlugin)
 	// Liveness probe for the container healthcheck; the web app reads `limits` from it.
@@ -100,13 +232,11 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 	.post(
 		"/api/extract",
 		async ({ body, set, user }) => {
-			const text = body.transcript.trim();
-			const bounds = transcriptProblem(text, MAX_TRANSCRIPT);
-			if (bounds) {
-				set.status = 400;
-				return { error: bounds };
+			const material = materialFor(body);
+			if (!("working" in material)) {
+				set.status = material.status;
+				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
 			}
-
 			const cfg = llmConfigFromEnv();
 			if (!cfg) {
 				set.status = 503;
@@ -119,34 +249,18 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 			}
 
 			try {
-				const started = Date.now();
-				const result = await draftWithRepair(
-					text,
-					llmDrafter(text, cfg, {
-						callTimeoutMs: LLM_CALL_TIMEOUT_MS,
-						deadline: AbortSignal.timeout(LLM_TOTAL_TIMEOUT_MS),
-					}),
-				);
-				const problems = result.problems;
-				const draft = result.draft;
-				const map = draft && draft.concepts.length >= 2 && draft.propositions.length >= 1 ? draftToMap(draft) : null;
-				const kit = map ? buildKit(map) : null;
-
-				// The issued map is the reference `/api/diagnose` scores against, so an edited
-				// goal map in the browser cannot lower or raise the learner's score.
-				const sessionId = map && kit ? await issueSession(user.id, "map", mapFingerprint(map), { map, kit }) : null;
+				const built = await runMap({ material, cfg, focus: body.topicTitles });
+				const sessionId =
+					built.map && built.kit
+						? await issueSession(user.id, "map", mapFingerprint(built.map), { map: built.map, kit: built.kit })
+						: null;
 
 				return {
-					draft,
-					dropped: result.dropped.length,
-					attempts: result.attempts,
-					map,
-					kit,
-					problems,
+					...built,
 					model: cfg.model,
 					promptVersion: PROMPT_VERSION,
-					durationMs: Date.now() - started,
 					sessionId,
+					material: materialReply(material),
 				};
 			} catch (error) {
 				const failure = llmFailure(error);
@@ -154,7 +268,136 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 				return { error: failure.message };
 			}
 		},
-		{ auth: true, body: t.Object({ transcript: t.String() }) },
+		{ auth: true, body: materialBody },
+	)
+
+
+	/**
+	 * POST /api/topics
+	 * Material -> did the learner attach one subject or several?
+	 *
+	 * Runs before an expensive build and never blocks one: a reply that cannot be read falls back
+	 * to "one subject", so a bad gate answer costs nothing but the question. Only a provider
+	 * failure (bad key, outage) is reported, because that would stop the build anyway.
+	 */
+	.post(
+		"/api/topics",
+		async ({ body, set, user }) => {
+			const material = materialFor(body);
+			if (!("working" in material)) {
+				set.status = material.status;
+				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
+			}
+			const binding = chatBinding();
+			if (binding instanceof ProviderError) {
+				console.error(`[topics] chat is not configured: ${binding.detail ?? binding.message}`);
+				set.status = 503;
+				return { error: AI_UNAVAILABLE };
+			}
+			const gate = await quotaGate(user.id);
+			if (gate) {
+				set.status = gate.status;
+				return { error: gate.error };
+			}
+			try {
+				const analysis = await analyseMaterial({ sources: material.working.sources, binding });
+				return {
+					...analysis,
+					model: binding.config.model,
+					provider: binding.provider,
+					promptVersion: TOPIC_PROMPT_VERSION,
+					material: materialReply(material),
+				};
+			} catch (error) {
+				const failure = llmFailure(error);
+				set.status = failure.status;
+				return { error: failure.message };
+			}
+		},
+		{ auth: true, body: materialBody },
+	)
+
+
+	/**
+	 * POST /api/build
+	 * Material -> the map and its five question pairs, in one request.
+	 *
+	 * The two halves used to be two round trips, so a learner waited twice for what is one
+	 * action. `/api/extract` and `/api/items` stay: the eval scores a map alone, and
+	 * regenerating only the questions must not pay for another build.
+	 */
+	.post(
+		"/api/build",
+		async ({ body, set, user }) => {
+			const material = materialFor(body);
+			if (!("working" in material)) {
+				set.status = material.status;
+				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
+			}
+			const cfg = llmConfigFromEnv();
+			if (!cfg) {
+				set.status = 503;
+				return { error: AI_UNAVAILABLE };
+			}
+			const gate = await quotaGate(user.id);
+			if (gate) {
+				set.status = gate.status;
+				return { error: gate.error };
+			}
+			try {
+				const started = Date.now();
+				const built = await runMap({ material, cfg, focus: body.topicTitles });
+				const sessionId =
+					built.map && built.kit
+						? await issueSession(user.id, "map", mapFingerprint(built.map), { map: built.map, kit: built.kit })
+						: null;
+
+				// No map means nothing to ask questions about: report the build failure alone rather
+				// than billing a second call for items the learner cannot use.
+				if (!built.map) {
+					return {
+						...built,
+						items: null,
+						itemsProblems: [],
+						disclaimer: ITEMS_DISCLAIMER,
+						model: cfg.model,
+						promptVersion: PROMPT_VERSION,
+						sessionId,
+						totalDurationMs: Date.now() - started,
+						material: materialReply(material),
+					};
+				}
+
+				const text = joinedText(material.working.sources);
+				const concepts = built.draft?.concepts.map((concept) => concept.label) ?? [];
+				const items = await extractItems(text, concepts, cfg, {
+					callTimeoutMs: LLM_CALL_TIMEOUT_MS,
+					deadline: AbortSignal.timeout(LLM_TOTAL_TIMEOUT_MS),
+				});
+				const problems = validateItems(items.draft);
+				const itemsSessionId =
+					problems.length === 0 ? await issueSession(user.id, "items", itemsFingerprint(items.draft.items), items.draft.items) : null;
+
+				return {
+					...built,
+					items: problems.length === 0 ? items.draft.items : null,
+					itemsProblems: problems,
+					itemsPromptVersion: items.promptVersion,
+					disclaimer: ITEMS_DISCLAIMER,
+					model: cfg.model,
+					promptVersion: PROMPT_VERSION,
+					sessionId,
+					itemsSessionId,
+					totalDurationMs: Date.now() - started,
+					material: materialReply(material),
+				};
+			} catch (error) {
+				const failure = llmFailure(error);
+				set.status = failure.status;
+				return { error: failure.message };
+			}
+		},
+		{ auth: true, body: materialBody },
 	)
 
 	/**
@@ -170,12 +413,12 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 	.post(
 		"/api/items",
 		async ({ body, set, user }) => {
-			const text = body.transcript.trim();
-			const bounds = transcriptProblem(text, MAX_TRANSCRIPT);
-			if (bounds) {
-				set.status = 400;
-				return { error: bounds };
+			const material = materialFor(body);
+			if (!("working" in material)) {
+				set.status = material.status;
+				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
 			}
+			const text = joinedText(material.working.sources);
 
 			const cfg = llmConfigFromEnv();
 			if (!cfg) {
@@ -205,6 +448,7 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 					durationMs: result.durationMs,
 					disclaimer: ITEMS_DISCLAIMER,
 					sessionId,
+					material: materialReply(material),
 				};
 			} catch (error) {
 				const failure = llmFailure(error);
@@ -215,7 +459,10 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 		{
 			auth: true,
 			body: t.Object({
-				transcript: t.String(),
+				transcript: t.Optional(t.String()),
+				sources: t.Optional(
+					t.Array(t.Object({ kind: t.String(), label: t.Optional(t.String()), text: t.String() })),
+				),
 				concepts: t.Optional(t.Array(t.String())),
 			}),
 		},

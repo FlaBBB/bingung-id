@@ -1,11 +1,9 @@
 import AudioLines from "lucide-solid/icons/audio-lines";
+import TopicGate, { type GateAnalysis } from "./TopicGate";
 import FileText from "lucide-solid/icons/file-text";
 import Upload from "lucide-solid/icons/upload";
 import X from "lucide-solid/icons/x";
-import { createSignal, For, Show, untrack } from "solid-js";
-import { bigO } from "@/fixtures/big-o";
-import { demo } from "@/fixtures/demo";
-import type { DemoFixture } from "@/fixtures/types";
+import { createResource, createSignal, For, Show, untrack } from "solid-js";
 import { isExtractResponse } from "@/lib/api";
 import { isRecord } from "@/lib/guards";
 import { isTestItem } from "@/lib/items";
@@ -13,7 +11,7 @@ import type { Kit, TestItem } from "@/lib/types";
 import { Button } from "~/components/ui/button";
 import { FOCUS_RING } from "~/components/landing/SectionIntro";
 import { cn } from "~/lib/cn";
-import { createMap } from "~/lib/maps";
+import { createMap, getMaterial, listMaterials, saveMaterial, type MaterialSummary } from "~/lib/maps";
 import type { Flow } from "~/lib/flow";
 
 /**
@@ -47,9 +45,15 @@ export default function SourceStep(props: { flow: Flow }) {
 	const [sources, setSources] = createSignal<Source[]>([]);
 	const [pasted, setPasted] = createSignal(untrack(() => props.flow.transcript()));
 	const [busy, setBusy] = createSignal(false);
+	const [gate, setGate] = createSignal<GateAnalysis | null>(null);
+	const [focus, setFocus] = createSignal<string[]>([]);
+	const [skipGate, setSkipGate] = createSignal(false);
 	const [stage, setStage] = createSignal("");
 	const [problem, setProblem] = createSignal<string | null>(null);
 	const [dragging, setDragging] = createSignal(false);
+	/** Set when the learner reuses material this account already paid to read. */
+	const [materialId, setMaterialId] = createSignal<string | null>(null);
+	const [recent] = createResource(listMaterials);
 	let fileInput: HTMLInputElement | undefined;
 
 	/** Attached text first, then anything pasted: the learner sees the order it will be read in. */
@@ -137,6 +141,7 @@ export default function SourceStep(props: { flow: Flow }) {
 			setStage(`Reading ${file.name}…`);
 			try {
 				const source = await readFile(file);
+				setMaterialId(null);
 				setSources((current) => [...current, source]);
 			} catch (cause) {
 				setProblem(cause instanceof Error ? cause.message : `could not read ${file.name}`);
@@ -147,7 +152,32 @@ export default function SourceStep(props: { flow: Flow }) {
 	}
 
 	function remove(id: string) {
+		setMaterialId(null);
 		setSources((current) => current.filter((source) => source.id !== id));
+	}
+
+	/** Reuse an earlier lecture: the transcription is already paid for. */
+	async function reuse(entry: MaterialSummary) {
+		setBusy(true);
+		setProblem(null);
+		try {
+			const stored = await getMaterial(entry.id);
+			setSources(
+				stored.sources.map((source, index) => ({
+					id: `r${index}-${stored.id.slice(0, 4)}`,
+					kind: source.kind,
+					label: source.label,
+					text: source.text,
+					note: source.note ?? "from earlier material",
+				})),
+			);
+			setPasted("");
+			setMaterialId(stored.id);
+		} catch (cause) {
+			setProblem(cause instanceof Error ? cause.message : "that material could not be opened");
+		} finally {
+			setBusy(false);
+		}
 	}
 
 	/** Persist the built map under the account, then hand the run to the next step. */
@@ -159,6 +189,7 @@ export default function SourceStep(props: { flow: Flow }) {
 		draft: Parameters<typeof createMap>[0]["draft"];
 		model: string;
 		promptVersion: string;
+		materialId?: string;
 	}) {
 		const saved = await createMap(input);
 		props.flow.begin({
@@ -174,88 +205,100 @@ export default function SourceStep(props: { flow: Flow }) {
 		});
 	}
 
-	async function build() {
+	async function build(titles?: string[]) {
 		const text = material();
 		if (text.length < 40) return;
 		setBusy(true);
 		setProblem(null);
 		props.flow.setError(null);
+		const typed = pasted().trim();
+		// One request, several materials: the server keeps them apart so an evidence span must
+		// come from the source it claims — a sentence stitched from two files proves nothing.
+		const attached = [
+			...sources().map((source) => ({
+				kind: source.kind,
+				label: source.label,
+				text: source.text,
+				note: source.note,
+			})),
+			...(typed ? [{ kind: "text" as const, label: "Pasted notes", text: typed, note: "pasted" }] : []),
+		];
+		const requestBody = attached.length > 0 ? { sources: attached } : { transcript: text };
+
+		const chosen = titles ?? focus();
 		try {
-			setStage("Reading the material and drafting the map…");
-			const extractResponse = await fetch("/api/extract", {
+			// Ask before spending a build: is this one subject, or several?
+			if (!chosen.length && !skipGate() && !gate() && attached.length > 1) {
+				setStage("Checking what this material covers…");
+				const gateResponse = await fetch("/api/topics", {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ ...requestBody, ...(chosen.length > 0 ? { topicTitles: chosen } : {}) }),
+				});
+				const gateBody: unknown = await gateResponse.json().catch(() => null);
+				setStage("");
+				if (
+					gateResponse.ok &&
+					isRecord(gateBody) &&
+					gateBody.mixed === true &&
+					Array.isArray(gateBody.topics) &&
+					isRecord(gateBody.recommendation)
+				) {
+					setGate(gateBody as unknown as GateAnalysis);
+					setBusy(false);
+					return;
+				}
+			}
+
+			// Persist what was read before the build. Reading is the expensive half, so a failed or
+			// abandoned build must not cost the upload again.
+			let stored = materialId();
+			if (!stored && attached.length > 0) {
+				setStage("Saving what was read…");
+				const saved = await saveMaterial(attached);
+				stored = saved.id;
+				setMaterialId(saved.id);
+			}
+
+			setStage("Reading the material, drafting the map and the questions…");
+			const buildResponse = await fetch("/api/build", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ transcript: text }),
+				body: JSON.stringify({ ...requestBody, ...(chosen.length > 0 ? { topicTitles: chosen } : {}) }),
 			});
-			const extractBody: unknown = await extractResponse.json().catch(() => null);
-			if (!extractResponse.ok) {
+			const buildBody: unknown = await buildResponse.json().catch(() => null);
+			if (!buildResponse.ok) {
 				throw new Error(
-					isRecord(extractBody) && typeof extractBody.error === "string"
-						? extractBody.error
-						: `the server answered ${extractResponse.status}`,
+					isRecord(buildBody) && typeof buildBody.error === "string"
+						? buildBody.error
+						: `the server answered ${buildResponse.status}`,
 				);
 			}
-			if (!isExtractResponse(extractBody)) throw new Error("the map reply was malformed");
-			if (!extractBody.map || !extractBody.kit) {
-				const detail = extractBody.problems.slice(0, 2).join("; ") || "no reason given";
+			if (!isExtractResponse(buildBody)) throw new Error("the build reply was malformed");
+			if (!buildBody.map || !buildBody.kit) {
+				const detail = buildBody.problems.slice(0, 2).join("; ") || "no reason given";
 				throw new Error(`The model could not build a usable map. Try again. (${detail})`);
 			}
-			const builtMap = extractBody.map;
-			const builtKit = extractBody.kit;
-
-			setStage("Writing the five diagnostic questions…");
-			const itemsResponse = await fetch("/api/items", {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ transcript: text, concepts: builtKit.concepts.map((c) => c.label) }),
-			});
-			const itemsBody: unknown = await itemsResponse.json().catch(() => null);
-			if (!itemsResponse.ok) {
-				throw new Error(
-					isRecord(itemsBody) && typeof itemsBody.error === "string"
-						? itemsBody.error
-						: `the server answered ${itemsResponse.status}`,
-				);
-			}
-			if (!isRecord(itemsBody) || !Array.isArray(itemsBody.items) || !itemsBody.items.every(isTestItem)) {
+			const builtItems = (buildBody as unknown as { items?: unknown }).items;
+			if (!Array.isArray(builtItems) || !builtItems.every(isTestItem)) {
 				throw new Error("The model could not write a usable question set. Try again.");
 			}
 
 			await persist({
 				transcript: text,
-				map: builtMap,
-				kit: builtKit,
-				items: itemsBody.items,
-				draft: extractBody.draft ?? null,
-				model: extractBody.model,
-				promptVersion: extractBody.promptVersion,
+				map: buildBody.map,
+				kit: buildBody.kit,
+				items: builtItems,
+				draft: buildBody.draft ?? null,
+				model: buildBody.model,
+				promptVersion: buildBody.promptVersion,
+				materialId: stored ?? undefined,
 			});
 		} catch (cause) {
 			setProblem(cause instanceof Error ? cause.message : "the build failed");
 		} finally {
 			setBusy(false);
 			setStage("");
-		}
-	}
-
-	/** No API key, no network: the shipped extraction and team-written items, end to end. */
-	async function offline(fixture: DemoFixture) {
-		setBusy(true);
-		setProblem(null);
-		try {
-			await persist({
-				transcript: fixture.transcript,
-				map: fixture.map,
-				kit: fixture.kit,
-				items: fixture.items,
-				draft: fixture.draft,
-				model: fixture.model,
-				promptVersion: fixture.promptVersion,
-			});
-		} catch (cause) {
-			setProblem(cause instanceof Error ? cause.message : "the demo could not be saved");
-		} finally {
-			setBusy(false);
 		}
 	}
 
@@ -356,6 +399,33 @@ export default function SourceStep(props: { flow: Flow }) {
 							</ul>
 						</Show>
 
+						{/* An earlier lecture the account already read: no upload, no transcription cost. */}
+						<Show when={(recent()?.length ?? 0) > 0 && sources().length === 0}>
+							<div class="mt-4 rounded-lg border border-line bg-bg px-3.5 py-3">
+								<p class="text-xs font-medium uppercase tracking-wide text-muted">Use an earlier lecture</p>
+								<div class="mt-2 flex flex-wrap gap-2">
+									<For each={recent()!.slice(0, 3)}>
+										{(entry) => (
+											<button
+												type="button"
+												disabled={busy()}
+												onClick={() => void reuse(entry)}
+												class={cn(
+													"rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-brand hover:text-brand-ink",
+													FOCUS_RING,
+												)}
+											>
+												{entry.title} · {entry.sourceCount} source{entry.sourceCount === 1 ? "" : "s"}
+											</button>
+										)}
+									</For>
+								</div>
+								<p class="mt-2 text-[11px] text-muted">
+									Already read once, so choosing it costs nothing to transcribe.
+								</p>
+							</div>
+						</Show>
+
 						{/* Text is a fallback, not the front door. */}
 						<details class="mt-4 rounded-lg border border-line bg-bg px-3.5 py-2.5">
 							<summary class="cursor-pointer text-sm font-medium text-muted hover:text-ink">
@@ -391,8 +461,29 @@ export default function SourceStep(props: { flow: Flow }) {
 							)}
 						</Show>
 
+						<Show when={gate()}>
+							{(analysis) => (
+								<div class="mt-4">
+									<TopicGate
+										analysis={analysis()}
+										busy={busy()}
+										onCancel={() => {
+											setSkipGate(true);
+											setGate(null);
+											void build();
+										}}
+										onConfirm={(titles) => {
+											setFocus(titles);
+											setGate(null);
+											void build(titles);
+										}}
+									/>
+								</div>
+							)}
+						</Show>
+
 						<div class="mt-4 flex flex-wrap items-center gap-2">
-							<Button size="lg" class="rounded-full" disabled={!ready()} onClick={() => void build()}>
+							<Button size="lg" class="rounded-full" disabled={!ready() || gate() !== null} onClick={() => void build()}>
 								{busy() ? "Building…" : "Build map & questions"}
 							</Button>
 							<Show when={busy() && stage()}>
@@ -406,22 +497,6 @@ export default function SourceStep(props: { flow: Flow }) {
 			</section>
 
 			<aside class="flex flex-col gap-4">
-				<section class="rounded-xl border border-line bg-surface p-5">
-					<h3 class="font-display text-sm font-semibold text-ink">No API key?</h3>
-					<p class="mt-1.5 text-sm leading-relaxed text-muted">
-						The offline demo runs the whole flow on a stored extraction and questions written by the
-						team. Every number it shows is real; none of it came from a model today.
-					</p>
-					<div class="mt-3 flex flex-col gap-2">
-						<Button variant="outline" disabled={busy()} onClick={() => void offline(demo)} class="w-full rounded-full">
-							Inheritance demo
-						</Button>
-						<Button variant="outline" disabled={busy()} onClick={() => void offline(bigO)} class="w-full rounded-full">
-							Big O course demo
-						</Button>
-					</div>
-				</section>
-
 				<section class="rounded-xl border border-line bg-bg p-5">
 					<h3 class="text-sm font-semibold text-ink">What is read, and how</h3>
 					<ul class="mt-2 flex flex-col gap-1.5 text-sm text-muted">

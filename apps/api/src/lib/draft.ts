@@ -1,5 +1,5 @@
-import { normaliseDraft, pruneUngrounded, validateDraft } from "@/lib/kit.ts";
-import { qualityProblems } from "@/lib/quality.ts";
+import { type GroundingMaterial, normaliseDraft, pruneUngrounded, validateDraft } from "@/lib/kit.ts";
+import { qualityProblems, type SizeBounds } from "@/lib/quality.ts";
 import type { DraftMap } from "@/lib/types.ts";
 
 /**
@@ -104,7 +104,12 @@ export function pruneWeakEvidence(draft: DraftMap): { draft: DraftMap; dropped: 
  * is returned with its problems listed, because a slightly flawed lecture map is far more
  * useful than nothing. Null only when no pass produced a buildable map at all.
  */
-export async function draftWithRepair(transcript: string, drafter: Drafter): Promise<DraftResult> {
+export async function draftWithRepair(
+	transcript: string,
+	drafter: Drafter,
+	grounding: string | GroundingMaterial = transcript,
+	bounds?: SizeBounds,
+): Promise<DraftResult> {
 	let feedback: DraftFeedback = { concepts: [], relations: [] };
 	let best: { draft: DraftMap; dropped: string[]; problems: string[] } | null = null;
 	let lastProblems: string[] = [];
@@ -121,11 +126,11 @@ export async function draftWithRepair(transcript: string, drafter: Drafter): Pro
 			feedback = error.stage === "concepts" ? { concepts: [problem], relations: [] } : { concepts: [], relations: [problem] };
 			continue;
 		}
-		const grounded = pruneUngrounded(normaliseDraft(raw), transcript);
+		const grounded = pruneUngrounded(normaliseDraft(raw), grounding);
 		const weak = pruneWeakEvidence(grounded.draft);
 		const dropped = [...grounded.dropped, ...weak.dropped];
 		const basic = validateDraft(weak.draft);
-		const problems = [...basic, ...qualityProblems(weak.draft, transcript)];
+		const problems = [...basic, ...qualityProblems(weak.draft, transcript, bounds)];
 		if (problems.length === 0) {
 			return { draft: weak.draft, dropped, problems, attempts: attempt };
 		}

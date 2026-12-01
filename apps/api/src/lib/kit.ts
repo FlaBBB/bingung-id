@@ -87,6 +87,25 @@ export function draftToMap(draft: DraftMap): ConceptMap {
 }
 
 /**
+ * The material a draft is grounded against, as one text or several sources kept apart.
+ *
+ * With several sources a span must be found inside **one** source: the concatenated text of a
+ * recording and a slide deck can contain a sentence neither of them contains, and a map built on
+ * that sentence is built on nothing.
+ */
+export type GroundingMaterial =
+	| { kind: "plain"; text: string }
+	| { kind: "sources"; sources: { id: string; normalised: string }[] };
+
+/** Lowercase, letters and digits only — the way grounding compares text. */
+export const normaliseForGrounding = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/** Accepts either shape, so single-transcript callers keep working unchanged. */
+export function groundingMaterial(input: string | GroundingMaterial): GroundingMaterial {
+	return typeof input === "string" ? { kind: "plain", text: normaliseForGrounding(input) } : input;
+}
+
+/**
  * Drop every proposition the transcript does not support.
  *
  * Evidence is checked first (verbatim span, so punctuation and casing are
@@ -96,9 +115,19 @@ export function draftToMap(draft: DraftMap): ConceptMap {
  */
 export function pruneUngrounded(
 	draft: DraftMap,
-	transcript: string,
+	materialInput: string | GroundingMaterial,
 ): { draft: DraftMap; dropped: string[] } {
-	const source = transcript.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+	const material = groundingMaterial(materialInput);
+	/** True when a single span occurs in the material (one source, when there are several). */
+	const has = (needle: string) =>
+		material.kind === "plain"
+			? material.text.includes(needle)
+			: material.sources.some((source) => source.normalised.includes(needle));
+	/** True when both labels occur in the same source. */
+	const hasBoth = (a: string, b: string) =>
+		material.kind === "plain"
+			? material.text.includes(a) && material.text.includes(b)
+			: material.sources.some((source) => source.normalised.includes(a) && source.normalised.includes(b));
 	const labels = new Map(draft.concepts.map((concept) => [concept.key, concept.label]));
 	const dropped: string[] = [];
 
@@ -106,16 +135,17 @@ export function pruneUngrounded(
 		const labelOf = (key: string) => labels.get(key) ?? key;
 		const description = `${labelOf(proposition.concept)} --${proposition.link}--> ${labelOf(proposition.to)}`;
 
-		const evidence = (proposition.evidence ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-		const evidenceOk = evidence.length >= 12 && source.includes(evidence);
-		const from = labelOf(proposition.concept).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-		const to = labelOf(proposition.to).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-		const labelsOk = from.length > 0 && to.length > 0 && source.includes(from) && source.includes(to);
+		const evidence = normaliseForGrounding(proposition.evidence ?? "");
+		const evidenceOk = evidence.length >= 12 && has(evidence);
+		const from = normaliseForGrounding(labelOf(proposition.concept));
+		const to = normaliseForGrounding(labelOf(proposition.to));
+		const labelsOk = from.length > 0 && to.length > 0 && hasBoth(from, to);
 
 		if (evidenceOk || labelsOk) return true;
 		dropped.push(description);
 		return false;
 	});
+
 
 	const used = new Set(propositions.flatMap((proposition) => [proposition.concept, proposition.to]));
 	return {

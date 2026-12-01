@@ -12,8 +12,8 @@ never produces a score. All scoring is deterministic code in `apps/api/src/lib/`
 | Method | Route | Purpose | Input | Output |
 |---|---|---|---|---|
 | GET | `/api/health` | liveness + limits (container healthcheck; the web reads `limits`) | — | `{ ok, limits }` |
-| POST | `/api/extract` | transcript → draft map + kit | `{ transcript }` | `{ draft, map\|null, kit\|null, problems[], model, promptVersion, durationMs, sessionId\|null }` |
-| POST | `/api/items` | transcript → 5 pre/post item pairs | `{ transcript, concepts?[] }` | `{ items\|null, problems[], model, promptVersion, durationMs, disclaimer, sessionId\|null }` |
+| POST | `/api/extract` | material → draft map + kit | `{ sources[] }` (or the old `{ transcript }`) | `{ draft, map\|null, kit\|null, problems[], model, promptVersion, durationMs, sessionId\|null, material{ sources, attachedChars, workingChars, truncated } }` |
+| POST | `/api/items` | material → 5 pre/post item pairs | `{ sources[], concepts?[] }` (or the old `{ transcript }`) | `{ items\|null, problems[], model, promptVersion, durationMs, disclaimer, sessionId\|null, material{…} }` |
 | POST | `/api/score/test` | score one form (`pre` or `post`) | `{ items, form, answers[{ itemId, optionId, confidence }] }` | `{ form, items[], correct, total, mastery, lucky, misconception, unknown, disclaimer, basis }` |
 | POST | `/api/diagnose` | goal map vs learner map | `{ goalMap, learnerMap }` | `{ items[], correct, missing, excessive, score, totalGoalPropositions, totalLearnerPropositions, basis, disclaimer }` |
 | POST | `/api/report` | "report a wrong map" | `{ kind, detail?, context? }` | `{ id }` — one JSONL line in `REPORT_PATH` |
@@ -224,6 +224,35 @@ class returns is an **anonymous** aggregate of its members' finished runs.
   the `/app` prototype must score its shipped fixture while signed out and offline. Only the two routes that
   spend a model call (`/api/extract`, `/api/items`) require an account, and only those are metered; see
   `docs/status.md`.
+
+## Maps, materials and ingest (added 2026-12-01 — these were live but undocumented)
+
+All three groups require a session, and every `/:id` route returns `404` for a row owned by another
+account rather than `403`, so an id never confirms that someone else's row exists.
+
+| Route | Purpose |
+|---|---|
+| `GET /api/maps` | the caller's saved concept maps |
+| `POST /api/maps` | save a map plus its item set (`body.items` must all be valid test items) |
+| `GET /api/maps/:id` | one owned map |
+| `PATCH /api/maps/:id` | edit it (labels only, per the L1 edit rule) |
+| `DELETE /api/maps/:id` | delete it and its concepts |
+| `POST /api/materials` | store one or more sources (`body.sources`) joined in order, with provenance |
+| `GET /api/materials` | the caller's stored material |
+| `GET /api/materials/:id` | one owned material |
+| `DELETE /api/materials/:id` | delete one owned material |
+| `POST /api/ingest/transcribe` | audio → transcript (`?language=` or `auto`) |
+| `POST /api/ingest/pdf` | PDF → text |
+| `GET /api/ingest/limits` | the size/duration caps this deployment allows |
+
+Two routes added with the topic gate and the single build request (2026-12-01):
+
+| Route | Purpose |
+|---|---|
+| `POST /api/topics` | material → did the learner attach one subject or several? Runs **before** an expensive build and never blocks one: an unreadable reply falls back to "one subject". Only a provider failure (bad key, outage) is reported, because that would stop the build anyway. Metered. |
+| `POST /api/build` | material → the map **and** its five question pairs in one request. `/api/extract` and `/api/items` stay: the eval scores a map alone, and regenerating only the questions must not pay for another full build. Metered. |
+
+Ingest and the LLM routes are the metered ones; see the daily cap in `docs/status.md`.
 
 ## Not implemented
 

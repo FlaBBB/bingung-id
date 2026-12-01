@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Elysia, t } from "elysia";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db/index.ts";
-import { conceptMap } from "@/lib/db/schema.ts";
+import { conceptMap, material } from "@/lib/db/schema.ts";
 import { isTestItem } from "@/lib/items.ts";
 import { authPlugin } from "@/routes/auth-plugin.ts";
 
@@ -35,6 +35,8 @@ const saveBody = t.Object({
 	draft: t.Optional(t.Any()),
 	model: t.String({ maxLength: 120 }),
 	promptVersion: t.String({ maxLength: 60 }),
+	/** The stored material this map was built from, when it came from attachments. */
+	materialId: t.Optional(t.String({ maxLength: 60 })),
 });
 
 const scoreBody = t.Object({
@@ -192,6 +194,18 @@ export const mapsRoutes = new Elysia({ name: "maps" })
 				return { error: "a map needs at least two concepts" };
 			}
 
+			// A material id from another account is treated as absent rather than rejected: the map is
+			// still saveable, it just is not linked to material this caller does not own.
+			let materialId: string | null = null;
+			if (body.materialId) {
+				const [owned] = await db
+					.select({ id: material.id })
+					.from(material)
+					.where(and(eq(material.id, body.materialId), eq(material.userId, user.id)))
+					.limit(1);
+				materialId = owned?.id ?? null;
+			}
+
 			const id = randomUUID();
 			const now = new Date();
 			const title = body.title?.trim() || titleFrom(body.items, body.transcript);
@@ -213,6 +227,7 @@ export const mapsRoutes = new Elysia({ name: "maps" })
 				userId: user.id,
 				title,
 				source: body.transcript,
+				materialId,
 				payload: JSON.stringify(payload),
 				status: "active",
 				createdAt: now,

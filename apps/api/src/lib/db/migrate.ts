@@ -98,6 +98,19 @@ CREATE TABLE IF NOT EXISTS "lesson_session" (
 CREATE UNIQUE INDEX IF NOT EXISTS "lesson_session_user_fingerprint_idx" ON "lesson_session" ("user_id", "fingerprint");
 CREATE INDEX IF NOT EXISTS "lesson_session_user_kind_idx" ON "lesson_session" ("user_id", "kind");
 
+CREATE TABLE IF NOT EXISTS "material" (
+  "id" text PRIMARY KEY NOT NULL,
+  "user_id" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
+  "title" text NOT NULL,
+  "sources" text NOT NULL,
+  "text" text NOT NULL,
+  "source_count" integer NOT NULL,
+  "chars" integer NOT NULL,
+  "created_at" integer NOT NULL,
+  "updated_at" integer NOT NULL
+);
+CREATE INDEX IF NOT EXISTS "material_user_created_idx" ON "material" ("user_id", "created_at");
+
 CREATE TABLE IF NOT EXISTS "concept_map" (
   "id" text PRIMARY KEY NOT NULL,
   "user_id" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
@@ -146,4 +159,13 @@ export function migrate(sqlite: SqliteLike): void {
 	sqlite.exec("PRAGMA journal_mode = WAL");
 	sqlite.exec("PRAGMA foreign_keys = ON");
 	sqlite.exec(DDL);
+
+	// Added after the first release: a map built from stored material records which one. SQLite has
+	// no `ADD COLUMN IF NOT EXISTS`, so an existing database raises a duplicate-column error that we
+	// swallow; a fresh one takes the column here.
+	try {
+		sqlite.exec('ALTER TABLE "concept_map" ADD COLUMN "material_id" text');
+	} catch {
+		// already present
+	}
 }

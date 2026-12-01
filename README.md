@@ -174,6 +174,10 @@ On the VPS (`~/bingung-id`), the CI key in `~/.ssh/authorized_keys` is bound to 
 
 ## Ground rules for contributors
 
+- **Read [WORKFLOW.md](./WORKFLOW.md) before your first commit** — one checkout per developer, branch from
+  `origin/main`, squash-merge, delete the branch. Agents must read [AGENTS.md](./AGENTS.md), which carries
+  the same rules in executable form. Ownership lanes are in `docs/contributing.md`.
+- The gate is `bun run lint && bun run typecheck && bun run test && bun run build`; CI runs it on every PR.
 - **Every number shown in the UI must trace to a stored record.** No invented percentages, no fake
   "87% of students agree" copy.
 - Anything simulated, mocked, or not-yet-built is **labelled as such in the UI** — STACK 2026 disqualifies

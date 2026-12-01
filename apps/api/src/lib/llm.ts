@@ -1,6 +1,13 @@
 import { DraftReplyError, type Drafter } from "@/lib/draft.ts";
 import { buildItemPrompt, ITEM_BATCH, ITEM_COUNT, ITEMS_PROMPT_VERSION, parseItems } from "@/lib/items.ts";
-import { buildConceptPrompt, buildRelationPrompt } from "@/lib/prompt.ts";
+import {
+	type BuildFocus,
+	buildConceptPrompt,
+	buildReconcilePromptFor,
+	buildRelationPrompt,
+} from "@/lib/prompt.ts";
+import { applyRewrites, parseRewrites } from "@/lib/reconcile.ts";
+import { formatHits, searchChain } from "@/lib/web.ts";
 import type { DraftConcept, DraftItems, DraftProposition, TestItem } from "@/lib/types.ts";
 
 /**
@@ -286,12 +293,12 @@ async function chatJson(
  * attempt. When only the relations were rejected, the previous concept stage is reused
  * so the repair changes what was wrong instead of redrawing the whole map.
  */
-export function llmDrafter(transcript: string, cfg: LlmConfig, budget: LlmBudget): Drafter {
+export function llmDrafter(transcript: string, cfg: LlmConfig, budget: LlmBudget, focus?: BuildFocus): Drafter {
 	let stage: ConceptStage | null = null;
 	return async (feedback) => {
 		if (!stage || feedback.concepts.length > 0) {
 			const conceptRaw = await askStage("concepts", () =>
-				chatJson(cfg, buildConceptPrompt(transcript, feedback.concepts), {
+				chatJson(cfg, buildConceptPrompt(transcript, feedback.concepts, focus), {
 					maxTokens: 1200,
 					temperature: 0,
 					signal: callSignal(budget),
@@ -299,11 +306,12 @@ export function llmDrafter(transcript: string, cfg: LlmConfig, budget: LlmBudget
 				}),
 			);
 			stage = parseStage("concepts", () => parseConceptStage(coerceJson(conceptRaw)));
+			stage = await reconcileTerminology(stage, transcript, cfg, budget);
 		}
 		const current = stage;
 
 		const relationRaw = await askStage("relations", () =>
-			chatJson(cfg, buildRelationPrompt(transcript, current, feedback.relations), {
+			chatJson(cfg, buildRelationPrompt(transcript, current, feedback.relations, focus), {
 				maxTokens: 3000,
 				temperature: 0,
 				signal: callSignal(budget),
@@ -318,6 +326,40 @@ export function llmDrafter(transcript: string, cfg: LlmConfig, budget: LlmBudget
 			focusQuestion: current.focusQuestion,
 		};
 	};
+}
+
+/**
+ * Terminology repair between the concept and relation stages: one search for the concepts, then
+ * one call that proposes canonical spellings. A rewrite only lands above the confidence floor
+ * (see reconcile.ts), and any failure here — search down, model silent, reply unreadable — returns
+ * the stage untouched, because a map from unrewritten labels is honest while a failed build is not.
+ */
+async function reconcileTerminology(
+	stage: ConceptStage,
+	transcript: string,
+	cfg: LlmConfig,
+	budget: LlmBudget,
+): Promise<ConceptStage> {
+	try {
+		const query = `${stage.concepts.slice(0, 8).map((concept) => concept.label).join(" ")} terminology`;
+		const outcome = await searchChain({ query, limit: 5, signal: callSignal(budget) });
+		const web = outcome.hits.length > 0 ? formatHits(outcome.hits) : null;
+		const raw = await chatJson(cfg, buildReconcilePromptFor({ material: transcript }, stage.concepts, web), {
+			maxTokens: 1200,
+			temperature: 0,
+			signal: callSignal(budget),
+			effort: cfg.jsonEffort,
+		});
+		const reply = coerceJson(raw);
+		const unresolvedValue = (reply as { unresolved?: unknown }).unresolved;
+		const unresolved = Array.isArray(unresolvedValue)
+			? unresolvedValue.filter((value): value is string => typeof value === "string")
+			: [];
+		const result = applyRewrites(stage.concepts, parseRewrites(reply), unresolved);
+		return { ...stage, concepts: result.concepts };
+	} catch {
+		return stage;
+	}
 }
 
 /** A reply that does not parse is the model's fault, not the network's: the repair loop gets it. */
