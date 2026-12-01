@@ -249,3 +249,71 @@ Rules:
 MATERIAL:
 ${sourcesBlock}`;
 }
+
+/**
+ * Terminology reconciliation, run between the concept and relation stages.
+ *
+ * ASR mis-hears technical terms ("ON" for O(N)) and slides carry abbreviations; every later
+ * question and every diagnosis inherits that error. The model is asked to decide what each term
+ * means and how it is normally written, but a rewrite is only applied above a confidence floor —
+ * a confident wrong "correction" teaches a misconception exactly like a copied typo does.
+ */
+const RECONCILE_CHARS = 6_000;
+
+/** With several sources the slice is shared, not taken from whichever source sorted first. */
+function shareBudget(parts: string[], total: number): string {
+	const share = Math.max(1, Math.floor(total / parts.length));
+	return parts.map((part) => part.slice(0, share)).join("\n\n");
+}
+
+export function buildReconcilePrompt(
+	transcript: string,
+	terms: { key: string; label: string }[],
+	webEvidence: string | null,
+): string {
+	return buildReconcilePromptFor({ material: transcript }, terms, webEvidence);
+}
+
+export function buildReconcilePromptFor(
+	material: { material: string; ifSources?: string[] },
+	terms: { key: string; label: string }[],
+	webEvidence: string | null,
+): string {
+	const transcript = material.ifSources
+		? shareBudget(material.ifSources, RECONCILE_CHARS)
+		: material.material.slice(0, RECONCILE_CHARS);
+	const list = terms.map((term) => `- ${term.key}: ${term.label}`).join("\n");
+	const web = webEvidence
+		? `\nOutside sources found by the harness:\n${webEvidence}\n`
+		: "\nNo outside web results are available: use your own knowledge of this subject.\n";
+
+	return `You are checking the TERMINOLOGY of a teaching concept map before it is built.
+The source material below was typed, transcribed from audio (automatic speech recognition), or
+converted from a PDF. Transcriptions mis-hear technical terms, PDFs carry slide abbreviations, so
+a term that appears in the source is NOT proof that it is written correctly.
+
+Terms the extractor took from the source:
+${list}
+${web}
+Read the transcript carefully and decide, for each term, what the lecturer actually means and how
+that concept is normally written in this subject. Correct only what you are confident about: a
+mis-heard name, a missing symbol, a wrong capitalisation of a well-known notation. Do NOT invent
+new concepts, do NOT change the meaning of a term, and do NOT "improve" a term that is already a
+valid way of writing it in this lecture.
+
+Return STRICT JSON only, no markdown fence, no commentary:
+{ "terms": [ { "key": "c4", "canonical": "O(N)", "confidence": 0.95, "reason": "ASR wrote ON; Big O notation writes O(N)", "basis": "knowledge" } ], "unresolved": ["c12"] }
+
+Rules:
+- One entry per term you want to rewrite. A term you leave out stays exactly as it is.
+- "confidence": 0 to 1. Use at least 0.85 only when you are sure; below that the harness ignores it
+  anyway, so an honest low number costs nothing.
+- "basis": "web" when an outside source above states it, "knowledge" when it comes from your own
+  knowledge of the subject.
+- "canonical": 1-4 words, the form a textbook would print. Keep the lecturer's language (Indonesian
+  stays Indonesian) and keep the concept distinct from the others.
+- "unresolved": keys whose spelling you suspect is wrong but cannot decide.
+
+TRANSCRIPT:
+${transcript}`;
+}
