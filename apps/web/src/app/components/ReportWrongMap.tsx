@@ -1,5 +1,6 @@
 import { Show, createSignal } from "solid-js";
 import { isRecord } from "@/lib/guards";
+import { apiUrl } from "@/lib/api-base";
 
 /**
  * "Report a wrong map" — required wherever a score is shown. Writes one JSON
@@ -21,7 +22,7 @@ export default function ReportWrongMap(props: Props) {
 		setBusy(true);
 		setError(null);
 		try {
-			const res = await fetch("/api/report", {
+			const res = await fetch(apiUrl("/report"), {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ kind: "wrong_map", detail: detail(), context: props.context }),

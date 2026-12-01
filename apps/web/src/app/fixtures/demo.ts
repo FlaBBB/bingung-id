@@ -89,7 +89,7 @@ export const demo: DemoFixture = {
 			},
 			{
 				"concept": "c7",
-				"link": "menulis ulang method",
+				"link": "menulis ulang method dari",
 				"to": "c4"
 			},
 			{
@@ -214,7 +214,7 @@ export const demo: DemoFixture = {
 			{
 				"id": "l7",
 				"type": "link",
-				"label": "menulis ulang method"
+				"label": "menulis ulang method dari"
 			},
 			{
 				"id": "l8",
@@ -443,7 +443,7 @@ export const demo: DemoFixture = {
 			},
 			{
 				"id": "l7",
-				"label": "menulis ulang method"
+				"label": "menulis ulang method dari"
 			},
 			{
 				"id": "l8",

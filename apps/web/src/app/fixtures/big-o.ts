@@ -114,7 +114,7 @@ export const bigO: DemoFixture = {
 			},
 			{
 				"concept": "c7",
-				"link": "lebih boros daripada",
+				"link": "jauh lebih boros daripada",
 				"to": "c6"
 			}
 		]
@@ -239,7 +239,7 @@ export const bigO: DemoFixture = {
 			{
 				"id": "l12",
 				"type": "link",
-				"label": "lebih boros daripada"
+				"label": "jauh lebih boros daripada"
 			}
 		],
 		"edges": [
@@ -463,7 +463,7 @@ export const bigO: DemoFixture = {
 			},
 			{
 				"id": "l12",
-				"label": "lebih boros daripada"
+				"label": "jauh lebih boros daripada"
 			}
 		]
 	},

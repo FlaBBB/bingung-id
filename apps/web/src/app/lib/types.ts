@@ -33,6 +33,18 @@ export type ExtractResponse = {
 	model: string;
 	promptVersion: string;
 	durationMs: number;
+	/** Extra fields the combined `/pipeline` route adds; absent on `/extract`. */
+	items?: TestItem[] | null;
+	itemsProblems?: string[];
+	/** How the material was concentrated for this build. */
+	material?: {
+		sources: number;
+		attachedChars: number;
+		workingChars: number;
+		truncated: boolean;
+		focusedOn: string[];
+		ignored: string[];
+	};
 };
 
 export type Proposition = { sourceId: string; linkId: string; targetId: string; text: string };

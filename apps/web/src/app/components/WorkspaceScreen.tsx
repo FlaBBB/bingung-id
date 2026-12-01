@@ -8,6 +8,7 @@ import { propositionsOf } from "@/lib/map";
 import { mapDelta } from "@/lib/result";
 import { store } from "@/lib/store";
 import type { DiagnosisResponse, Verdict } from "@/lib/types";
+import { apiUrl } from "@/lib/api-base";
 
 /**
  * Screen 03 — Board.
@@ -56,7 +57,7 @@ export default function WorkspaceScreen() {
 		setError(null);
 		try {
 			const learnerMap = boardToMap(store.board(), ex.kit);
-			const res = await fetch("/api/diagnose", {
+			const res = await fetch(apiUrl("/diagnose"), {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ goalMap: ex.map, learnerMap }),

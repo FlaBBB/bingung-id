@@ -3,6 +3,7 @@ import { isRecord } from "@/lib/guards";
 import { isTestItem, isTestScore, ITEMS_DISCLAIMER } from "@/lib/items";
 import { store } from "@/lib/store";
 import type { CandidateAnswer, Confidence, TestItem } from "@/lib/types";
+import { apiUrl } from "@/lib/api-base";
 
 /**
  * Pre-test and post-test. The same item set is used for both forms: each item
@@ -47,7 +48,7 @@ export default function TestScreen(props: Props) {
 			const concepts = extraction.map.nodes
 				.filter((node) => node.type === "concept")
 				.map((node) => node.label);
-			const res = await fetch("/api/items", {
+			const res = await fetch(apiUrl("/items"), {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ transcript: extraction.transcript, concepts }),
@@ -95,7 +96,7 @@ export default function TestScreen(props: Props) {
 		setBusy(true);
 		setError(null);
 		try {
-			const res = await fetch("/api/score/test", {
+			const res = await fetch(apiUrl("/score/test"), {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ items: list, form: props.form, answers }),
