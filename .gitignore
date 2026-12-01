@@ -45,3 +45,7 @@ scratch/
 
 # Live map-quality eval output (bun run eval:maps); contains transcript excerpts
 eval-results/
+
+# Build traces and reports written at runtime (never committed)
+.traces/
+.reports/

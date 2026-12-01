@@ -98,6 +98,29 @@ CREATE TABLE IF NOT EXISTS "lesson_session" (
 CREATE UNIQUE INDEX IF NOT EXISTS "lesson_session_user_fingerprint_idx" ON "lesson_session" ("user_id", "fingerprint");
 CREATE INDEX IF NOT EXISTS "lesson_session_user_kind_idx" ON "lesson_session" ("user_id", "kind");
 
+CREATE TABLE IF NOT EXISTS "concept_map" (
+  "id" text PRIMARY KEY NOT NULL,
+  "user_id" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
+  "title" text NOT NULL,
+  "source" text NOT NULL,
+  "payload" text NOT NULL,
+  "status" text NOT NULL DEFAULT 'active',
+  "pre_correct" integer NOT NULL DEFAULT 0,
+  "pre_total" integer NOT NULL DEFAULT 0,
+  "post_correct" integer NOT NULL DEFAULT 0,
+  "post_total" integer NOT NULL DEFAULT 0,
+  "mastery" integer NOT NULL DEFAULT 0,
+  "lucky" integer NOT NULL DEFAULT 0,
+  "misconception" integer NOT NULL DEFAULT 0,
+  "unknown" integer NOT NULL DEFAULT 0,
+  "map_attempts" integer NOT NULL DEFAULT 0,
+  "map_score" real,
+  "created_at" integer NOT NULL,
+  "updated_at" integer NOT NULL,
+  "completed_at" integer
+);
+CREATE INDEX IF NOT EXISTS "concept_map_user_created_idx" ON "concept_map" ("user_id", "created_at");
+
 CREATE TABLE IF NOT EXISTS "class" (
   "id" text PRIMARY KEY NOT NULL,
   "lecturer_id" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,

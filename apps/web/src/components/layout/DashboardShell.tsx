@@ -1,6 +1,8 @@
 import { A, useLocation, useNavigate } from "@solidjs/router";
 import ChevronDown from "lucide-solid/icons/chevron-down";
+import FlaskConical from "lucide-solid/icons/flask-conical";
 import LayoutDashboard from "lucide-solid/icons/layout-dashboard";
+import Map from "lucide-solid/icons/map";
 import LogOut from "lucide-solid/icons/log-out";
 import Menu from "lucide-solid/icons/menu";
 import Plus from "lucide-solid/icons/plus";
@@ -9,7 +11,6 @@ import Users from "lucide-solid/icons/users";
 import X from "lucide-solid/icons/x";
 import { type Component, type JSX, For, Show, createSignal } from "solid-js";
 import Wordmark from "~/components/landing/Wordmark";
-import PrototypeLink from "~/components/layout/PrototypeLink";
 import { Avatar } from "~/components/ui/avatar";
 import { Badge } from "~/components/ui/badge";
 import {
@@ -28,8 +29,8 @@ const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visi
 
 const NAV: { href: string; label: string; icon: Component<{ class?: string }> }[] = [
 	{ href: "/dashboard", label: "Overview", icon: LayoutDashboard },
+	{ href: "/maps", label: "Concept maps", icon: Map },
 	{ href: "/classes", label: "Classes", icon: Users },
-	{ href: "/app", label: "New session", icon: Plus },
 	{ href: "/settings", label: "Settings", icon: SettingsIcon },
 ];
 
@@ -71,17 +72,7 @@ export default function DashboardShell(props: { children: JSX.Element }) {
 							<span>{item.label}</span>
 						</>
 					);
-					return item.href === "/app" ? (
-						<PrototypeLink
-							onClick={onNavigate}
-							class={cn(
-								"flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-muted transition-colors hover:bg-brand-soft hover:text-brand-ink",
-								FOCUS,
-							)}
-						>
-							{inner}
-						</PrototypeLink>
-					) : (
+					return (
 						<A
 							href={item.href}
 							onClick={onNavigate}
@@ -135,9 +126,13 @@ export default function DashboardShell(props: { children: JSX.Element }) {
 							Sign out
 						</DropdownMenuItem>
 						<DropdownMenuSeparator />
-						<DropdownMenuItem onSelect={() => navigate("/app")}>
+						<DropdownMenuItem onSelect={() => navigate("/maps/new")}>
 							<Plus class="size-4" />
-							Start a session
+							New concept map
+						</DropdownMenuItem>
+						<DropdownMenuItem onSelect={() => navigate("/app")}>
+							<FlaskConical class="size-4" />
+							Open the prototype
 						</DropdownMenuItem>
 					</DropdownMenuContent>
 				</DropdownMenu>
@@ -191,14 +186,15 @@ export default function DashboardShell(props: { children: JSX.Element }) {
 					<p class="font-display text-base font-semibold text-ink">{pageTitle()}</p>
 
 					<div class="ml-auto flex items-center gap-2">
-						<PrototypeLink
+						<A
+							href="/maps/new"
 							class={cn(
 								"inline-flex h-9 items-center gap-1.5 rounded-full bg-ink px-4 text-sm font-medium text-white transition-colors hover:bg-brand",
 								FOCUS,
 							)}
 						>
-							New session
-						</PrototypeLink>
+							New concept map
+						</A>
 					</div>
 				</header>
 

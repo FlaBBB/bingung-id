@@ -1,6 +1,8 @@
 import { Elysia } from "elysia";
 import { authRoutes } from "./routes/auth";
 import { classRoutes } from "./routes/class";
+import { ingestRoutes } from "./routes/ingest";
+import { mapsRoutes } from "./routes/maps";
 import { progressRoutes } from "./routes/progress";
 import { prototypeRoutes } from "./routes/prototype";
 import { webRoutes } from "./web";
@@ -11,6 +13,8 @@ import { webRoutes } from "./web";
 export const app = new Elysia()
 	.use(authRoutes)
 	.use(prototypeRoutes)
+	.use(ingestRoutes)
+	.use(mapsRoutes)
 	.use(progressRoutes)
 	.use(classRoutes)
 	.use(webRoutes);
@@ -25,8 +29,10 @@ if (import.meta.main) {
 	const hostname = process.env.HOST ?? "0.0.0.0";
 	app.listen({ port, hostname });
 	console.log(`bingung.id listening on http://${hostname === "0.0.0.0" ? "localhost" : hostname}:${port}`);
-	if (!process.env.LLM_API_KEY) {
-		console.warn("LLM_API_KEY is not set: /api/extract and /api/items answer 503 (offline demo still works).");
+	if (!process.env.LLM_API_KEY && !process.env.MISTRAL_API_KEY) {
+		console.warn(
+			"Neither LLM_API_KEY nor MISTRAL_API_KEY is set: /api/extract and /api/items answer 503 (offline demo still works).",
+		);
 	}
 	if (!process.env.BETTER_AUTH_SECRET) {
 		console.warn("BETTER_AUTH_SECRET is not set: sessions use a fixed development secret.");

@@ -8,14 +8,16 @@
   },
   "scripts": {
     "dev": "cd ../.. && bun --watch apps/api/src/index.ts",
-    "build": "bun build src/index.ts --target bun --minify --outfile dist/server.js",
+    "build": "bun build src/index.ts --target bun --minify --outfile dist/server.js --external pdfjs-dist --external @napi-rs/canvas",
     "typecheck": "tsc --noEmit",
     "test": "bun test"
   },
   "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
     "better-auth": "1.7.28",
     "drizzle-orm": "0.45.4",
-    "elysia": "^1.4.32"
+    "elysia": "^1.4.32",
+    "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",

@@ -252,7 +252,19 @@ async function chatJson(
 
 		const res = await postWithCapacityRetry(cfg, body, opts.signal);
 		const json: unknown = await res.json().catch(() => null);
-		if (!res.ok) throw new Error(errorMessage(json, res.status));
+		if (!res.ok) {
+			// Which endpoint refused the credential, never the credential itself: an operator with two
+			// vendor keys on one machine needs to know which base URL a request actually used.
+			const host = (() => {
+				try {
+					return new URL(cfg.baseUrl).host;
+				} catch {
+					return "an unparseable base URL";
+				}
+			})();
+			console.error(`[llm] ${res.status} from ${host} (key length ${cfg.apiKey.length})`);
+			throw new Error(errorMessage(json, res.status));
+		}
 
 		const raw = completionText(json);
 		if (raw) return raw;
@@ -404,7 +416,10 @@ export async function extractItems(
  * DeepSeek V4.1 Flash is the one the team standardised on.
  */
 export function llmConfigFromEnv(): LlmConfig | null {
-	const apiKey = process.env.LLM_API_KEY;
+	// `MISTRAL_API_KEY` is the conventional alias `providers/registry.ts` already accepts for every
+	// capability. Drafting read only LLM_API_KEY, so one Mistral key configured the transcription
+	// route and left the build answering 503 — the same deployment, two answers.
+	const apiKey = process.env.LLM_API_KEY || process.env.MISTRAL_API_KEY;
 	if (!apiKey) return null;
 
 	const effort = process.env.LLM_REASONING_EFFORT?.trim().toLowerCase();

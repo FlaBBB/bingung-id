@@ -17,8 +17,10 @@ export default defineConfig({
   // One .env.local at the repo root serves both apps (Vite only exposes VITE_* to the client).
   envDir: fileURLToPath(new URL("../..", import.meta.url)),
   server: {
-    // Elysia (apps/api, `bun run dev`) owns /api in development too.
-    proxy: { "/api": "http://localhost:3000" },
+    // Elysia (apps/api, `bun run dev`) owns /api in development too. The port is 3000 by default;
+    // VITE_API_TARGET lets a checkout run its API elsewhere (another branch, a worktree, or a
+    // machine where 3000 is already taken) without editing this file.
+    proxy: { "/api": process.env.VITE_API_TARGET ?? "http://localhost:3000" },
   },
   build: { target: "es2022" },
 });
