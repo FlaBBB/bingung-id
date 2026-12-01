@@ -21,6 +21,7 @@ import {
 	toWireSources,
 } from "@/lib/ingest";
 import { store } from "@/lib/store";
+import { graphHash, newRunId, recordBuild, step, beginRun, finishRun } from "@/lib/trajectory";
 
 /**
  * Screen 01 — Source.
@@ -163,9 +164,16 @@ export default function SourceScreen() {
 		}
 
 		setBusy(true);
+		const gateStarted = Date.now();
+		step("POST /api/topics", `${material.length} sources · ${material.reduce((sum, entry) => sum + entry.text.length, 0)} chars`);
 		try {
 			const analysis = await analyseTopics(material);
 			// No usable answer, or one subject: build now. The gate never blocks a learner.
+			step(
+				"gate answered",
+				analysis ? `mixed=${analysis.mixed} · ${analysis.topics.length} topics` : "no answer (building anyway)",
+				Date.now() - gateStarted,
+			);
 			if (!analysis || !analysis.mixed || analysis.topics.length <= 1) {
 				await build(null);
 				return;
@@ -184,6 +192,11 @@ export default function SourceScreen() {
 		setBusy(true);
 		setError(null);
 		setGate(null);
+		beginRun(entries());
+		const sourceCount = entries().length;
+		const chars = entries().reduce((sum, entry) => sum + entry.text.length, 0);
+		const startedAt = Date.now();
+		step("POST /api/build", `${sourceCount} sources · ${chars} chars${topicChoice ? ` · focus ${topicChoice.topicTitles.join(", ")}` : ""}`);
 		try {
 			// One request for the whole action: the map and the five questions come back together, so the
 			// learner waits once instead of on two screens.
@@ -214,6 +227,27 @@ export default function SourceScreen() {
 				);
 			}
 
+			step(
+				"map delivered",
+				`${json.map.nodes.filter((node) => node.type === "concept").length} concepts · ${json.kit.links.length} links · ${json.attempts ?? 1} attempt(s)`,
+				Date.now() - startedAt,
+			);
+			const deliveredAt = Date.now();
+			recordBuild({
+				buildId: newRunId(),
+				graphHash: graphHash(json.map),
+				model: json.model,
+				promptVersion: json.promptVersion,
+				concepts: json.map.nodes.filter((node) => node.type === "concept").length,
+				propositions: json.kit.links.length,
+				items: Array.isArray(json.items) ? json.items.length : 0,
+				durationMs: json.durationMs,
+				totalDurationMs: deliveredAt - startedAt,
+				attempts: json.attempts,
+				truncated: Boolean(json.material?.truncated),
+				focusedOn: topicChoice?.topicTitles ?? [],
+			});
+
 			// The board shows one transcript; several sources are shown in the order attached, labelled.
 			const transcript = entries()
 				.map((entry, index) => `[s${index + 1} ${entry.kind}: ${entry.label}]\n${entry.text}`)
@@ -240,8 +274,11 @@ export default function SourceScreen() {
 				setError("The map was built, but the five questions could not be drafted. You can generate them on the pre-test screen.");
 			}
 			setChoice(null);
+			finishRun("ok");
 		} catch (e) {
-			setError(e instanceof Error ? e.message : "extraction failed");
+			const message = e instanceof Error ? e.message : "extraction failed";
+			setError(message);
+			finishRun("error", message);
 		} finally {
 			setBusy(false);
 		}

@@ -2,6 +2,7 @@ import { For, Match, Show, Switch, createSignal, onCleanup, onMount } from "soli
 import ResultScreen from "@/components/ResultScreen";
 import SourceScreen from "@/components/SourceScreen";
 import TestScreen from "@/components/TestScreen";
+import Trajectory from "@/components/Trajectory";
 import WorkspaceScreen from "@/components/WorkspaceScreen";
 import { store } from "@/lib/store";
 
@@ -114,6 +115,8 @@ export default function App() {
 					<ResultScreen />
 				</Match>
 			</Switch>
+
+			<Trajectory />
 		</div>
 	);
 }

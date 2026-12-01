@@ -1,4 +1,5 @@
 import { apiUrl } from "@/lib/api-base";
+import { step } from "@/lib/trajectory";
 import { isRecord } from "@/lib/guards";
 
 /**
@@ -79,6 +80,8 @@ export function formatDuration(seconds: number): string {
 
 /** Uploads a PDF and returns the transcript-shaped text plus the per-page provenance. */
 export async function uploadPdf(file: File): Promise<{ text: string; note: IngestNote }> {
+	const startedAt = Date.now();
+	step("POST /api/ingest/pdf", `${file.name} · ${formatBytes(file.size)}`);
 	const form = new FormData();
 	form.set("file", file);
 	const res = await fetch(apiUrl("/ingest/pdf"), { method: "POST", body: form });
@@ -96,6 +99,8 @@ export async function uploadPdf(file: File): Promise<{ text: string; note: Inges
 			)
 		: [];
 
+	const pdfMs = Date.now() - startedAt;
+	step("pdf read", `${body.text.length} chars · ${pages.length} pages`, pdfMs);
 	return {
 		text: body.text,
 		note: {
@@ -110,6 +115,8 @@ export async function uploadPdf(file: File): Promise<{ text: string; note: Inges
 
 /** Uploads an audio file or recording and returns the transcript plus what the provider reported. */
 export async function uploadAudio(blob: Blob, filename: string, language: string): Promise<{ text: string; note: IngestNote }> {
+	const startedAt = Date.now();
+	step("POST /api/ingest/transcribe", `${filename} · ${formatBytes(blob.size)} · ${language}`);
 	const form = new FormData();
 	form.set("file", new File([blob], filename, { type: blob.type || "application/octet-stream" }));
 	const query = language && language !== "auto" ? `?language=${encodeURIComponent(language)}` : "";
@@ -118,6 +125,7 @@ export async function uploadAudio(blob: Blob, filename: string, language: string
 	const body: unknown = await res.json().catch(() => null);
 	if (!isRecord(body) || typeof body.text !== "string") throw new IngestError("the transcription reply was malformed", res.status);
 
+	step("transcribed", `${body.text.length} chars`, Date.now() - startedAt);
 	return {
 		text: body.text,
 		note: {
