@@ -187,8 +187,10 @@ export const conceptMap = sqliteTable(
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		title: text("title").notNull(),
-		/** The transcript/notes the map was built from, kept so a reopened map can be audited. */
+		/** The combined text the map was built from, kept so a reopened map can be audited. */
 		source: text("source").notNull(),
+		/** The stored material behind it, when the run was built from attachments. */
+		materialId: text("material_id"),
 		payload: text("payload").notNull(),
 		status: text("status").notNull().default("active"),
 		preCorrect: integer("pre_correct").notNull().default(0),
@@ -208,6 +210,39 @@ export const conceptMap = sqliteTable(
 	},
 	(table) => [index("concept_map_user_created_idx").on(table.userId, table.createdAt)],
 );
+
+/**
+ * Material a learner attached and the server read: the sources, their provenance, and the text the
+ * drafting call used.
+ *
+ * It is a row of its own because reading is the expensive half — transcription bills per audio
+ * second — and a lecture usually covers more than one topic. Stored once, it can back several maps
+ * and survive a closed tab; without it, mapping a second subject means paying for the same recording
+ * again.
+ */
+export const material = sqliteTable(
+	"material",
+	{
+		id: text("id").primaryKey(),
+		userId: text("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		/** What the list can show without parsing the sources. */
+		title: text("title").notNull(),
+		/** JSON: `[{ kind, label, text, note }]`, one entry per attached source. */
+		sources: text("sources").notNull(),
+		/** The concatenated text handed to drafting, so a rebuild does not re-read the files. */
+		text: text("text").notNull(),
+		sourceCount: integer("source_count").notNull(),
+		chars: integer("chars").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+	},
+	(table) => [index("material_user_created_idx").on(table.userId, table.createdAt)],
+);
+
+export type MaterialRow = typeof material.$inferSelect;
+export type MaterialInsert = typeof material.$inferInsert;
 
 export type ConceptMapRow = typeof conceptMap.$inferSelect;
 export type ConceptMapInsert = typeof conceptMap.$inferInsert;

@@ -95,6 +95,44 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 	return body as T;
 }
 
+/** One attached source, as the server stores it. */
+export type MaterialSource = {
+	kind: "audio" | "pdf" | "text";
+	label: string;
+	text: string;
+	note?: string;
+};
+
+export type MaterialSummary = {
+	id: string;
+	title: string;
+	sourceCount: number;
+	chars: number;
+	createdAt: string;
+	updatedAt: string;
+};
+
+/** Store what was read, so a build — or a later one — does not read the files again. */
+export async function saveMaterial(sources: MaterialSource[]): Promise<{ id: string; chars: number }> {
+	return request<{ id: string; chars: number }>("/api/materials", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ sources }),
+	});
+}
+
+/** Earlier material this account can reuse instead of uploading again. */
+export async function listMaterials(): Promise<MaterialSummary[]> {
+	const body = await request<{ materials: MaterialSummary[] }>("/api/materials");
+	return body.materials;
+}
+
+export async function getMaterial(id: string): Promise<MaterialSummary & { sources: MaterialSource[] }> {
+	return request<MaterialSummary & { sources: MaterialSource[] }>(
+		`/api/materials/${encodeURIComponent(id)}`,
+	);
+}
+
 /** Newest first, this account only. */
 export async function listMaps(): Promise<MapListItem[]> {
 	const body = await request<{ maps: MapListItem[] }>("/api/maps");
@@ -115,6 +153,8 @@ export async function createMap(input: {
 	draft: DraftMap | null;
 	model: string;
 	promptVersion: string;
+	/** The stored material behind this map, when it was built from attachments. */
+	materialId?: string;
 }): Promise<{ id: string; title: string }> {
 	return request<{ id: string; title: string }>("/api/maps", {
 		method: "POST",
