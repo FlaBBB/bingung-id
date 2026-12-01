@@ -50,6 +50,7 @@ export default function NewMap() {
 		>
 			<FlowShell
 				flow={flow}
+				bleed={flow.step() === 2}
 				subtitle={
 					flow.map()
 						? "Every step is saved to this map as you go — you can stop and come back."

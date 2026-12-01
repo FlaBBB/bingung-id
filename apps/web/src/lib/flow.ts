@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { EMPTY_BOARD, seedBoard, type BoardState } from "@/lib/board";
 import type { ConceptMap, DraftMap, Kit, TestItem, TestScore } from "@/lib/types";
 import { type MapAttempt, type MapDiagnosis, type SavedMap, patchMap } from "~/lib/maps";
 
@@ -32,6 +33,7 @@ export function createFlow() {
 	const [title, setTitle] = createSignal("");
 	const [transcript, setTranscript] = createSignal("");
 	const [map, setMap] = createSignal<ConceptMap | null>(null);
+	const [board, setBoard] = createSignal<BoardState>(EMPTY_BOARD);
 	const [kit, setKit] = createSignal<Kit | null>(null);
 	const [items, setItems] = createSignal<TestItem[] | null>(null);
 	const [draft, setDraft] = createSignal<DraftMap | null>(null);
@@ -67,6 +69,7 @@ export function createFlow() {
 		setTitle(saved.title);
 		setTranscript(saved.source);
 		setMap(saved.payload.map);
+		setBoard(saved.payload.board ?? seedBoard(saved.payload.kit));
 		setKit(saved.payload.kit);
 		setItems(saved.payload.items);
 		setDraft(saved.payload.draft);
@@ -98,6 +101,7 @@ export function createFlow() {
 		setTitle(input.title);
 		setTranscript(input.transcript);
 		setMap(input.map);
+		setBoard(seedBoard(input.kit));
 		setKit(input.kit);
 		setItems(input.items);
 		setDraft(input.draft);
@@ -164,6 +168,7 @@ export function createFlow() {
 		setTitle("");
 		setTranscript("");
 		setMap(null);
+		setBoard(EMPTY_BOARD);
 		setKit(null);
 		setItems(null);
 		setDraft(null);
@@ -184,6 +189,8 @@ export function createFlow() {
 		transcript,
 		setTranscript,
 		map,
+		board,
+		setBoard,
 		kit,
 		items,
 		setItems,

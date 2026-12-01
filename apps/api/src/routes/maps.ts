@@ -65,6 +65,8 @@ const patchBody = t.Object({
 	post: t.Optional(scoreBody),
 	attempts: t.Optional(t.Array(attemptBody, { maxItems: 99 })),
 	diagnosis: t.Optional(t.Any()),
+	/** The learner's canvas: placed parts and the connections between them. */
+	board: t.Optional(t.Object({ nodes: t.Array(t.Any()), edges: t.Array(t.Any()) })),
 	status: t.Optional(t.Union([t.Literal("active"), t.Literal("completed")])),
 });
 
@@ -264,6 +266,7 @@ export const mapsRoutes = new Elysia({ name: "maps" })
 			if (body.post) payload.post = body.post;
 			if (body.attempts) payload.attempts = body.attempts;
 			if (body.diagnosis !== undefined) payload.diagnosis = body.diagnosis;
+			if (body.board) payload.board = body.board;
 
 			const now = new Date();
 			const latest = body.attempts?.at(-1);

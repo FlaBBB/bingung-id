@@ -24,13 +24,18 @@ export default function FlowShell(props: {
 	subtitle?: string;
 	/** Replaces the default "New concept map" title once a run has a name. */
 	heading?: string;
+	/** The board owns the viewport: no page padding, no max width, its own scroll. */
+	bleed?: boolean;
 }) {
 	const current = () => props.flow.step();
 	const done = (index: number) => index < current() && props.flow.canOpen(index + 1);
 
 	return (
-		<div class="min-h-dvh bg-bg">
-			<header class="sticky top-0 z-30 border-b border-line bg-bg/85 backdrop-blur">
+		<div class={props.bleed ? "flex h-dvh flex-col bg-bg" : "min-h-dvh bg-bg"}>
+			<header
+				class="z-30 shrink-0 border-b border-line bg-bg/85 backdrop-blur"
+				classList={{ "sticky top-0": !props.bleed }}
+			>
 				<div class="mx-auto w-full max-w-4xl px-5 pt-4 md:px-8">
 					<div class="flex items-center gap-3">
 						<A
@@ -105,7 +110,10 @@ export default function FlowShell(props: {
 				</div>
 			</header>
 
-			<main class="mx-auto w-full max-w-4xl px-5 py-8 md:px-8 md:py-10">
+			<main
+				class="mx-auto w-full max-w-4xl px-5 py-8 md:px-8 md:py-10"
+				classList={{ "!m-0 min-h-0 max-w-none flex-1 !p-0": props.bleed }}
+			>
 				<Show when={props.flow.error()}>
 					{(message) => (
 						<div

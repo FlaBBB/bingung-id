@@ -149,7 +149,7 @@ export default function TestStep(props: { flow: Flow; form: "pre" | "post" }) {
 			</Show>
 
 			<Show when={already() === null}>
-				<div class="sticky bottom-4 flex flex-wrap items-center gap-3 rounded-xl border border-line bg-surface/95 px-4 py-3 backdrop-blur">
+				<div class="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3">
 					<p class="text-sm text-muted">
 						<Show
 							when={allAnswered()}

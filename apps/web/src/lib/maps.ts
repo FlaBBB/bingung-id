@@ -1,3 +1,4 @@
+import type { BoardState } from "@/lib/board";
 import type { ConceptMap, DraftMap, Kit, TestItem, TestScore } from "@/lib/types";
 
 /**
@@ -46,7 +47,10 @@ export type MapAttempt = {
 
 /** The diagnosis the board produced, kept so a reopened map still explains its score. */
 export type MapDiagnosis = {
-	items: { proposition: { text: string }; verdict: "correct" | "missing" | "excessive" }[];
+	items: {
+		proposition: { sourceId: string; linkId: string; targetId: string; text: string };
+		verdict: "correct" | "missing" | "excessive";
+	}[];
 	correct: number;
 	missing: number;
 	excessive: number;
@@ -69,6 +73,8 @@ export type MapPayload = {
 	post: TestScore | null;
 	attempts: MapAttempt[];
 	diagnosis: MapDiagnosis | null;
+	/** The learner's board, so a reopened run shows the connections they drew. */
+	board?: BoardState;
 };
 
 export type SavedMap = MapListItem & { source: string; payload: MapPayload };
@@ -126,6 +132,7 @@ export async function patchMap(
 		post?: TestScore;
 		attempts?: MapAttempt[];
 		diagnosis?: MapDiagnosis | null;
+		board?: BoardState;
 		status?: MapStatus;
 	},
 ): Promise<void> {
