@@ -12,8 +12,8 @@ import {
 	validateItems,
 } from "@/lib/items.ts";
 import { draftWithRepair } from "@/lib/draft.ts";
-import { buildKit, draftToMap } from "@/lib/kit.ts";
-import { transcriptProblem } from "@/lib/limits.ts";
+import { type GroundingMaterial, buildKit, draftToMap, normaliseForGrounding } from "@/lib/kit.ts";
+import { MIN_TRANSCRIPT } from "@/lib/limits.ts";
 import { extractItems, llmConfigFromEnv, llmDrafter } from "@/lib/llm.ts";
 import { PROMPT_VERSION } from "@/lib/prompt.ts";
 import { consumeLlmQuota, quotaMessage } from "@/lib/quota.ts";
@@ -24,6 +24,16 @@ import {
 	itemsFingerprint,
 	mapFingerprint,
 } from "@/lib/sessions.ts";
+import {
+	joinedText,
+	legacySource,
+	parseSources,
+	sourceLimitsFromEnv,
+	workingSet,
+	type Source,
+	type SourceProblem,
+	type WorkingSet,
+} from "@/lib/sources.ts";
 import type { ConceptMap, TestItem } from "@/lib/types.ts";
 import { authPlugin } from "@/routes/auth-plugin.ts";
 
@@ -48,6 +58,80 @@ const LLM_TOTAL_TIMEOUT_MS = Number(process.env.LLM_TOTAL_TIMEOUT_MS ?? 300_000)
 const REPORT_PATH = process.env.REPORT_PATH || join(process.cwd(), ".reports/reports.jsonl");
 /** Shown to learners: the operator detail (LLM_API_KEY unset) belongs in the server log. */
 const AI_UNAVAILABLE = "The map service is not available right now. Please try again in a little while.";
+
+/** Request bounds: 256k may be attached, 60k is what one map is actually built on. */
+const SOURCE_LIMITS = sourceLimitsFromEnv();
+
+type MaterialBody = {
+	transcript?: string;
+	sources?: { kind: string; label?: string; text: string }[];
+};
+
+type Material = { sources: Source[]; working: WorkingSet };
+
+/**
+ * Reads the material out of either body shape.
+ *
+ * `sources` is the contract: a learner records the lecture, downloads the slides and pastes
+ * notes into one request. `transcript` stays accepted because `/app` and the older client post
+ * a single text; it becomes one text source, so the build and the reply cannot tell the two
+ * apart except by the count they report.
+ */
+function materialFor(body: MaterialBody): Material | SourceProblem {
+	if (body.sources !== undefined) {
+		const parsed = parseSources({ sources: body.sources }, SOURCE_LIMITS);
+		if (!("sources" in parsed)) return parsed;
+		return prepared(parsed.sources);
+	}
+	if (typeof body.transcript === "string") {
+		const legacy = legacySource(body.transcript, SOURCE_LIMITS);
+		if (!Array.isArray(legacy)) return legacy;
+		return prepared(legacy);
+	}
+	return {
+		status: 400,
+		error: "The request is missing its material.",
+		hint: 'Send { "sources": [{ "kind": "text", "label": "…", "text": "…" }] }.',
+	};
+}
+
+/** The working set, plus the minimum a map can be drafted from. */
+function prepared(sources: Source[]): Material | SourceProblem {
+	const working = workingSet(sources, SOURCE_LIMITS);
+	if (working.chars < MIN_TRANSCRIPT) {
+		return { status: 400, error: `transcript too short — at least ${MIN_TRANSCRIPT} characters are needed` };
+	}
+	return { sources, working };
+}
+
+/** What the reply says about the material, so the UI never claims to have mapped more than it did. */
+function materialReply(material: Material) {
+	return {
+		sources: material.sources.length,
+		attachedChars: material.sources.reduce((sum, source) => sum + source.text.length, 0),
+		workingChars: material.working.chars,
+		truncated: material.working.truncated,
+	};
+}
+
+/** Grounding material: several sources stay apart, one source is the plain transcript. */
+function groundingFor(material: Material): string | GroundingMaterial {
+	if (material.working.sources.length <= 1) return joinedText(material.working.sources);
+	return {
+		kind: "sources",
+		sources: material.working.sources.map((source) => ({
+			id: source.id,
+			normalised: normaliseForGrounding(source.text),
+		})),
+	};
+}
+
+const materialBody = t.Object({
+	transcript: t.Optional(t.String()),
+	sources: t.Optional(
+		t.Array(t.Object({ kind: t.String(), label: t.Optional(t.String()), text: t.String() })),
+	),
+});
 
 /**
  * The id of the caller, or null when nobody is signed in. `/api/score/test` and
@@ -100,12 +184,12 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 	.post(
 		"/api/extract",
 		async ({ body, set, user }) => {
-			const text = body.transcript.trim();
-			const bounds = transcriptProblem(text, MAX_TRANSCRIPT);
-			if (bounds) {
-				set.status = 400;
-				return { error: bounds };
+			const material = materialFor(body);
+			if (!("working" in material)) {
+				set.status = material.status;
+				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
 			}
+			const text = joinedText(material.working.sources);
 
 			const cfg = llmConfigFromEnv();
 			if (!cfg) {
@@ -126,6 +210,7 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 						callTimeoutMs: LLM_CALL_TIMEOUT_MS,
 						deadline: AbortSignal.timeout(LLM_TOTAL_TIMEOUT_MS),
 					}),
+					groundingFor(material),
 				);
 				const problems = result.problems;
 				const draft = result.draft;
@@ -147,6 +232,7 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 					promptVersion: PROMPT_VERSION,
 					durationMs: Date.now() - started,
 					sessionId,
+					material: materialReply(material),
 				};
 			} catch (error) {
 				const failure = llmFailure(error);
@@ -154,7 +240,7 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 				return { error: failure.message };
 			}
 		},
-		{ auth: true, body: t.Object({ transcript: t.String() }) },
+		{ auth: true, body: materialBody },
 	)
 
 	/**
@@ -170,12 +256,12 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 	.post(
 		"/api/items",
 		async ({ body, set, user }) => {
-			const text = body.transcript.trim();
-			const bounds = transcriptProblem(text, MAX_TRANSCRIPT);
-			if (bounds) {
-				set.status = 400;
-				return { error: bounds };
+			const material = materialFor(body);
+			if (!("working" in material)) {
+				set.status = material.status;
+				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
 			}
+			const text = joinedText(material.working.sources);
 
 			const cfg = llmConfigFromEnv();
 			if (!cfg) {
@@ -205,6 +291,7 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 					durationMs: result.durationMs,
 					disclaimer: ITEMS_DISCLAIMER,
 					sessionId,
+					material: materialReply(material),
 				};
 			} catch (error) {
 				const failure = llmFailure(error);
@@ -215,7 +302,10 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 		{
 			auth: true,
 			body: t.Object({
-				transcript: t.String(),
+				transcript: t.Optional(t.String()),
+				sources: t.Optional(
+					t.Array(t.Object({ kind: t.String(), label: t.Optional(t.String()), text: t.String() })),
+				),
 				concepts: t.Optional(t.Array(t.String())),
 			}),
 		},

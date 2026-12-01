@@ -207,34 +207,36 @@ export default function SourceStep(props: { flow: Flow }) {
 		setBusy(true);
 		setProblem(null);
 		props.flow.setError(null);
+		const typed = pasted().trim();
+		// One request, several materials: the server keeps them apart so an evidence span must
+		// come from the source it claims — a sentence stitched from two files proves nothing.
+		const attached = [
+			...sources().map((source) => ({
+				kind: source.kind,
+				label: source.label,
+				text: source.text,
+				note: source.note,
+			})),
+			...(typed ? [{ kind: "text" as const, label: "Pasted notes", text: typed, note: "pasted" }] : []),
+		];
+		const requestBody = attached.length > 0 ? { sources: attached } : { transcript: text };
+
 		try {
 			// Persist what was read before the build. Reading is the expensive half, so a failed or
 			// abandoned build must not cost the upload again.
 			let stored = materialId();
-			if (!stored) {
+			if (!stored && attached.length > 0) {
 				setStage("Saving what was read…");
-				const typed = pasted().trim();
-				const payload = [
-					...sources().map((source) => ({
-						kind: source.kind,
-						label: source.label,
-						text: source.text,
-						note: source.note,
-					})),
-					...(typed ? [{ kind: "text" as const, label: "Pasted notes", text: typed, note: "pasted" }] : []),
-				];
-				if (payload.length > 0) {
-					const saved = await saveMaterial(payload);
-					stored = saved.id;
-					setMaterialId(saved.id);
-				}
+				const saved = await saveMaterial(attached);
+				stored = saved.id;
+				setMaterialId(saved.id);
 			}
 
 			setStage("Reading the material and drafting the map…");
 			const extractResponse = await fetch("/api/extract", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ transcript: text }),
+				body: JSON.stringify(requestBody),
 			});
 			const extractBody: unknown = await extractResponse.json().catch(() => null);
 			if (!extractResponse.ok) {
@@ -256,7 +258,7 @@ export default function SourceStep(props: { flow: Flow }) {
 			const itemsResponse = await fetch("/api/items", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ transcript: text, concepts: builtKit.concepts.map((c) => c.label) }),
+				body: JSON.stringify({ ...requestBody, concepts: builtKit.concepts.map((c) => c.label) }),
 			});
 			const itemsBody: unknown = await itemsResponse.json().catch(() => null);
 			if (!itemsResponse.ok) {
