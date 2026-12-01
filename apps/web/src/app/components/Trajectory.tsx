@@ -158,13 +158,29 @@ function RunSummary(props: { run: RunRecord }) {
 	);
 }
 
+const FILTERS = [
+	{ key: "all", label: "All" },
+	{ key: "model", label: "Model" },
+	{ key: "tool", label: "Tools" },
+	{ key: "guard", label: "Guards" },
+	{ key: "error", label: "Errors" },
+] as const;
+
+type FilterKey = (typeof FILTERS)[number]["key"];
+
 function RunBody(props: { run: RunRecord }) {
 	const [open, setOpen] = createSignal<string | null>(null);
+	const [filter, setFilter] = createSignal<FilterKey>("all");
+
+	/** Steps that carried a duration, for the timeline strip: where the wall-clock time went. */
+	const timed = createMemo(() => props.run.steps.filter((step) => (step.ms ?? 0) > 0));
+	const totalMs = createMemo(() => timed().reduce((sum, step) => sum + (step.ms ?? 0), 0));
 
 	/** Steps keep their order; a phase heading is emitted whenever the phase changes. */
 	const blocks = createMemo(() => {
 		const out: { phase: Phase; steps: { step: Step; index: number }[] }[] = [];
 		props.run.steps.forEach((step, index) => {
+			if (filter() !== "all" && step.kind !== filter()) return;
 			const last = out[out.length - 1];
 			if (last && last.phase === step.phase) last.steps.push({ step, index });
 			else out.push({ phase: step.phase, steps: [{ step, index }] });
@@ -180,6 +196,49 @@ function RunBody(props: { run: RunRecord }) {
 				<p class="rounded border border-destructive/40 bg-destructive/5 px-2 py-1.5 text-[11px] text-destructive">
 					{props.run.error}
 				</p>
+			</Show>
+
+			<Show when={props.run.steps.length > 0}>
+				<div class="flex flex-wrap items-center gap-1">
+					<For each={FILTERS}>
+						{(entry) => (
+							<button
+								type="button"
+								onClick={() => setFilter(entry.key)}
+								class="rounded-full border px-2 py-0.5 font-mono text-[9px] uppercase tracking-wide"
+								classList={{
+									"border-foreground bg-foreground text-background": filter() === entry.key,
+									"border-border text-muted-foreground hover:border-foreground/40": filter() !== entry.key,
+								}}
+							>
+								{entry.label}{" "}
+								{entry.key === "all"
+									? props.run.steps.length
+									: props.run.steps.filter((step) => step.kind === entry.key).length}
+							</button>
+						)}
+					</For>
+				</div>
+			</Show>
+
+			<Show when={totalMs() > 0}>
+				<div class="rounded border border-border p-2">
+					<div class="flex items-baseline justify-between font-mono text-[9px] uppercase tracking-[0.14em] text-muted-foreground">
+						<span>timeline</span>
+						<span>{(totalMs() / 1000).toFixed(1)}s measured</span>
+					</div>
+					<div class="mt-1.5 flex h-2.5 w-full gap-px overflow-hidden rounded-sm bg-muted/40">
+						<For each={timed()}>
+							{(step) => (
+								<div
+									class={DOT[step.kind]}
+									style={{ width: `${Math.max(1.5, ((step.ms ?? 0) / totalMs()) * 100)}%` }}
+									title={`${step.name} · ${((step.ms ?? 0) / 1000).toFixed(1)}s`}
+								/>
+							)}
+						</For>
+					</div>
+				</div>
 			</Show>
 
 			<Show when={props.run.steps.length === 0}>
