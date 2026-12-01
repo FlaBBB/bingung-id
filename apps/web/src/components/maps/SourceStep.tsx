@@ -2,7 +2,7 @@ import AudioLines from "lucide-solid/icons/audio-lines";
 import FileText from "lucide-solid/icons/file-text";
 import Upload from "lucide-solid/icons/upload";
 import X from "lucide-solid/icons/x";
-import { createSignal, For, Show, untrack } from "solid-js";
+import { createResource, createSignal, For, Show, untrack } from "solid-js";
 import { isExtractResponse } from "@/lib/api";
 import { isRecord } from "@/lib/guards";
 import { isTestItem } from "@/lib/items";
@@ -10,7 +10,7 @@ import type { Kit, TestItem } from "@/lib/types";
 import { Button } from "~/components/ui/button";
 import { FOCUS_RING } from "~/components/landing/SectionIntro";
 import { cn } from "~/lib/cn";
-import { createMap } from "~/lib/maps";
+import { createMap, getMaterial, listMaterials, saveMaterial, type MaterialSummary } from "~/lib/maps";
 import type { Flow } from "~/lib/flow";
 
 /**
@@ -47,6 +47,9 @@ export default function SourceStep(props: { flow: Flow }) {
 	const [stage, setStage] = createSignal("");
 	const [problem, setProblem] = createSignal<string | null>(null);
 	const [dragging, setDragging] = createSignal(false);
+	/** Set when the learner reuses material this account already paid to read. */
+	const [materialId, setMaterialId] = createSignal<string | null>(null);
+	const [recent] = createResource(listMaterials);
 	let fileInput: HTMLInputElement | undefined;
 
 	/** Attached text first, then anything pasted: the learner sees the order it will be read in. */
@@ -134,6 +137,7 @@ export default function SourceStep(props: { flow: Flow }) {
 			setStage(`Reading ${file.name}…`);
 			try {
 				const source = await readFile(file);
+				setMaterialId(null);
 				setSources((current) => [...current, source]);
 			} catch (cause) {
 				setProblem(cause instanceof Error ? cause.message : `could not read ${file.name}`);
@@ -144,7 +148,32 @@ export default function SourceStep(props: { flow: Flow }) {
 	}
 
 	function remove(id: string) {
+		setMaterialId(null);
 		setSources((current) => current.filter((source) => source.id !== id));
+	}
+
+	/** Reuse an earlier lecture: the transcription is already paid for. */
+	async function reuse(entry: MaterialSummary) {
+		setBusy(true);
+		setProblem(null);
+		try {
+			const stored = await getMaterial(entry.id);
+			setSources(
+				stored.sources.map((source, index) => ({
+					id: `r${index}-${stored.id.slice(0, 4)}`,
+					kind: source.kind,
+					label: source.label,
+					text: source.text,
+					note: source.note ?? "from earlier material",
+				})),
+			);
+			setPasted("");
+			setMaterialId(stored.id);
+		} catch (cause) {
+			setProblem(cause instanceof Error ? cause.message : "that material could not be opened");
+		} finally {
+			setBusy(false);
+		}
 	}
 
 	/** Persist the built map under the account, then hand the run to the next step. */
@@ -156,6 +185,7 @@ export default function SourceStep(props: { flow: Flow }) {
 		draft: Parameters<typeof createMap>[0]["draft"];
 		model: string;
 		promptVersion: string;
+		materialId?: string;
 	}) {
 		const saved = await createMap(input);
 		props.flow.begin({
@@ -178,6 +208,28 @@ export default function SourceStep(props: { flow: Flow }) {
 		setProblem(null);
 		props.flow.setError(null);
 		try {
+			// Persist what was read before the build. Reading is the expensive half, so a failed or
+			// abandoned build must not cost the upload again.
+			let stored = materialId();
+			if (!stored) {
+				setStage("Saving what was read…");
+				const typed = pasted().trim();
+				const payload = [
+					...sources().map((source) => ({
+						kind: source.kind,
+						label: source.label,
+						text: source.text,
+						note: source.note,
+					})),
+					...(typed ? [{ kind: "text" as const, label: "Pasted notes", text: typed, note: "pasted" }] : []),
+				];
+				if (payload.length > 0) {
+					const saved = await saveMaterial(payload);
+					stored = saved.id;
+					setMaterialId(saved.id);
+				}
+			}
+
 			setStage("Reading the material and drafting the map…");
 			const extractResponse = await fetch("/api/extract", {
 				method: "POST",
@@ -226,6 +278,7 @@ export default function SourceStep(props: { flow: Flow }) {
 				draft: extractBody.draft ?? null,
 				model: extractBody.model,
 				promptVersion: extractBody.promptVersion,
+				materialId: stored ?? undefined,
 			});
 		} catch (cause) {
 			setProblem(cause instanceof Error ? cause.message : "the build failed");
@@ -330,6 +383,33 @@ export default function SourceStep(props: { flow: Flow }) {
 									)}
 								</For>
 							</ul>
+						</Show>
+
+						{/* An earlier lecture the account already read: no upload, no transcription cost. */}
+						<Show when={(recent()?.length ?? 0) > 0 && sources().length === 0}>
+							<div class="mt-4 rounded-lg border border-line bg-bg px-3.5 py-3">
+								<p class="text-xs font-medium uppercase tracking-wide text-muted">Use an earlier lecture</p>
+								<div class="mt-2 flex flex-wrap gap-2">
+									<For each={recent()!.slice(0, 3)}>
+										{(entry) => (
+											<button
+												type="button"
+												disabled={busy()}
+												onClick={() => void reuse(entry)}
+												class={cn(
+													"rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-brand hover:text-brand-ink",
+													FOCUS_RING,
+												)}
+											>
+												{entry.title} · {entry.sourceCount} source{entry.sourceCount === 1 ? "" : "s"}
+											</button>
+										)}
+									</For>
+								</div>
+								<p class="mt-2 text-[11px] text-muted">
+									Already read once, so choosing it costs nothing to transcribe.
+								</p>
+							</div>
 						</Show>
 
 						{/* Text is a fallback, not the front door. */}
