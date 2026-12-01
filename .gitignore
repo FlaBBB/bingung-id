@@ -1,6 +1,11 @@
 # Dependencies
 node_modules/
 
+# Local Bun install/work caches (a sibling checkout or a transient install can create these;
+# they are 49 MB of third-party source, and `eslint .` walks the directory, not git)
+.buncache/
+.buntmp/
+
 # Build output (Vite: apps/web/dist, bun build: apps/api/dist)
 dist/
 out/
