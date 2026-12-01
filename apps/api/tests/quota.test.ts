@@ -114,12 +114,14 @@ describe("daily LLM quota", () => {
 });
 
 describe("LLM routes are gated", () => {
-	test("signed out: /api/extract answers 401 and names the offline demo", async () => {
+	test("signed out: /api/extract answers 401 without naming internal workarounds", async () => {
 		const response = await post("/api/extract", { transcript: TRANSCRIPT });
 		expect(response.status).toBe(401);
 		const body = (await response.json()) as { error?: string };
 		expect(body.error).toContain("Sign in");
-		expect(body.error).toContain("offline demo");
+		// A student sees "sign in", never a hint about how the server is configured.
+		expect(body.error).not.toContain("offline demo");
+		expect(body.error).not.toContain("API key");
 	});
 
 	test("signed out: /api/items answers 401", async () => {

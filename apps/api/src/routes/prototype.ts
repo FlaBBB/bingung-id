@@ -47,7 +47,7 @@ const LLM_TOTAL_TIMEOUT_MS = Number(process.env.LLM_TOTAL_TIMEOUT_MS ?? 300_000)
 // `||` on purpose: an empty REPORT_PATH= in an env file must fall back, not become "".
 const REPORT_PATH = process.env.REPORT_PATH || join(process.cwd(), ".reports/reports.jsonl");
 /** Shown to learners: the operator detail (LLM_API_KEY unset) belongs in the server log. */
-const AI_UNAVAILABLE = "AI drafting is not available on this server right now. Use the offline demo.";
+const AI_UNAVAILABLE = "The map service is not available right now. Please try again in a little while.";
 
 /**
  * The id of the caller, or null when nobody is signed in. `/api/score/test` and

@@ -3,9 +3,6 @@ import FileText from "lucide-solid/icons/file-text";
 import Upload from "lucide-solid/icons/upload";
 import X from "lucide-solid/icons/x";
 import { createSignal, For, Show, untrack } from "solid-js";
-import { bigO } from "@/fixtures/big-o";
-import { demo } from "@/fixtures/demo";
-import type { DemoFixture } from "@/fixtures/types";
 import { isExtractResponse } from "@/lib/api";
 import { isRecord } from "@/lib/guards";
 import { isTestItem } from "@/lib/items";
@@ -238,27 +235,6 @@ export default function SourceStep(props: { flow: Flow }) {
 		}
 	}
 
-	/** No API key, no network: the shipped extraction and team-written items, end to end. */
-	async function offline(fixture: DemoFixture) {
-		setBusy(true);
-		setProblem(null);
-		try {
-			await persist({
-				transcript: fixture.transcript,
-				map: fixture.map,
-				kit: fixture.kit,
-				items: fixture.items,
-				draft: fixture.draft,
-				model: fixture.model,
-				promptVersion: fixture.promptVersion,
-			});
-		} catch (cause) {
-			setProblem(cause instanceof Error ? cause.message : "the demo could not be saved");
-		} finally {
-			setBusy(false);
-		}
-	}
-
 	return (
 		<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
 			<section class="flex flex-col gap-4">
@@ -406,22 +382,6 @@ export default function SourceStep(props: { flow: Flow }) {
 			</section>
 
 			<aside class="flex flex-col gap-4">
-				<section class="rounded-xl border border-line bg-surface p-5">
-					<h3 class="font-display text-sm font-semibold text-ink">No API key?</h3>
-					<p class="mt-1.5 text-sm leading-relaxed text-muted">
-						The offline demo runs the whole flow on a stored extraction and questions written by the
-						team. Every number it shows is real; none of it came from a model today.
-					</p>
-					<div class="mt-3 flex flex-col gap-2">
-						<Button variant="outline" disabled={busy()} onClick={() => void offline(demo)} class="w-full rounded-full">
-							Inheritance demo
-						</Button>
-						<Button variant="outline" disabled={busy()} onClick={() => void offline(bigO)} class="w-full rounded-full">
-							Big O course demo
-						</Button>
-					</div>
-				</section>
-
 				<section class="rounded-xl border border-line bg-bg p-5">
 					<h3 class="text-sm font-semibold text-ink">What is read, and how</h3>
 					<ul class="mt-2 flex flex-col gap-1.5 text-sm text-muted">

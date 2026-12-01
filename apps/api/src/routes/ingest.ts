@@ -32,7 +32,7 @@ function userMessage(error: unknown, limits: ReturnType<typeof ingestLimits>): {
 				return {
 					status: 503,
 					error: `${error.capability === "transcribe" ? "Audio transcription" : "PDF page reading"} is not available on this server right now.`,
-					hint: "Paste the transcript instead, or use the offline demo.",
+					hint: "Paste the transcript instead.",
 				};
 			case "timeout":
 				return {
