@@ -20,6 +20,8 @@ never produces a score. All scoring is deterministic code in `apps/api/src/lib/`
 | POST | `/api/diagnose` | goal map vs learner map | `{ goalMap, learnerMap }` | `{ items[], correct, missing, excessive, score, totalGoalPropositions, totalLearnerPropositions, basis, disclaimer }` |
 | POST | `/api/report` | "report a wrong map" | `{ kind, detail?, context? }` | `{ id }` — one JSONL line in `REPORT_PATH` |
 
+A concept in `/api/extract` may carry `provenance` (`source` | `corrected` | `unresolved`), `asWritten` (the spelling before a rewrite) and `note`. `corrected` means the reconcile stage rewrote the label above its confidence floor, so a reader can always tell a rewrite from a quote.
+
 `/api/extract` and `/api/items` spend a paid model call, so both require a session and both
 are metered per account:
 
