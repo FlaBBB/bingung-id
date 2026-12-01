@@ -79,6 +79,17 @@ async function readUpload(request: Request, field: string): Promise<{ data: Uint
 const LANGS = new Set(["auto", "id", "en", "ms", "jv", "su"]);
 
 /**
+ * Raised by the stand-in reader when a page has no text layer and no vision provider is
+ * configured. Only a page that actually needs a model can fail this way, so a text-layer PDF keeps
+ * working on a server with no LLM key.
+ */
+class VisionUnavailable extends Error {
+	constructor() {
+		super("This page has no text layer, and model reading is not available on this server.");
+	}
+}
+
+/**
  * Material ingestion: audio → transcript, PDF → text.
  *
  * Mounted under `/api/ingest`. Every route is behind `{ auth: true }` because both capabilities cost
@@ -187,15 +198,28 @@ export const ingestRoutes = new Elysia({ name: "ingest" })
 			return { error: "That file is not a PDF.", hint: "Export the slides as PDF, or paste the text." };
 		}
 
+		// The reader is only consulted for pages without a text layer, so its absence must not block
+		// a document whose text is already there.
 		const binding = documentBinding(process.env);
-		if (binding instanceof ProviderError) {
-			set.status = 503;
-			return { error: "PDF page reading is not available on this server right now.", hint: "Paste the text instead." };
-		}
+		const reader =
+			binding instanceof ProviderError
+				? {
+						readPage: async () => {
+							throw new VisionUnavailable();
+						},
+						// Never read: the reader throws before its config is touched.
+						config: { env: process.env, baseUrl: "", apiKey: "", model: "" },
+						provider: "unconfigured",
+					}
+				: {
+						readPage: binding.document.readPage,
+						config: binding.config,
+						provider: binding.provider,
+					};
 
 		try {
 			const outcome = await readPdf(upload.data, {
-				reader: { readPage: binding.document.readPage, config: binding.config, provider: binding.provider },
+				reader,
 				limits,
 				signal: AbortSignal.timeout(limits.ingestTimeoutMs),
 			});
@@ -219,6 +243,13 @@ export const ingestRoutes = new Elysia({ name: "ingest" })
 				pages: outcome.pages.map((page) => ({ number: page.number, source: page.source, chars: page.markdown.length })),
 			};
 		} catch (error) {
+			if (error instanceof VisionUnavailable) {
+				set.status = 503;
+				return {
+					error: error.message,
+					hint: "Paste the text instead, or configure a vision provider for scanned pages.",
+				};
+			}
 			if (error instanceof PdfReadError) {
 				set.status = 422;
 				return { error: error.message, hint: "Paste the lecture text instead." };

@@ -1,4 +1,8 @@
-import { createSignal, onMount, Show, untrack } from "solid-js";
+import AudioLines from "lucide-solid/icons/audio-lines";
+import FileText from "lucide-solid/icons/file-text";
+import Upload from "lucide-solid/icons/upload";
+import X from "lucide-solid/icons/x";
+import { createSignal, For, Show, untrack } from "solid-js";
 import { bigO } from "@/fixtures/big-o";
 import { demo } from "@/fixtures/demo";
 import type { DemoFixture } from "@/fixtures/types";
@@ -7,6 +11,7 @@ import { isRecord } from "@/lib/guards";
 import { isTestItem } from "@/lib/items";
 import type { Kit, TestItem } from "@/lib/types";
 import { Button } from "~/components/ui/button";
+import { FOCUS_RING } from "~/components/landing/SectionIntro";
 import { cn } from "~/lib/cn";
 import { createMap } from "~/lib/maps";
 import type { Flow } from "~/lib/flow";
@@ -14,51 +19,138 @@ import type { Flow } from "~/lib/flow";
 /**
  * Step 01 — the material.
  *
- * Same inputs as the prototype (paste, .txt/.md, a sample, the offline demo) because the
- * backend is the same; what changes is that a build here is saved under the learner's account,
- * so the next visit starts from "which maps do I have" instead of an empty session.
+ * A recording and a slide deck are what a student actually has; pasted text is what a developer
+ * has. So the screen leads with a drop zone and keeps text behind a disclosure, and every
+ * attachment keeps its own provenance: a transcript says which model heard it, a PDF says how
+ * many pages came from a text layer and how many a model had to read.
  *
- * Honesty rules kept from the prototype: unsupported formats say so instead of silently
- * doing nothing, the character ceiling comes from the server, and a failed build reports the
- * model failure as the model's, not the learner's.
+ * Attachments are read one at a time and their text is concatenated in the order added, because
+ * that is what the drafting route takes today. `docs/plan-map-flow.md` §3 upgrades this to stored
+ * material with a topic gate; until then this screen is honest about being one transcript.
  */
 
-const SAMPLE = `Oke, hari ini kita bahas inheritance di pemrograman berorientasi objek. Konsep
-inheritance itu subclass mewarisi atribut dan method dari superclass. Contohnya class
-Mahasiswa itu subclass dari class Person, jadi Mahasiswa otomatis punya atribut nama dan
-umur dari Person tanpa nulis ulang. Tujuan inheritance sebenarnya untuk reuse kode. Tapi
-ingat, kalau overloading itu beda ya, overloading itu nama method sama tapi parameter beda
-dalam satu class. Sedangkan overriding itu subclass nulis ulang implementasi method yang
-sama dari superclass. Nah banyak yang ketuker. Polimorfisme itu kemampuan objek merespon
-method yang sama dengan cara beda, jadi ini konsekuensi dari overriding. Kalau encapsulation
-itu soal menyembunyikan data dengan private, jadi aksesnya lewat getter setter.`;
+type Source = {
+	id: string;
+	kind: "audio" | "pdf" | "text";
+	label: string;
+	text: string;
+	/** What read it, so no page or recording is passed off as something it is not. */
+	note: string;
+};
+
+let seq = 0;
+const nextId = () => `s${++seq}`;
+
+const ACCEPT = ".pdf,audio/*,.txt,.md,text/plain,text/markdown";
 
 export default function SourceStep(props: { flow: Flow }) {
-	const [text, setText] = createSignal(untrack(() => props.flow.transcript()));
+	const [sources, setSources] = createSignal<Source[]>([]);
+	const [pasted, setPasted] = createSignal(untrack(() => props.flow.transcript()));
 	const [busy, setBusy] = createSignal(false);
 	const [stage, setStage] = createSignal("");
 	const [problem, setProblem] = createSignal<string | null>(null);
-	const [fileName, setFileName] = createSignal<string | null>(null);
-	const [limit, setLimit] = createSignal(60_000);
+	const [dragging, setDragging] = createSignal(false);
 	let fileInput: HTMLInputElement | undefined;
 
-	onMount(async () => {
-		try {
-			const response = await fetch("/api/health");
-			const body: unknown = await response.json();
-			if (isRecord(body) && isRecord(body.limits) && typeof body.limits.maxTranscriptChars === "number") {
-				setLimit(body.limits.maxTranscriptChars);
+	/** Attached text first, then anything pasted: the learner sees the order it will be read in. */
+	const material = () => {
+		const attached = sources()
+			.map((source) => source.text.trim())
+			.filter(Boolean)
+			.join("\n\n");
+		const typed = pasted().trim();
+		if (attached && typed) return `${attached}\n\n${typed}`;
+		return attached || typed;
+	};
+	const length = () => material().length;
+	const ready = () => length() >= 40 && !busy();
+
+	async function readFile(file: File): Promise<Source> {
+		const name = file.name;
+		const lower = name.toLowerCase();
+
+		if (lower.endsWith(".pdf")) {
+			const form = new FormData();
+			form.append("file", file);
+			const response = await fetch("/api/ingest/pdf", { method: "POST", body: form });
+			const body: unknown = await response.json().catch(() => null);
+			if (!response.ok) {
+				throw new Error(
+					isRecord(body) && typeof body.error === "string" ? body.error : `could not read ${name}`,
+				);
 			}
-		} catch {
-			// keep the default; the server validates anyway
+			if (!isRecord(body) || typeof body.text !== "string") throw new Error(`${name} produced no text`);
+			const pages = typeof body.pageCount === "number" ? body.pageCount : 0;
+			const scanned = typeof body.scannedPages === "number" ? body.scannedPages : 0;
+			return {
+				id: nextId(),
+				kind: "pdf",
+				label: name,
+				text: body.text,
+				note:
+					scanned > 0
+						? `${pages} pages · ${scanned} read by a model`
+						: `${pages} pages · text layer, no model call`,
+			};
 		}
-	});
 
-	const length = () => text().trim().length;
-	const overLimit = () => length() > limit();
-	const ready = () => length() >= 40 && !overLimit() && !busy();
+		if (file.type.startsWith("audio/") || /\.(wav|mp3|m4a|webm|ogg|flac)$/.test(lower)) {
+			// The server owns the accepted formats; this branch only decides what to send as audio.
+			const form = new FormData();
+			form.append("file", file);
+			const response = await fetch("/api/ingest/transcribe", { method: "POST", body: form });
+			const body: unknown = await response.json().catch(() => null);
+			if (!response.ok) {
+				throw new Error(
+					isRecord(body) && typeof body.error === "string"
+						? body.error
+						: `could not transcribe ${name}`,
+				);
+			}
+			if (!isRecord(body) || typeof body.text !== "string") throw new Error(`${name} produced no text`);
+			const minutes = typeof body.durationSec === "number" ? Math.round(body.durationSec / 60) : null;
+			const language = typeof body.language === "string" ? body.language : null;
+			const model = typeof body.model === "string" ? body.model : "a speech model";
+			return {
+				id: nextId(),
+				kind: "audio",
+				label: name,
+				text: body.text,
+				note: [minutes !== null ? `${minutes} min` : null, language, `heard by ${model}`]
+					.filter(Boolean)
+					.join(" · "),
+			};
+		}
 
-	/** Persist the built map, then hand the run to the next step. */
+		if (/\.(txt|md)$/.test(lower)) {
+			return { id: nextId(), kind: "text", label: name, text: await file.text(), note: "read as text" };
+		}
+
+		throw new Error(`"${name}" is not a recording, a PDF, or a .txt/.md file.`);
+	}
+
+	async function addFiles(files: File[]) {
+		if (files.length === 0) return;
+		setBusy(true);
+		setProblem(null);
+		for (const file of files) {
+			setStage(`Reading ${file.name}…`);
+			try {
+				const source = await readFile(file);
+				setSources((current) => [...current, source]);
+			} catch (cause) {
+				setProblem(cause instanceof Error ? cause.message : `could not read ${file.name}`);
+			}
+		}
+		setBusy(false);
+		setStage("");
+	}
+
+	function remove(id: string) {
+		setSources((current) => current.filter((source) => source.id !== id));
+	}
+
+	/** Persist the built map under the account, then hand the run to the next step. */
 	async function persist(input: {
 		transcript: string;
 		map: Parameters<typeof createMap>[0]["map"];
@@ -68,7 +160,6 @@ export default function SourceStep(props: { flow: Flow }) {
 		model: string;
 		promptVersion: string;
 	}) {
-		setStage("Saving this map to your account…");
 		const saved = await createMap(input);
 		props.flow.begin({
 			id: saved.id,
@@ -84,32 +175,31 @@ export default function SourceStep(props: { flow: Flow }) {
 	}
 
 	async function build() {
+		const text = material();
+		if (text.length < 40) return;
 		setBusy(true);
 		setProblem(null);
 		props.flow.setError(null);
-		const material = text().trim();
-
 		try {
 			setStage("Reading the material and drafting the map…");
 			const extractResponse = await fetch("/api/extract", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ transcript: material }),
+				body: JSON.stringify({ transcript: text }),
 			});
 			const extractBody: unknown = await extractResponse.json().catch(() => null);
 			if (!extractResponse.ok) {
-				const message =
+				throw new Error(
 					isRecord(extractBody) && typeof extractBody.error === "string"
 						? extractBody.error
-						: `the server answered ${extractResponse.status}`;
-				throw new Error(message);
+						: `the server answered ${extractResponse.status}`,
+				);
 			}
 			if (!isExtractResponse(extractBody)) throw new Error("the map reply was malformed");
 			if (!extractBody.map || !extractBody.kit) {
 				const detail = extractBody.problems.slice(0, 2).join("; ") || "no reason given";
 				throw new Error(`The model could not build a usable map. Try again. (${detail})`);
 			}
-
 			const builtMap = extractBody.map;
 			const builtKit = extractBody.kit;
 
@@ -117,29 +207,22 @@ export default function SourceStep(props: { flow: Flow }) {
 			const itemsResponse = await fetch("/api/items", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify({
-					transcript: material,
-					concepts: builtKit.concepts.map((concept) => concept.label),
-				}),
+				body: JSON.stringify({ transcript: text, concepts: builtKit.concepts.map((c) => c.label) }),
 			});
 			const itemsBody: unknown = await itemsResponse.json().catch(() => null);
 			if (!itemsResponse.ok) {
-				const message =
+				throw new Error(
 					isRecord(itemsBody) && typeof itemsBody.error === "string"
 						? itemsBody.error
-						: `the server answered ${itemsResponse.status}`;
-				throw new Error(message);
+						: `the server answered ${itemsResponse.status}`,
+				);
 			}
 			if (!isRecord(itemsBody) || !Array.isArray(itemsBody.items) || !itemsBody.items.every(isTestItem)) {
-				const detail =
-					isRecord(itemsBody) && Array.isArray(itemsBody.problems)
-						? itemsBody.problems.slice(0, 2).join("; ")
-						: "no reason given";
-				throw new Error(`The model could not write a usable question set. Try again. (${detail})`);
+				throw new Error("The model could not write a usable question set. Try again.");
 			}
 
 			await persist({
-				transcript: material,
+				transcript: text,
 				map: builtMap,
 				kit: builtKit,
 				items: itemsBody.items,
@@ -176,118 +259,149 @@ export default function SourceStep(props: { flow: Flow }) {
 		}
 	}
 
-	async function onFile(file: File) {
-		if (!/\.(txt|md)$/i.test(file.name)) {
-			setProblem(`"${file.name}" is not supported. Use a .txt or .md file, or paste the text.`);
-			return;
-		}
-		setText(await file.text());
-		setFileName(file.name);
-		setProblem(null);
-	}
-
 	return (
 		<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
-			<section class="rounded-xl border border-line bg-surface">
-				<div class="border-b border-line px-5 py-4">
-					<h2 class="font-display text-lg font-semibold text-ink">Paste the material</h2>
-					<p class="mt-1 text-sm leading-relaxed text-muted">
-						A lecture transcript or your own notes. The system builds the reference map, the
-						pieces to rebuild it, and five questions — then you take the pre-test.
-					</p>
-				</div>
-
-				<div class="p-5">
-					<label for="transcript" class="sr-only">
-						Lecture transcript or notes
-					</label>
-					<textarea
-						id="transcript"
-						value={text()}
-						onInput={(event) => setText(event.currentTarget.value)}
-						disabled={busy()}
-						rows={12}
-						placeholder="Paste the lecture transcript or your notes here…"
-						class={cn(
-							"w-full resize-y rounded-lg border border-line bg-bg px-3.5 py-3 text-sm leading-relaxed text-ink outline-none transition-colors",
-							"placeholder:text-muted/70 focus-visible:border-brand focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-brand/30",
-							"disabled:opacity-60",
-							overLimit() && "border-miscon focus-visible:border-miscon",
-						)}
-					/>
-
-					<div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
-						<span class={cn("font-mono tabular-nums", overLimit() && "text-miscon")}>
-							{length().toLocaleString()} / {limit().toLocaleString()} characters
-						</span>
-						<Show when={fileName()}>
-							{(name) => <span class="truncate">Loaded from {name()}</span>}
-						</Show>
-						<Show when={length() > 0 && length() < 40}>
-							<span>A little more text is needed to build a map.</span>
-						</Show>
-					</div>
-
-					<Show when={problem()}>
-						{(message) => (
-							<div
-								role="alert"
-								class="mt-4 rounded-lg border border-miscon/25 bg-miscon-soft px-3.5 py-2.5 text-sm leading-relaxed text-miscon"
-							>
-								{message()}
-							</div>
-						)}
-					</Show>
-
-					<div class="mt-5 flex flex-wrap items-center gap-2">
-						<Button
-							size="lg"
-							disabled={!ready()}
-							onClick={() => void build()}
-							class="rounded-full"
-						>
-							{busy() ? "Building…" : "Build map & questions"}
-						</Button>
-						<Button
-							variant="outline"
-							size="lg"
-							disabled={busy()}
-							onClick={() => {
-								setText(SAMPLE);
-								setFileName(null);
-								setProblem(null);
-							}}
-							class="rounded-full"
-						>
-							Use a sample
-						</Button>
-						<input
-							ref={(element) => (fileInput = element)}
-							type="file"
-							accept=".txt,.md,text/plain,text/markdown"
-							class="sr-only"
-							onChange={(event) => {
-								const file = event.currentTarget.files?.[0];
-								if (file) void onFile(file);
-							}}
-						/>
-						<Button
-							variant="outline"
-							size="lg"
-							disabled={busy()}
-							onClick={() => fileInput?.click()}
-							class="rounded-full"
-						>
-							Upload .txt
-						</Button>
-					</div>
-
-					<Show when={busy() && stage()}>
-						<p class="mt-4 flex items-center gap-2 text-sm text-muted" aria-live="polite">
-							<span class="size-1.5 animate-pulse rounded-full bg-brand" />
-							{stage()}
+			<section class="flex flex-col gap-4">
+				<div class="rounded-xl border border-line bg-surface">
+					<div class="border-b border-line px-5 py-4">
+						<h2 class="font-display text-lg font-semibold text-ink">Add your lecture</h2>
+						<p class="mt-1 text-sm leading-relaxed text-muted">
+							A recording, the slides, or both. We read them, draft a concept map and write five
+							questions — then you take the pre-test.
 						</p>
-					</Show>
+					</div>
+
+					<div class="p-5">
+						{/* The drop zone is the primary affordance, because a file is what people have. */}
+						<div
+							onDragOver={(event) => {
+								event.preventDefault();
+								setDragging(true);
+							}}
+							onDragLeave={() => setDragging(false)}
+							onDrop={(event) => {
+								event.preventDefault();
+								setDragging(false);
+								void addFiles([...(event.dataTransfer?.files ?? [])]);
+							}}
+							class={cn(
+								"flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed px-6 py-10 text-center transition-colors",
+								dragging() ? "border-brand bg-brand-soft/50" : "border-line bg-bg",
+							)}
+						>
+							<span class="flex size-12 items-center justify-center rounded-full bg-brand-soft text-brand-ink">
+								<Upload class="size-5" />
+							</span>
+							<div>
+								<p class="text-sm font-medium text-ink">Drop a recording or a PDF here</p>
+								<p class="mt-1 text-xs text-muted">
+									WAV, MP3, M4A, WebM, Ogg, FLAC · PDF · .txt, .md
+								</p>
+							</div>
+							<div class="flex flex-wrap justify-center gap-2">
+								<Button class="rounded-full" disabled={busy()} onClick={() => fileInput?.click()}>
+									Choose a file
+								</Button>
+								<Button
+									variant="outline"
+									class="rounded-full"
+									disabled={busy()}
+									onClick={() => fileInput?.click()}
+								>
+									<AudioLines class="size-4" />
+									Add a recording
+								</Button>
+							</div>
+							<input
+								ref={(element) => (fileInput = element)}
+								type="file"
+								multiple
+								accept={ACCEPT}
+								class="sr-only"
+								onChange={(event) => {
+									void addFiles([...(event.currentTarget.files ?? [])]);
+									event.currentTarget.value = "";
+								}}
+							/>
+						</div>
+
+						{/* One row per source, with the provenance that read it. */}
+						<Show when={sources().length > 0}>
+							<ul class="mt-4 flex flex-col gap-2">
+								<For each={sources()}>
+									{(source) => (
+										<li class="flex items-start gap-3 rounded-lg border border-line bg-bg px-3.5 py-2.5">
+											<span class="mt-0.5 text-muted">
+												<Show when={source.kind === "audio"} fallback={<FileText class="size-4" />}>
+													<AudioLines class="size-4" />
+												</Show>
+											</span>
+											<div class="min-w-0 flex-1">
+												<p class="truncate text-sm font-medium text-ink">{source.label}</p>
+												<p class="text-xs text-muted">
+													{source.note} · {source.text.trim().length.toLocaleString()} characters
+												</p>
+											</div>
+											<button
+												type="button"
+												aria-label={`Remove ${source.label}`}
+												onClick={() => remove(source.id)}
+												class={cn("rounded-lg p-1.5 text-muted hover:bg-miscon-soft hover:text-miscon", FOCUS_RING)}
+											>
+												<X class="size-4" />
+											</button>
+										</li>
+									)}
+								</For>
+							</ul>
+						</Show>
+
+						{/* Text is a fallback, not the front door. */}
+						<details class="mt-4 rounded-lg border border-line bg-bg px-3.5 py-2.5">
+							<summary class="cursor-pointer text-sm font-medium text-muted hover:text-ink">
+								Or paste text instead
+							</summary>
+							<label for="transcript" class="sr-only">
+								Lecture transcript or notes
+							</label>
+							<textarea
+								id="transcript"
+								value={pasted()}
+								onInput={(event) => setPasted(event.currentTarget.value)}
+								disabled={busy()}
+								rows={8}
+								placeholder="Paste a transcript or your notes…"
+								class="mt-2.5 w-full resize-y rounded-lg border border-line bg-surface px-3.5 py-3 text-sm leading-relaxed text-ink outline-none placeholder:text-muted/70 focus-visible:border-brand focus-visible:outline-2 focus-visible:outline-brand/30"
+							/>
+						</details>
+
+						<p class="mt-3 text-xs text-muted">
+							{length().toLocaleString()} characters ready
+							<Show when={length() > 0 && length() < 40}> · a little more is needed to build a map</Show>
+						</p>
+
+						<Show when={problem()}>
+							{(message) => (
+								<div
+									role="alert"
+									class="mt-3 rounded-lg border border-miscon/25 bg-miscon-soft px-3.5 py-2.5 text-sm leading-relaxed text-miscon"
+								>
+									{message()}
+								</div>
+							)}
+						</Show>
+
+						<div class="mt-4 flex flex-wrap items-center gap-2">
+							<Button size="lg" class="rounded-full" disabled={!ready()} onClick={() => void build()}>
+								{busy() ? "Building…" : "Build map & questions"}
+							</Button>
+							<Show when={busy() && stage()}>
+								<p class="text-sm text-muted" aria-live="polite">
+									{stage()}
+								</p>
+							</Show>
+						</div>
+					</div>
 				</div>
 			</section>
 
@@ -295,37 +409,30 @@ export default function SourceStep(props: { flow: Flow }) {
 				<section class="rounded-xl border border-line bg-surface p-5">
 					<h3 class="font-display text-sm font-semibold text-ink">No API key?</h3>
 					<p class="mt-1.5 text-sm leading-relaxed text-muted">
-						The offline demo runs the whole flow on a stored extraction and questions written
-						by the team. Every number it shows is real; none of it came from a model today.
+						The offline demo runs the whole flow on a stored extraction and questions written by the
+						team. Every number it shows is real; none of it came from a model today.
 					</p>
 					<div class="mt-3 flex flex-col gap-2">
-						<Button
-							variant="outline"
-							disabled={busy()}
-							onClick={() => void offline(demo)}
-							class="w-full rounded-full"
-						>
+						<Button variant="outline" disabled={busy()} onClick={() => void offline(demo)} class="w-full rounded-full">
 							Inheritance demo
 						</Button>
-						<Button
-							variant="outline"
-							disabled={busy()}
-							onClick={() => void offline(bigO)}
-							class="w-full rounded-full"
-						>
+						<Button variant="outline" disabled={busy()} onClick={() => void offline(bigO)} class="w-full rounded-full">
 							Big O course demo
 						</Button>
 					</div>
 				</section>
 
 				<section class="rounded-xl border border-line bg-bg p-5">
-					<h3 class="text-sm font-semibold text-ink">What is supported</h3>
+					<h3 class="text-sm font-semibold text-ink">What is read, and how</h3>
 					<ul class="mt-2 flex flex-col gap-1.5 text-sm text-muted">
 						<li class="flex gap-2">
-							<span class="text-mastery">✓</span> Pasted text, .txt, .md
+							<span class="text-mastery">✓</span> A PDF page with a text layer, read from the layer
 						</li>
 						<li class="flex gap-2">
-							<span class="text-miscon">✕</span> Audio recording, PDF — not yet
+							<span class="text-mastery">✓</span> A scanned page, read by a vision model — and labelled
+						</li>
+						<li class="flex gap-2">
+							<span class="text-mastery">✓</span> A recording, transcribed by a speech model
 						</li>
 					</ul>
 					<p class="mt-3 text-xs leading-relaxed text-muted">
