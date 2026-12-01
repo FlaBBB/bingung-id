@@ -1,4 +1,5 @@
 import AudioLines from "lucide-solid/icons/audio-lines";
+import TopicGate, { type GateAnalysis } from "./TopicGate";
 import FileText from "lucide-solid/icons/file-text";
 import Upload from "lucide-solid/icons/upload";
 import X from "lucide-solid/icons/x";
@@ -44,6 +45,9 @@ export default function SourceStep(props: { flow: Flow }) {
 	const [sources, setSources] = createSignal<Source[]>([]);
 	const [pasted, setPasted] = createSignal(untrack(() => props.flow.transcript()));
 	const [busy, setBusy] = createSignal(false);
+	const [gate, setGate] = createSignal<GateAnalysis | null>(null);
+	const [focus, setFocus] = createSignal<string[]>([]);
+	const [skipGate, setSkipGate] = createSignal(false);
 	const [stage, setStage] = createSignal("");
 	const [problem, setProblem] = createSignal<string | null>(null);
 	const [dragging, setDragging] = createSignal(false);
@@ -201,7 +205,7 @@ export default function SourceStep(props: { flow: Flow }) {
 		});
 	}
 
-	async function build() {
+	async function build(titles?: string[]) {
 		const text = material();
 		if (text.length < 40) return;
 		setBusy(true);
@@ -221,7 +225,31 @@ export default function SourceStep(props: { flow: Flow }) {
 		];
 		const requestBody = attached.length > 0 ? { sources: attached } : { transcript: text };
 
+		const chosen = titles ?? focus();
 		try {
+			// Ask before spending a build: is this one subject, or several?
+			if (!chosen.length && !skipGate() && !gate() && attached.length > 1) {
+				setStage("Checking what this material covers…");
+				const gateResponse = await fetch("/api/topics", {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ ...requestBody, ...(chosen.length > 0 ? { topicTitles: chosen } : {}) }),
+				});
+				const gateBody: unknown = await gateResponse.json().catch(() => null);
+				setStage("");
+				if (
+					gateResponse.ok &&
+					isRecord(gateBody) &&
+					gateBody.mixed === true &&
+					Array.isArray(gateBody.topics) &&
+					isRecord(gateBody.recommendation)
+				) {
+					setGate(gateBody as unknown as GateAnalysis);
+					setBusy(false);
+					return;
+				}
+			}
+
 			// Persist what was read before the build. Reading is the expensive half, so a failed or
 			// abandoned build must not cost the upload again.
 			let stored = materialId();
@@ -232,54 +260,38 @@ export default function SourceStep(props: { flow: Flow }) {
 				setMaterialId(saved.id);
 			}
 
-			setStage("Reading the material and drafting the map…");
-			const extractResponse = await fetch("/api/extract", {
+			setStage("Reading the material, drafting the map and the questions…");
+			const buildResponse = await fetch("/api/build", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify(requestBody),
+				body: JSON.stringify({ ...requestBody, ...(chosen.length > 0 ? { topicTitles: chosen } : {}) }),
 			});
-			const extractBody: unknown = await extractResponse.json().catch(() => null);
-			if (!extractResponse.ok) {
+			const buildBody: unknown = await buildResponse.json().catch(() => null);
+			if (!buildResponse.ok) {
 				throw new Error(
-					isRecord(extractBody) && typeof extractBody.error === "string"
-						? extractBody.error
-						: `the server answered ${extractResponse.status}`,
+					isRecord(buildBody) && typeof buildBody.error === "string"
+						? buildBody.error
+						: `the server answered ${buildResponse.status}`,
 				);
 			}
-			if (!isExtractResponse(extractBody)) throw new Error("the map reply was malformed");
-			if (!extractBody.map || !extractBody.kit) {
-				const detail = extractBody.problems.slice(0, 2).join("; ") || "no reason given";
+			if (!isExtractResponse(buildBody)) throw new Error("the build reply was malformed");
+			if (!buildBody.map || !buildBody.kit) {
+				const detail = buildBody.problems.slice(0, 2).join("; ") || "no reason given";
 				throw new Error(`The model could not build a usable map. Try again. (${detail})`);
 			}
-			const builtMap = extractBody.map;
-			const builtKit = extractBody.kit;
-
-			setStage("Writing the five diagnostic questions…");
-			const itemsResponse = await fetch("/api/items", {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ ...requestBody, concepts: builtKit.concepts.map((c) => c.label) }),
-			});
-			const itemsBody: unknown = await itemsResponse.json().catch(() => null);
-			if (!itemsResponse.ok) {
-				throw new Error(
-					isRecord(itemsBody) && typeof itemsBody.error === "string"
-						? itemsBody.error
-						: `the server answered ${itemsResponse.status}`,
-				);
-			}
-			if (!isRecord(itemsBody) || !Array.isArray(itemsBody.items) || !itemsBody.items.every(isTestItem)) {
+			const builtItems = (buildBody as unknown as { items?: unknown }).items;
+			if (!Array.isArray(builtItems) || !builtItems.every(isTestItem)) {
 				throw new Error("The model could not write a usable question set. Try again.");
 			}
 
 			await persist({
 				transcript: text,
-				map: builtMap,
-				kit: builtKit,
-				items: itemsBody.items,
-				draft: extractBody.draft ?? null,
-				model: extractBody.model,
-				promptVersion: extractBody.promptVersion,
+				map: buildBody.map,
+				kit: buildBody.kit,
+				items: builtItems,
+				draft: buildBody.draft ?? null,
+				model: buildBody.model,
+				promptVersion: buildBody.promptVersion,
 				materialId: stored ?? undefined,
 			});
 		} catch (cause) {
@@ -449,8 +461,29 @@ export default function SourceStep(props: { flow: Flow }) {
 							)}
 						</Show>
 
+						<Show when={gate()}>
+							{(analysis) => (
+								<div class="mt-4">
+									<TopicGate
+										analysis={analysis()}
+										busy={busy()}
+										onCancel={() => {
+											setSkipGate(true);
+											setGate(null);
+											void build();
+										}}
+										onConfirm={(titles) => {
+											setFocus(titles);
+											setGate(null);
+											void build(titles);
+										}}
+									/>
+								</div>
+							)}
+						</Show>
+
 						<div class="mt-4 flex flex-wrap items-center gap-2">
-							<Button size="lg" class="rounded-full" disabled={!ready()} onClick={() => void build()}>
+							<Button size="lg" class="rounded-full" disabled={!ready() || gate() !== null} onClick={() => void build()}>
 								{busy() ? "Building…" : "Build map & questions"}
 							</Button>
 							<Show when={busy() && stage()}>

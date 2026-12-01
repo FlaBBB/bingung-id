@@ -1,6 +1,6 @@
 import { DraftReplyError, type Drafter } from "@/lib/draft.ts";
 import { buildItemPrompt, ITEM_BATCH, ITEM_COUNT, ITEMS_PROMPT_VERSION, parseItems } from "@/lib/items.ts";
-import { buildConceptPrompt, buildRelationPrompt } from "@/lib/prompt.ts";
+import { type BuildFocus, buildConceptPrompt, buildRelationPrompt } from "@/lib/prompt.ts";
 import type { DraftConcept, DraftItems, DraftProposition, TestItem } from "@/lib/types.ts";
 
 /**
@@ -286,12 +286,12 @@ async function chatJson(
  * attempt. When only the relations were rejected, the previous concept stage is reused
  * so the repair changes what was wrong instead of redrawing the whole map.
  */
-export function llmDrafter(transcript: string, cfg: LlmConfig, budget: LlmBudget): Drafter {
+export function llmDrafter(transcript: string, cfg: LlmConfig, budget: LlmBudget, focus?: BuildFocus): Drafter {
 	let stage: ConceptStage | null = null;
 	return async (feedback) => {
 		if (!stage || feedback.concepts.length > 0) {
 			const conceptRaw = await askStage("concepts", () =>
-				chatJson(cfg, buildConceptPrompt(transcript, feedback.concepts), {
+				chatJson(cfg, buildConceptPrompt(transcript, feedback.concepts, focus), {
 					maxTokens: 1200,
 					temperature: 0,
 					signal: callSignal(budget),
@@ -303,7 +303,7 @@ export function llmDrafter(transcript: string, cfg: LlmConfig, budget: LlmBudget
 		const current = stage;
 
 		const relationRaw = await askStage("relations", () =>
-			chatJson(cfg, buildRelationPrompt(transcript, current, feedback.relations), {
+			chatJson(cfg, buildRelationPrompt(transcript, current, feedback.relations, focus), {
 				maxTokens: 3000,
 				temperature: 0,
 				signal: callSignal(budget),

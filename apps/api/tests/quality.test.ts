@@ -136,3 +136,24 @@ describe("link wording (concept-map notes §3)", () => {
 		expect(feedback.concepts).toEqual([]);
 	});
 });
+
+describe("one relation, one label (B8)", () => {
+	test("two children of one concept may not use two members of the same synonym group", () => {
+		const draft = {
+			concepts: [
+				{ key: "c1", label: "struktur data" },
+				{ key: "c2", label: "stack" },
+				{ key: "c3", label: "queue" },
+				{ key: "c4", label: "array" },
+				{ key: "c5", label: "linked list" },
+				{ key: "c6", label: "tree" },
+			],
+			propositions: [
+				{ concept: "c2", link: "jenis dari", to: "c1", evidence: "stack adalah jenis dari struktur data" },
+				{ concept: "c3", link: "bagian dari", to: "c1", evidence: "queue adalah bagian dari struktur data" },
+			],
+		};
+		const problems = qualityProblems(draft as never, null);
+		expect(problems.some((problem) => problem.includes("same relation"))).toBe(true);
+	});
+});

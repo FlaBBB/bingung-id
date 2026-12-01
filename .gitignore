@@ -49,3 +49,7 @@ eval-results/
 # Build traces and reports written at runtime (never committed)
 .traces/
 .reports/
+
+# Benchmark output (bun run bench) and local browser/API scratch
+.bench/
+.scratch/

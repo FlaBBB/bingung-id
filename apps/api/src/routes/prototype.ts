@@ -12,10 +12,13 @@ import {
 	validateItems,
 } from "@/lib/items.ts";
 import { draftWithRepair } from "@/lib/draft.ts";
-import { type GroundingMaterial, buildKit, draftToMap, normaliseForGrounding } from "@/lib/kit.ts";
+import { analyseMaterial } from "@/lib/gate.ts";
+import { type GroundingMaterial, type Kit, buildKit, draftToMap, normaliseForGrounding } from "@/lib/kit.ts";
 import { MIN_TRANSCRIPT } from "@/lib/limits.ts";
-import { extractItems, llmConfigFromEnv, llmDrafter } from "@/lib/llm.ts";
-import { PROMPT_VERSION } from "@/lib/prompt.ts";
+import { type LlmConfig, extractItems, llmConfigFromEnv, llmDrafter } from "@/lib/llm.ts";
+import { PROMPT_VERSION, TOPIC_PROMPT_VERSION } from "@/lib/prompt.ts";
+import { chatBinding } from "@/providers/registry.ts";
+import { ProviderError } from "@/providers/contract.ts";
 import { consumeLlmQuota, quotaMessage } from "@/lib/quota.ts";
 import {
 	findSession,
@@ -34,7 +37,7 @@ import {
 	type SourceProblem,
 	type WorkingSet,
 } from "@/lib/sources.ts";
-import type { ConceptMap, TestItem } from "@/lib/types.ts";
+import type { ConceptMap, DraftMap, TestItem } from "@/lib/types.ts";
 import { authPlugin } from "@/routes/auth-plugin.ts";
 
 /**
@@ -128,6 +131,8 @@ function groundingFor(material: Material): string | GroundingMaterial {
 
 const materialBody = t.Object({
 	transcript: t.Optional(t.String()),
+	/** Topics the learner kept at the gate; only `/api/extract` reads it. */
+	topicTitles: t.Optional(t.Array(t.String())),
 	sources: t.Optional(
 		t.Array(t.Object({ kind: t.String(), label: t.Optional(t.String()), text: t.String() })),
 	),
@@ -161,6 +166,49 @@ function llmFailure(error: unknown): { status: number; message: string } {
 	};
 }
 
+
+type MapRun = {
+	draft: DraftMap | null;
+	map: ConceptMap | null;
+	kit: Kit | null;
+	dropped: number;
+	attempts: number;
+	problems: string[];
+	durationMs: number;
+};
+
+/**
+ * Drafts the map for one request. Shared by `/api/extract` (map only) and `/api/build`
+ * (map and questions), so the two can never drift in how they size, focus or ground a build.
+ */
+async function runMap(args: { material: Material; cfg: LlmConfig; focus?: string[] }): Promise<MapRun> {
+	const text = joinedText(args.material.working.sources);
+	const focused = args.focus !== undefined && args.focus.length > 0;
+	const started = Date.now();
+	const result = await draftWithRepair(
+		text,
+		llmDrafter(
+			text,
+			args.cfg,
+			{ callTimeoutMs: LLM_CALL_TIMEOUT_MS, deadline: AbortSignal.timeout(LLM_TOTAL_TIMEOUT_MS) },
+			focused ? { topics: args.focus! } : undefined,
+		),
+		groundingFor(args.material),
+		focused ? { minConcepts: 5, maxConcepts: 12 } : undefined,
+	);
+	const draft = result.draft;
+	const map = draft && draft.concepts.length >= 2 && draft.propositions.length >= 1 ? draftToMap(draft) : null;
+	return {
+		draft,
+		map,
+		kit: map ? buildKit(map) : null,
+		dropped: result.dropped.length,
+		attempts: result.attempts,
+		problems: result.problems,
+		durationMs: Date.now() - started,
+	};
+}
+
 export const prototypeRoutes = new Elysia({ name: "prototype" })
 	.use(authPlugin)
 	// Liveness probe for the container healthcheck; the web app reads `limits` from it.
@@ -189,8 +237,6 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 				set.status = material.status;
 				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
 			}
-			const text = joinedText(material.working.sources);
-
 			const cfg = llmConfigFromEnv();
 			if (!cfg) {
 				set.status = 503;
@@ -203,35 +249,146 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 			}
 
 			try {
-				const started = Date.now();
-				const result = await draftWithRepair(
-					text,
-					llmDrafter(text, cfg, {
-						callTimeoutMs: LLM_CALL_TIMEOUT_MS,
-						deadline: AbortSignal.timeout(LLM_TOTAL_TIMEOUT_MS),
-					}),
-					groundingFor(material),
-				);
-				const problems = result.problems;
-				const draft = result.draft;
-				const map = draft && draft.concepts.length >= 2 && draft.propositions.length >= 1 ? draftToMap(draft) : null;
-				const kit = map ? buildKit(map) : null;
-
-				// The issued map is the reference `/api/diagnose` scores against, so an edited
-				// goal map in the browser cannot lower or raise the learner's score.
-				const sessionId = map && kit ? await issueSession(user.id, "map", mapFingerprint(map), { map, kit }) : null;
+				const built = await runMap({ material, cfg, focus: body.topicTitles });
+				const sessionId =
+					built.map && built.kit
+						? await issueSession(user.id, "map", mapFingerprint(built.map), { map: built.map, kit: built.kit })
+						: null;
 
 				return {
-					draft,
-					dropped: result.dropped.length,
-					attempts: result.attempts,
-					map,
-					kit,
-					problems,
+					...built,
 					model: cfg.model,
 					promptVersion: PROMPT_VERSION,
-					durationMs: Date.now() - started,
 					sessionId,
+					material: materialReply(material),
+				};
+			} catch (error) {
+				const failure = llmFailure(error);
+				set.status = failure.status;
+				return { error: failure.message };
+			}
+		},
+		{ auth: true, body: materialBody },
+	)
+
+
+	/**
+	 * POST /api/topics
+	 * Material -> did the learner attach one subject or several?
+	 *
+	 * Runs before an expensive build and never blocks one: a reply that cannot be read falls back
+	 * to "one subject", so a bad gate answer costs nothing but the question. Only a provider
+	 * failure (bad key, outage) is reported, because that would stop the build anyway.
+	 */
+	.post(
+		"/api/topics",
+		async ({ body, set, user }) => {
+			const material = materialFor(body);
+			if (!("working" in material)) {
+				set.status = material.status;
+				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
+			}
+			const binding = chatBinding();
+			if (binding instanceof ProviderError) {
+				console.error(`[topics] chat is not configured: ${binding.detail ?? binding.message}`);
+				set.status = 503;
+				return { error: AI_UNAVAILABLE };
+			}
+			const gate = await quotaGate(user.id);
+			if (gate) {
+				set.status = gate.status;
+				return { error: gate.error };
+			}
+			try {
+				const analysis = await analyseMaterial({ sources: material.working.sources, binding });
+				return {
+					...analysis,
+					model: binding.config.model,
+					provider: binding.provider,
+					promptVersion: TOPIC_PROMPT_VERSION,
+					material: materialReply(material),
+				};
+			} catch (error) {
+				const failure = llmFailure(error);
+				set.status = failure.status;
+				return { error: failure.message };
+			}
+		},
+		{ auth: true, body: materialBody },
+	)
+
+
+	/**
+	 * POST /api/build
+	 * Material -> the map and its five question pairs, in one request.
+	 *
+	 * The two halves used to be two round trips, so a learner waited twice for what is one
+	 * action. `/api/extract` and `/api/items` stay: the eval scores a map alone, and
+	 * regenerating only the questions must not pay for another build.
+	 */
+	.post(
+		"/api/build",
+		async ({ body, set, user }) => {
+			const material = materialFor(body);
+			if (!("working" in material)) {
+				set.status = material.status;
+				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
+			}
+			const cfg = llmConfigFromEnv();
+			if (!cfg) {
+				set.status = 503;
+				return { error: AI_UNAVAILABLE };
+			}
+			const gate = await quotaGate(user.id);
+			if (gate) {
+				set.status = gate.status;
+				return { error: gate.error };
+			}
+			try {
+				const started = Date.now();
+				const built = await runMap({ material, cfg, focus: body.topicTitles });
+				const sessionId =
+					built.map && built.kit
+						? await issueSession(user.id, "map", mapFingerprint(built.map), { map: built.map, kit: built.kit })
+						: null;
+
+				// No map means nothing to ask questions about: report the build failure alone rather
+				// than billing a second call for items the learner cannot use.
+				if (!built.map) {
+					return {
+						...built,
+						items: null,
+						itemsProblems: [],
+						disclaimer: ITEMS_DISCLAIMER,
+						model: cfg.model,
+						promptVersion: PROMPT_VERSION,
+						sessionId,
+						totalDurationMs: Date.now() - started,
+						material: materialReply(material),
+					};
+				}
+
+				const text = joinedText(material.working.sources);
+				const concepts = built.draft?.concepts.map((concept) => concept.label) ?? [];
+				const items = await extractItems(text, concepts, cfg, {
+					callTimeoutMs: LLM_CALL_TIMEOUT_MS,
+					deadline: AbortSignal.timeout(LLM_TOTAL_TIMEOUT_MS),
+				});
+				const problems = validateItems(items.draft);
+				const itemsSessionId =
+					problems.length === 0 ? await issueSession(user.id, "items", itemsFingerprint(items.draft.items), items.draft.items) : null;
+
+				return {
+					...built,
+					items: problems.length === 0 ? items.draft.items : null,
+					itemsProblems: problems,
+					itemsPromptVersion: items.promptVersion,
+					disclaimer: ITEMS_DISCLAIMER,
+					model: cfg.model,
+					promptVersion: PROMPT_VERSION,
+					sessionId,
+					itemsSessionId,
+					totalDurationMs: Date.now() - started,
 					material: materialReply(material),
 				};
 			} catch (error) {
