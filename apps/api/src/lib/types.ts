@@ -24,7 +24,22 @@ export type Proposition = {
 	text: string;
 };
 
-export type DraftConcept = { key: string; label: string };
+/**
+ * How a concept label got onto the board. `corrected` means a model proposed a canonical form
+ * (a name fixed against outside sources) and the guard accepted it with high confidence; the
+ * original spelling is kept beside it so the UI never presents a rewrite as a quote.
+ */
+export type Provenance = "source" | "corrected" | "unresolved";
+
+export type DraftConcept = {
+	key: string;
+	label: string;
+	provenance?: Provenance;
+	/** The label as it was stated, kept when `provenance` is `corrected`. */
+	asWritten?: string;
+	/** Why the label was kept or rewritten, in one line the UI can show. */
+	note?: string;
+};
 export type DraftProposition = {
 	concept: string;
 	link: string;
