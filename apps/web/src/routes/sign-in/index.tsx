@@ -34,7 +34,7 @@ export default function SignIn() {
 			setError(messageFor(result.error));
 			return;
 		}
-		navigate("/dashboard", { replace: true });
+		navigate("/maps", { replace: true });
 	}
 
 	return (

@@ -29,6 +29,30 @@
   --color-notyet-soft: #e8f1fd;
 }
 
+/*
+ * Tokens the ported board canvas uses. They are the prototype's *names* with this product's
+ * *values*, so the canvas keeps its behaviour and loses its crimson theme: selection is brand
+ * purple, and the diagnosis palette is the account palette (mastery green / miscon red).
+ * Nothing here reuses `--color-muted`, which on the landing surface means body text.
+ */
+@theme {
+  --color-card: #ffffff;
+  --color-border: #e7e5de;
+  --color-background: #fafaf7;
+  --color-foreground: #14131a;
+  --color-muted-foreground: #5e5c6b;
+  --color-primary: #6c4dff;
+  --color-primary-foreground: #ffffff;
+  --color-accent: #f1edff;
+  --color-destructive: #e5484d;
+  --color-warning: #c27c00;
+  --color-ring: #6c4dff;
+  --color-edge-correct: #12a150;
+  --color-edge-excessive: #e5484d;
+  --color-edge-complete: #3a3944;
+  --color-edge-neutral: #b6b3c0;
+}
+
 html {
   color-scheme: light;
   scroll-behavior: smooth;

@@ -1,0 +1,2 @@
+{"ts":"2026-12-01T01:51:21.376Z","buildId":"tmx41ji1l","kind":"tool.call","tool":"transcribe:openai-compatible","args":{"bytes":632530,"mimeType":"audio/x-wav","language":"auto"}}
+{"ts":"2026-12-01T01:51:22.526Z","buildId":"tmx41ji1l","kind":"tool.result","tool":"transcribe:openai-compatible","ms":1150,"ok":true,"summary":"178 chars, 14 s audio"}

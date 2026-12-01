@@ -6,6 +6,9 @@ import { authClient } from "~/lib/auth-client";
 import Classes from "~/routes/classes";
 import Dashboard from "~/routes/dashboard";
 import ForgotPassword from "~/routes/forgot-password";
+import ConceptMaps from "~/routes/maps";
+import SavedMap from "~/routes/maps/[id]";
+import NewMap from "~/routes/maps/new";
 import ResetPassword from "~/routes/reset-password";
 import Settings from "~/routes/settings";
 import SignIn from "~/routes/sign-in";
@@ -32,7 +35,7 @@ function SessionLoading() {
 	);
 }
 
-function Guarded(props: { children: JSX.Element }) {
+function Guarded(props: { children?: JSX.Element }) {
 	const session = authClient.useSession();
 	return (
 		<Show when={!session().isPending} fallback={<SessionLoading />}>
@@ -77,6 +80,16 @@ export default function App() {
 			</Route>
 			<Route path="/classes" component={DashboardLayout}>
 				<Route component={Classes} />
+			</Route>
+			<Route path="/maps" component={DashboardLayout}>
+				<Route component={ConceptMaps} />
+			</Route>
+			{/* A run owns the whole viewport: its own stepper replaces the dashboard rail. */}
+			<Route path="/maps/new" component={Guarded}>
+				<Route component={NewMap} />
+			</Route>
+			<Route path="/maps/:id" component={Guarded}>
+				<Route component={SavedMap} />
 			</Route>
 			<Route path="*" component={NotFound} />
 		</Router>

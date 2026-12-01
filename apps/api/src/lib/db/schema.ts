@@ -167,6 +167,52 @@ export const lessonSession = sqliteTable(
 );
 
 /**
+ * A concept map a signed-in learner owns: the material it came from, the map and kit the
+ * server issued, the item set, and the numbers the learner reached.
+ *
+ * This is the account-facing record (`/maps`), as distinct from `lesson_run`, which is the
+ * dashboard's *summarised* finished run. One map row is created when the map is built and
+ * updated as the learner moves through pre-test, board and post-test, so an interrupted run
+ * is still there on the next visit — the reason the flow lives on the server at all.
+ *
+ * `payload` is the JSON body (`{ map, kit, items, draft, attempts, diagnosis, … }`); the
+ * columns beside it denormalise only what the list screen shows, so listing never parses it.
+ * `status` is `active` while a run is in progress and `completed` once the post-test is in.
+ */
+export const conceptMap = sqliteTable(
+	"concept_map",
+	{
+		id: text("id").primaryKey(),
+		userId: text("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		title: text("title").notNull(),
+		/** The transcript/notes the map was built from, kept so a reopened map can be audited. */
+		source: text("source").notNull(),
+		payload: text("payload").notNull(),
+		status: text("status").notNull().default("active"),
+		preCorrect: integer("pre_correct").notNull().default(0),
+		preTotal: integer("pre_total").notNull().default(0),
+		postCorrect: integer("post_correct").notNull().default(0),
+		postTotal: integer("post_total").notNull().default(0),
+		mastery: integer("mastery").notNull().default(0),
+		lucky: integer("lucky").notNull().default(0),
+		misconception: integer("misconception").notNull().default(0),
+		unknown: integer("unknown").notNull().default(0),
+		mapAttempts: integer("map_attempts").notNull().default(0),
+		/** Latest diagnosis score, 0..1. Null until the learner submits a board. */
+		mapScore: real("map_score"),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+		completedAt: integer("completed_at", { mode: "timestamp_ms" }),
+	},
+	(table) => [index("concept_map_user_created_idx").on(table.userId, table.createdAt)],
+);
+
+export type ConceptMapRow = typeof conceptMap.$inferSelect;
+export type ConceptMapInsert = typeof conceptMap.$inferInsert;
+
+/**
  * A class is a lecturer's group and a join code. There is deliberately no approved goal map
  * and no "open session" yet (docs/scope-l2.md K4/K5 are still 🔴): the only thing this buys
  * is an anonymous aggregate over the runs members finish *after* joining.
