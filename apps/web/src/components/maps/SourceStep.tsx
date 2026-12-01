@@ -260,54 +260,38 @@ export default function SourceStep(props: { flow: Flow }) {
 				setMaterialId(saved.id);
 			}
 
-			setStage("Reading the material and drafting the map…");
-			const extractResponse = await fetch("/api/extract", {
+			setStage("Reading the material, drafting the map and the questions…");
+			const buildResponse = await fetch("/api/build", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify({ ...requestBody, ...(chosen.length > 0 ? { topicTitles: chosen } : {}) }),
 			});
-			const extractBody: unknown = await extractResponse.json().catch(() => null);
-			if (!extractResponse.ok) {
+			const buildBody: unknown = await buildResponse.json().catch(() => null);
+			if (!buildResponse.ok) {
 				throw new Error(
-					isRecord(extractBody) && typeof extractBody.error === "string"
-						? extractBody.error
-						: `the server answered ${extractResponse.status}`,
+					isRecord(buildBody) && typeof buildBody.error === "string"
+						? buildBody.error
+						: `the server answered ${buildResponse.status}`,
 				);
 			}
-			if (!isExtractResponse(extractBody)) throw new Error("the map reply was malformed");
-			if (!extractBody.map || !extractBody.kit) {
-				const detail = extractBody.problems.slice(0, 2).join("; ") || "no reason given";
+			if (!isExtractResponse(buildBody)) throw new Error("the build reply was malformed");
+			if (!buildBody.map || !buildBody.kit) {
+				const detail = buildBody.problems.slice(0, 2).join("; ") || "no reason given";
 				throw new Error(`The model could not build a usable map. Try again. (${detail})`);
 			}
-			const builtMap = extractBody.map;
-			const builtKit = extractBody.kit;
-
-			setStage("Writing the five diagnostic questions…");
-			const itemsResponse = await fetch("/api/items", {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ ...requestBody, concepts: builtKit.concepts.map((c) => c.label) }),
-			});
-			const itemsBody: unknown = await itemsResponse.json().catch(() => null);
-			if (!itemsResponse.ok) {
-				throw new Error(
-					isRecord(itemsBody) && typeof itemsBody.error === "string"
-						? itemsBody.error
-						: `the server answered ${itemsResponse.status}`,
-				);
-			}
-			if (!isRecord(itemsBody) || !Array.isArray(itemsBody.items) || !itemsBody.items.every(isTestItem)) {
+			const builtItems = (buildBody as unknown as { items?: unknown }).items;
+			if (!Array.isArray(builtItems) || !builtItems.every(isTestItem)) {
 				throw new Error("The model could not write a usable question set. Try again.");
 			}
 
 			await persist({
 				transcript: text,
-				map: builtMap,
-				kit: builtKit,
-				items: itemsBody.items,
-				draft: extractBody.draft ?? null,
-				model: extractBody.model,
-				promptVersion: extractBody.promptVersion,
+				map: buildBody.map,
+				kit: buildBody.kit,
+				items: builtItems,
+				draft: buildBody.draft ?? null,
+				model: buildBody.model,
+				promptVersion: buildBody.promptVersion,
 				materialId: stored ?? undefined,
 			});
 		} catch (cause) {
