@@ -148,11 +148,19 @@ export function analyseTopics(reply: TopicReply, sources: Source[], model: strin
 	// What to keep: the model's main set when it named one, else everything except the far side of
 	// the separating pair. Never empty: a gate that recommends nothing is worse than no gate.
 	const outlier = separation ? (topics[separation.b - 1]!.weight <= topics[separation.a - 1]!.weight ? separation.b : separation.a) : null;
-	const keepIds = mixed
-		? reply.main.length > 0
+	const modelKeep =
+		reply.main.length > 0
 			? reply.main.map((index) => `t${index}`)
-			: topics.filter((_, index) => index + 1 !== outlier).map((topic) => topic.id)
-		: topics.map((topic) => topic.id);
+			: topics.filter((_, index) => index + 1 !== outlier).map((topic) => topic.id);
+	// The model sometimes names both sides of a pair it just called unrelated as the "main" group.
+	// Recommending both would ask the learner to map exactly what the gate says does not belong
+	// together, so keep the heavier side and say why in the recommendation's own words.
+	const bothSides =
+		separation !== undefined &&
+		modelKeep.includes(`t${separation.a}`) &&
+		modelKeep.includes(`t${separation.b}`);
+	const narrowed = mixed && bothSides && modelKeep.length > 1 && outlier !== null;
+	const keepIds = mixed ? (narrowed ? modelKeep.filter((id) => id !== `t${outlier}`) : modelKeep) : topics.map((topic) => topic.id);
 
 	const kept = keepIds.filter((id) => topics.some((topic) => topic.id === id));
 	const recommended = kept.length > 0 ? kept : [topics[0]!.id];
@@ -179,8 +187,10 @@ export function analyseTopics(reply: TopicReply, sources: Source[], model: strin
 			: null,
 		recommendation: {
 			topicIds: recommended,
-			label: reply.label || (recommended.map((id) => topics.find((t) => t.id === id)?.title).filter(Boolean).join(" and ") || "the main subject"),
-			reason: reply.reason || "The largest coherent part of the material.",
+			label: narrowed
+				? recommended.map((id) => topics.find((t) => t.id === id)?.title).filter(Boolean).join(" and ")
+				: reply.label || (recommended.map((id) => topics.find((t) => t.id === id)?.title).filter(Boolean).join(" and ") || "the main subject"),
+			reason: narrowed && separation ? separation.why : reply.reason || "The largest coherent part of the material.",
 		},
 		model,
 		provider,
