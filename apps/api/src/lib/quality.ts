@@ -167,6 +167,13 @@ export type QualityReport = {
 
 export const LIMITS = {
 	maxDegree: 4,
+	/**
+	 * Out-edges are allowed one more than in-edges: a category that enumerates four kinds and also
+	 * states what it measures legitimately opens five or six, and the user's reference Big O map does
+	 * exactly that (mengukur + four "jenis dari"). Measured: the spine fix tripped the old limit of 4
+	 * on a map a lecturer would call correct.
+	 */
+	maxOutDegree: 6,
 	maxHubRatio: 0.35,
 	minLevels: 3,
 	minConcepts: 6,
@@ -304,8 +311,8 @@ export function checkQuality(draft: DraftMap, transcript: string | null, bounds?
 	} else if (P > 0 && maxIn / P > LIMITS.maxHubRatio && P >= 6) {
 		hard.push(`proposition hub: "${nameOf(hubKey!)}" receives ${maxIn} of ${P} propositions; spread the relations out`);
 	}
-	if (maxOut > LIMITS.maxDegree) {
-		hard.push(`proposition fan-out: "${nameOf(fanKey!)}" starts ${maxOut} propositions (max ${LIMITS.maxDegree}); group them under an intermediate concept`);
+	if (maxOut > LIMITS.maxOutDegree) {
+		hard.push(`proposition fan-out: "${nameOf(fanKey!)}" starts ${maxOut} propositions (max ${LIMITS.maxOutDegree}); group them under an intermediate concept`);
 	}
 
 	const component = new Map<string, number>();

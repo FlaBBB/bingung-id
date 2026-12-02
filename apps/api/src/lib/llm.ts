@@ -80,7 +80,8 @@ async function traced(
 		const reply = await chatJson(cfg, prompt, {
 			maxTokens,
 			temperature: 0,
-			signal: callSignal(budget),
+			timeoutMs: budget.callTimeoutMs,
+			deadline: budget.deadline,
 			effort: cfg.jsonEffort,
 			onMeta: (meta) => {
 				if (meta.finishReason !== "length") return;
@@ -273,6 +274,35 @@ async function postWithCapacityRetry(
 
 /** Set once a high-effort call exhausts its budget on reasoning. */
 let reasoningDowngraded = false;
+/** Set once even `low` exhausted its budget: the model reasons its way through these JSON prompts. */
+let reasoningOff = false;
+
+/**
+ * How much room reasoning gets inside one drafting call.
+ *
+ * The allowance was a flat 14 000, sized for high-effort chat. A 4 820-word relation prompt at
+ * `low` spent all of it plus the 5 200 content tokens on reasoning and returned nothing, which the
+ * repair loop paid for as a failed attempt. Reasoning is capped per effort instead: the content
+ * budget is the part a JSON reply actually needs.
+ */
+export function reasoningAllowance(effort: LlmConfig["reasoningEffort"] | undefined): number {
+	if (effort === undefined || effort === "none") return 0;
+	return effort === "low" ? 4_000 : 14_000;
+}
+
+/**
+ * The rungs to try, in order: the configured effort, less of it, then none at all.
+ *
+ * The last rung is the one that matters: a model that reasons its way through the whole budget
+ * cannot be talked out of it by lowering the effort, so the only answer left is to stop offering
+ * reasoning. Without it the attempt produced no text at all and the retry started from the same
+ * configured effort.
+ */
+export function effortLadder(configured: LlmConfig["reasoningEffort"] | undefined): (LlmConfig["reasoningEffort"] | undefined)[] {
+	if (configured === undefined || configured === "none") return [configured];
+	const lower: (LlmConfig["reasoningEffort"] | undefined)[] = configured === "low" ? [] : ["low"];
+	return [configured, ...lower, undefined];
+}
 
 /**
  * One OpenAI-compatible chat call, returning the assistant text.
@@ -282,13 +312,25 @@ let reasoningDowngraded = false;
  * happens the downgrade sticks for the process, so later calls do not pay the
  * wasted attempt again.
  */
+/** One attempt's signal: its own timeout, combined with the whole build's deadline. */
+function attemptSignal(opts: { timeoutMs?: number; deadline?: AbortSignal }): AbortSignal | undefined {
+	const parts: AbortSignal[] = [];
+	if (opts.timeoutMs !== undefined) parts.push(AbortSignal.timeout(opts.timeoutMs));
+	if (opts.deadline !== undefined) parts.push(opts.deadline);
+	if (parts.length === 0) return undefined;
+	return parts.length === 1 ? parts[0] : AbortSignal.any(parts);
+}
+
 async function chatJson(
 	cfg: LlmConfig,
 	prompt: string,
 	opts: {
 		maxTokens?: number;
 		temperature?: number;
-		signal?: AbortSignal;
+		/** One HTTP attempt: rebuilt per rung, so a slow first rung does not starve the fallback. */
+		timeoutMs?: number;
+		/** The whole build. Bounds every rung together. */
+		deadline?: AbortSignal;
 		effort?: LlmConfig["reasoningEffort"];
 		/** Called once per attempt that produced text: a reply cut at the limit must be explainable. */
 		onMeta?: (meta: { finishReason: string | null; budget: number }) => void;
@@ -300,17 +342,15 @@ async function chatJson(
 	// once and then degrades to low instead of failing the build.
 	// JSON drafting calls override the effort (LLM_JSON_EFFORT) precisely because
 	// max effort never reaches the JSON.
-	const configured = reasoningDowngraded ? "low" : (opts.effort ?? cfg.reasoningEffort);
-	const efforts: (LlmConfig["reasoningEffort"] | undefined)[] = configured
-		? configured === "low"
-			? ["low"]
-			: [configured, "low"]
-		: [undefined];
+	const configured = reasoningOff ? undefined : reasoningDowngraded ? "low" : (opts.effort ?? cfg.reasoningEffort);
+	const efforts = effortLadder(configured);
 
 	let lastError = "model returned empty content";
 
 	for (const effort of efforts) {
-		const reasoningBudget = effort ? 14000 : 0;
+		// Reaching the no-reasoning rung means every effort above it failed: stop paying for them.
+		if (effort === undefined && configured !== undefined) reasoningOff = true;
+		const reasoningBudget = reasoningAllowance(effort);
 
 		const body: Record<string, unknown> = {
 			model: cfg.model,
@@ -320,7 +360,10 @@ async function chatJson(
 		};
 		if (effort) body.reasoning_effort = effort;
 
-		const res = await postWithCapacityRetry(cfg, body, opts.signal);
+		// A rung gets its own 90 s, still inside the build's deadline. One shared signal made the
+		// no-reasoning fallback useless: the rung above had already spent the time it needed.
+		const signal = attemptSignal(opts);
+		const res = await postWithCapacityRetry(cfg, body, signal);
 		const json: unknown = await res.json().catch(() => null);
 		if (!res.ok) {
 			// Which endpoint refused the credential, never the credential itself: an operator with two
@@ -343,11 +386,14 @@ async function chatJson(
 		}
 
 		const truncated = finishReason(json) === "length";
-		if (truncated && effort && effort !== "low") reasoningDowngraded = true;
+		if (truncated && effort !== undefined && effort !== "low") reasoningDowngraded = true;
+		if (truncated && effort === "low") reasoningOff = true;
 
-		lastError = truncated
+		lastError = truncated && reasoningBudget > 0
 			? `model spent the whole ${opts.maxTokens ?? 2000}+${reasoningBudget} token budget on reasoning (effort ${effort})`
-			: `model returned empty content (effort ${effort ?? "default"})`;
+			: truncated
+				? `model returned no text within ${opts.maxTokens ?? 2000} tokens, with reasoning off`
+				: `model returned empty content (effort ${effort ?? "no reasoning"})`;
 	}
 
 	throw new EmptyReplyError(lastError);

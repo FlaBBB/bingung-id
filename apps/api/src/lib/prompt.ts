@@ -32,6 +32,10 @@
  * against an outside source even when the search had found one. The harness now reads the top hits
  * and the prompt shows the page text; when no page can be read, the snippet stands in as before.
  *
+ * extract-16 raises the fan-out a concept may have from four to six. extract-15's spine rule asks the
+ * root to open one proposition per kind, and a category with four kinds plus what it measures opens
+ * five or six: the rubric rejected the very shape the prompt had just asked for.
+ *
  * extract-15 makes the lecture's own enumeration the map's spine. Measured on the Big O lecture: every
  * attempt connected each complexity class to its effect ("O(1) membuat jumlah tahapan") and none made
  * it a kind of "Big O notation", although the lecture says "ada empat yang paling sering". The
@@ -46,7 +50,7 @@
  * is built.
  */
 
-export const PROMPT_VERSION = "extract-15";
+export const PROMPT_VERSION = "extract-16";
 
 /**
  * What the learner chose to map, when the gate asked.
@@ -270,7 +274,8 @@ Rules:
   "O(1) --jenis dari--> Big O notation" loses the one thing the lecture says about the four.
   Write the membership propositions first, then the defining relation of each kind.
 - STRUCTURE: start from the root, go to the intermediate concepts, then to the details (general → specific).
-  No concept may take part in more than 4 propositions as "to", and no concept may start more than 4.
+  No concept may take part in more than 4 propositions as "to", and no concept may start more than 6
+  (the category of a four-kind enumeration needs one line per kind).
   Never attach many concepts to one shared target; relate them through an intermediate concept instead.
   When the map has 9 or more concepts, add at least one cross-link: a proposition the lecturer states between two
   different branches. Below that the map is a tree by definition, and a forced cross-link is an invented edge.

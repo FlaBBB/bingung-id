@@ -174,6 +174,31 @@ describe("evidence wording (E2)", () => {
 	});
 });
 
+describe("fan-out for a category (C3)", () => {
+	/** A root that starts `out` propositions, each pointing at its own concept. */
+	const fanOut = (out: number) => {
+		const targets = Array.from({ length: out }, (_, index) => ({ key: `t${index + 1}`, label: `tujuan ${index + 1}` }));
+		const report = checkQuality(
+			{
+				concepts: [{ key: "c1", label: "Big O notation" }, ...targets],
+				propositions: targets.map((target) => ({ concept: "c1", link: "menjelaskan", to: target.key })),
+			},
+			null,
+		);
+		return report.hard.some((problem) => problem.includes("fan-out"));
+	};
+
+	test("a category opening one line per kind is not a fan-out", () => {
+		// The reference Big O map: mengukur + four "jenis dari" is five, and a lecturer calls it right.
+		expect(fanOut(5)).toBe(false);
+		expect(fanOut(6)).toBe(false);
+	});
+
+	test("past six it is still a fan-out", () => {
+		expect(fanOut(7)).toBe(true);
+	});
+});
+
 describe("the lecture's enumeration (C7)", () => {
 	const lecture = "Jadi ada empat yang paling sering: O(1), O(N), O(N kuadrat), dan O(log N).";
 	const concepts = [

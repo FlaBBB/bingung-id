@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { coerceJson, contentToText, parseConcepts, parsePropositions } from "@/lib/llm.ts";
+import { coerceJson, contentToText, effortLadder, parseConcepts, parsePropositions, reasoningAllowance } from "@/lib/llm.ts";
 
 /**
  * The model envelope is the most brittle part of the pipeline: content can be a
@@ -53,6 +53,25 @@ describe("concept stage", () => {
 
 	test("rejects a reply that lost the array", () => {
 		expect(() => parseConcepts({ propositions: [] })).toThrow(/missing concepts\[\]/);
+	});
+});
+
+describe("the reasoning ladder", () => {
+	test("a JSON call never offers more than a capped share of reasoning", () => {
+		expect(reasoningAllowance(undefined)).toBe(0);
+		expect(reasoningAllowance("none")).toBe(0);
+		expect(reasoningAllowance("low")).toBe(4_000);
+		expect(reasoningAllowance("medium")).toBe(14_000);
+		expect(reasoningAllowance("max")).toBe(14_000);
+	});
+
+	test("the ladder ends without reasoning, because lowering the effort is not enough", () => {
+		// Measured: a low-effort relation prompt spent its whole budget reasoning and returned no text.
+		expect(effortLadder("low")).toEqual(["low", undefined]);
+		expect(effortLadder("medium")).toEqual(["medium", "low", undefined]);
+		expect(effortLadder("max")).toEqual(["max", "low", undefined]);
+		expect(effortLadder(undefined)).toEqual([undefined]);
+		expect(effortLadder("none")).toEqual(["none"]);
 	});
 });
 
