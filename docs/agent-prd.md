@@ -127,8 +127,8 @@ evidence and thresholds are in `docs/research/concept-map-quality.md`.
   scores it with the rubric plus an LLM judge from another model family (§4.2–4.3 of the research note).
   Target: no HARD failure, verdict GOOD or ACCEPTABLE on every transcript. The judge is uncalibrated; use
   it as a regression signal.
-- UI: a model failure renders the labelled retry message from `SourceScreen`, never a sketch map and never a
-  raw error code.
+- UI: a model failure renders the labelled retry message the build surface returns (the workbench's New run
+  screen shows it verbatim), never a sketch map and never a raw error code.
 - No regression: `bun run test`, `bun run typecheck`, Docker image healthy.
 
 ## 8. Metrics to watch

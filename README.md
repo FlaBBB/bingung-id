@@ -11,23 +11,31 @@ Team: **Paguyuban Lara Ati** — Naufal Ardian, Aqsa Herry Prastyo, Fikri Muhamm
 
 | Layer | Scope | Status |
 |---|---|---|
-| **Prototype** | source → pre-test → board → post-test → result, five screens | 🟡 see `docs/status.md` |
-| **L1 — Core flow** | text → AI map + items → confidence-rated pre-test → rebuild → feedback → post-test → personal result | 🟡 runs end to end at `/app` (live drafting needs `LLM_API_KEY`; open audit findings); ASR missing |
+| **Prototype** | build workbench at `/app`: stored runs, their outputs (reference map, pre/post question pairs) and the process that produced them | 🟢 see `docs/status.md` |
+| **L1 — Core flow** | text → AI map + items → confidence-rated pre-test → rebuild → feedback → post-test → personal result | 🟡 runs end to end at `/maps` (live drafting needs `LLM_API_KEY` and a signed-in account) |
 | **Accounts + dashboard** | email/password sign-up for `student`/`lecturer`, finished runs stored per account, progress overview at `/dashboard` | 🟢 built and browser-verified; password change and reset (the link goes to the server log — no mailer), no verification email |
 | **L2 — Class** | class + join code → lecturer approves map/items → class topic map | 🟡 class creation, join code and an anonymous aggregate at `/classes`; material upload, map approval and a class session are not built — see `docs/scope-l2.md` |
 | **L3 — Expansion** | practice mode, peer suggestions, cross-session history | ⚪ out of scope |
 
-What works today, at `/app`: paste a lecture transcript (or load the offline demo) → the map and kit are generated →
-five pre-test items with a confidence rating → rebuild the map on a pannable canvas where every part is already
-placed → the server reports matched / missing / excessive → parallel post-test → a result that separates
-resolved misconceptions from persisting ones. The landing page is at `/`.
+The prototype at `/app` is a **build workbench**, not a learner walkthrough. Sign in, then start a run or open one
+you built earlier: each run keeps what went in (sources and the working character count), what came out (reference
+map, kit, five pre-test/post-test pairs with the correct option and each distractor's misconception) and the process
+that produced it (every stage, tool call, rewrite and failure). The learner flow itself lives on the account side at
+`/maps` — map, pre-test, board, post-test, result — so the prototype can be read without playing the student.
+
+The learner flow works end to end at `/maps`: the map and kit are generated → five pre-test items with a confidence
+rating → rebuild the map on a pannable canvas where every part is already placed → the server reports matched /
+missing / excessive → parallel post-test → a result that separates resolved misconceptions from persisting ones.
+The landing page is at `/`.
 Sign up at `/sign-up`, sign in at `/sign-in`; `/dashboard` shows the runs stored against your account, and every
 number there comes from `GET /api/progress` — no placeholders. It also keeps a streak, a weekly goal and five
 badges, all derived from those same stored runs (no points, no XP). A lecturer can create a class at `/classes` and a
 student can join it with the code; the class view is an anonymous aggregate of its members' finished sessions, and it
 stays empty until five students have contributed.
-What does **not** work: audio transcription, label editing, class material or a class-run session, and an in-flight
-session surviving a cleared browser (only a finished run is stored server-side).
+What does **not** work: label editing, class material or a class-run session. Audio transcription and PDF reading
+work only when a provider key is configured (`ASR_*` / `DOC_*`, or `MISTRAL_API_KEY`); without one the ingest route
+answers with a sentence instead of a transcript. The old five-screen flow inside `/app` is no longer routed — its
+components remain in the tree, the learner surface is `/maps`.
 `docs/status.md` is the authority — do not describe anything as working that isn't listed there.
 Before changing extraction, prompts, or ingestion, read `docs/agent-prd.md`: it is the harness contract
 (no user-facing model failures, deterministic repair before model repair, bounded loop, labelled fallback).
@@ -56,11 +64,11 @@ bingung-id/                  # Bun workspaces monorepo
 │   │   │   ├── index.ts     # app: mounts route groups + static web (exports type App for Eden)
 │   │   │   ├── web.ts       # serves apps/web/dist with SPA fallback
 │   │   │   ├── routes/
-│   │   │   │   ├── prototype.ts  # health, extract, items, score/test, diagnose, report
+│   │   │   │   ├── prototype.ts  # health, build, topics, runs (workbench), extract, items, score/test, diagnose, report
 │   │   │   │   ├── auth.ts       # Better Auth's endpoints under /api/auth/*
 │   │   │   │   ├── auth-plugin.ts # the { auth: true } session guard other groups `.use()`
 │   │   │   │   └── progress.ts   # /api/progress — the dashboard's only data source
-│   │   │   ├── lib/         # kit.ts, diagnosis.ts, draft.ts, items.ts, llm.ts, prompt.ts, limits.ts, guards.ts, types.ts, auth.ts
+│   │   │   ├── lib/         # kit, diagnosis, draft, items, llm, prompt, quality, research (evidence loop), trace (process trace), web (search + fetch), prototype-runs (stored runs), auth
 │   │   │   │   ├── db/           # Drizzle schema, boot-time DDL, connection (SQLite)
 │   │   │   │   └── integrations/ # ASR, storage — not wired yet
 │   │   │   └── types/
@@ -77,8 +85,9 @@ bingung-id/                  # Bun workspaces monorepo
 │           ├── components/layout/   # AuthLayout, DashboardShell, PrototypeLink
 │           ├── lib/         # cn, auth-client (Better Auth), progress (typed /api/progress calls)
 │           ├── routes/      # App.tsx router + sign-in/sign-up/dashboard screens
-│           └── app/         # the prototype (`@/…` imports): App.tsx five-step shell, components/,
-│                            # fixtures/ (generated offline demos), lib/ (+ *.test.ts, snapshot.ts), styles.css
+│           └── app/         # the prototype (`@/…` imports): App.tsx workbench shell,
+│                            # components/workbench/ (run list, new run, run detail, trace), components/ (legacy
+│                            # learner screens), lib/ (+ *.test.ts), fixtures/ (unrouted offline demos), styles.css
 ├── docs/                    # plan, scope, data model, API contract, harness PRD, status — read these first
 ├── scripts/
 │   ├── gen-fixture.ts       # regenerates apps/web/src/app/fixtures/*.ts offline demos
@@ -101,14 +110,14 @@ Empty directories carry a `.gitkeep`. Delete it when you add the first real file
 |---|---|
 | Runtime / package manager | Bun (version pinned in root `package.json` `packageManager`) |
 | Backend | Elysia (`apps/api`). When the web app adopts typed calls, add `@elysiajs/eden` and use Eden Treaty with `import type { App } from "@bingung/api"` |
-| Frontend | SolidJS 1.9 SPA on Vite (`apps/web`): landing at `/`, prototype at `/app` |
+| Frontend | SolidJS 1.9 SPA on Vite (`apps/web`): landing at `/`, workbench at `/app`, account/dashboard and the learner flow at `/maps`, `/dashboard` |
 | Styling | Tailwind CSS v4 via `@tailwindcss/vite`; landing theme in `apps/web/src/styles.css`, prototype theme (adapted from [kitbuild-cf](https://github.com/elianiva/kitbuild-cf), MIT — see `NOTICE`) in `apps/web/src/app/styles.css` |
 | Animation | `motion` (vanilla API) wrapped in small Solid primitives in `apps/web/src/components/landing/motion/` |
-| Map UI | own board (`apps/web/src/app/components/ConceptBoard.tsx`) with dagre auto-layout |
+| Map UI | learner board (`apps/web/src/app/components/ConceptBoard.tsx`) and read-only reference map (`apps/web/src/app/components/ReferenceMap.tsx`), both laid out with dagre |
 | DB | **SQLite** (`bun:sqlite`) + Drizzle ORM `sqlite-core`; one file at `DATABASE_PATH` (default `./.data/bingung.db`), DDL run at boot |
 | Auth | **Better Auth 1.7** — email + password, `student`/`lecturer` role, sessions in the same SQLite file |
-| LLM | InferHub ([OI]-compatible), model `cb/deepseek-v4.1-flash`; JSON calls at low reasoning effort — **draft only** |
-| ASR | not implemented; the UI says so |
+| LLM | InferHub (OpenAI-compatible), model `cb/deepseek-v4.1-flash`; JSON calls cap their reasoning allowance and walk an effort ladder (configured → `low` → no reasoning) — **draft only** |
+| ASR / PDF | `POST /api/ingest/transcribe` (Mistral Voxtral) and `POST /api/ingest/pdf` (text layer, vision for scanned pages); both need a provider key and are metered |
 
 In production one Bun process (`apps/api/dist/server.js`) serves `/api/*` and the built web app, and owns the SQLite
 file on a Docker volume. Postgres arrives with L2 (`docs/data-model.md`).
@@ -119,14 +128,15 @@ file on a Docker volume. Postgres arrives with L2 (`docs/data-model.md`).
 
 ```bash
 bun install
-cp .env.example .env.local   # fill LLM_API_KEY to draft live; without it /app runs the offline demos
+cp .env.example .env.local   # fill LLM_API_KEY to draft live; without it a build answers with a sentence
 bun run dev          # Elysia on :3000 (watch) + Vite on :5173, which proxies /api to Elysia
 bun run lint && bun run typecheck && bun run test && bun run build   # what CI runs (+ tests)
 bun run start        # serve the production build on :3000
 ```
 
-Open http://localhost:5173 (landing), http://localhost:5173/app (prototype), or http://localhost:5173/sign-up to make
-an account and land on http://localhost:5173/dashboard.
+Open http://localhost:5173 (landing), http://localhost:5173/sign-up to make an account, then http://localhost:5173/app
+for the build workbench or http://localhost:5173/dashboard for the account overview. `/app` needs a session: every
+run is stored against it.
 Working on one landing section? `http://localhost:5173/preview.html?only=Demo` renders just that file.
 
 **Accounts and storage need nothing extra in development.** The SQLite file is created on first boot at
@@ -142,9 +152,10 @@ uses a built-in development secret outside production. Four variables matter in 
 
 To reset all accounts and stored runs in development, stop the server and delete `.data/`.
 
-**No API key?** Step 01 of `/app` has two offline demos: **Load offline demo** (OOP inheritance) and **Load Big O
-course** (transcript adapted from a YouTube course, credit shown on the screen). Each loads a stored extraction plus
-a hand-written five-item set, labelled as such in the UI, so the whole flow runs with no network.
+**No API key?** A build answers with a sentence instead of a map; the workbench still lists the runs already stored
+for the account. The old offline demos (OOP inheritance, the Big O course) still exist as fixtures under
+`apps/web/src/app/fixtures/`, but nothing routes to them any more — they belonged to the learner flow that moved to
+`/maps`.
 
 Other scripts:
 
@@ -165,7 +176,7 @@ Every push to `main` runs `.github/workflows/deploy.yml`:
 On the VPS (`~/bingung-id`), the CI key in `~/.ssh/authorized_keys` is bound to `deploy.sh` with a forced command, so it can only run `load` and `up <sha>`. `up` copies `deploy/docker-compose.prod.yml` out of the image, starts the container on `127.0.0.1:3110`, waits for the `/api/health` healthcheck, and rolls back to the previous tag if it fails. Caddy serves it at **https://bingung-id.noopal.my.id**.
 
 - Repo secrets: `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`, `DEPLOY_HOST`, `DEPLOY_USER`.
-- Runtime secrets go in `~/bingung-id/.env` on the VPS (read through `env_file`), never in the repo. `LLM_API_KEY` there turns on live drafting at `/app`; leave it unset until the LLM routes are rate-limited (see the audit notes in the PR). `BETTER_AUTH_SECRET` is **required** there — the server throws at boot in production without it.
+- Runtime secrets go in `~/bingung-id/.env` on the VPS (read through `env_file`), never in the repo. `LLM_API_KEY` there turns on live drafting (the workbench's runs and the learner flow); leave it unset until the LLM routes are rate-limited (see the audit notes in the PR). `BETTER_AUTH_SECRET` is **required** there — the server throws at boot in production without it.
 - "Report a wrong map" lines go to the `reports` volume (`/app/.reports/reports.jsonl`).
 - Accounts and stored runs live in the `db` volume (`/app/.data/bingung.db`, `DATABASE_PATH`). Back it up by copying that file; deleting it deletes every account. One SQLite file means one API process — do not scale the container to two replicas.
 - `deploy/deploy.sh` is not updated by CI. After changing it, copy it by hand: `scp deploy/deploy.sh nopal:bingung-id/deploy.sh`.

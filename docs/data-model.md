@@ -97,10 +97,12 @@ the same id. Rules:
 
 The workbench at `/app` keeps every build: the material it came from (`material`, JSON with the
 source labels, the working character count and the text), the outputs (`outputs`, JSON with the
-draft, map, kit, question pairs and the problems reported at delivery) and the process (`trace`, the
-same events the trajectory panel reads). The denormalised columns — `concept_count`,
-`proposition_count`, `item_count`, `attempts`, the two durations, `status`, `model`,
-`prompt_version` — exist so the list screen never parses a 40-100 kB document. Rows belong to
+draft, map, kit, question pairs and the problems reported at delivery), the process (`trace`, the
+same events the trajectory panel reads) and the failure report (`failures`, JSON —
+`{ kind, name, target, reason }` for every tool call that failed and every model stage that threw,
+derived from the trace when the run is stored). The denormalised columns — `concept_count`,
+`proposition_count`, `item_count`, `failure_count`, `attempts`, the two durations, `status`,
+`model`, `prompt_version` — exist so the list screen never parses a 40-100 kB document. Rows belong to
 `user` and cascade with it; `GET /api/runs/:id` looks up by `(user_id, id)`, so another account's
 run is a 404 rather than a permission check.
 

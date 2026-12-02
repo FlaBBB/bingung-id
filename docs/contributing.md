@@ -16,9 +16,11 @@ Owner: _TBD_
 Scope: `docs/scope-l1.md`. Steps M1–M14, no lecturer grading.
 Touches:
 
-- `apps/web/src/app/**` — the frozen prototype bundle (source → board → test → result), plus
-  `apps/web/src/components/maps/` (`BoardCanvas.tsx`) and `apps/web/src/components/kuis`-style test UI.
-- `apps/web/src/routes/` — the account and dashboard surfaces (`/dashboard`, `/settings`, `/classes`).
+- `apps/web/src/app/**` — the prototype workbench (`/app`: run list, new run, one run's outputs and process).
+  Its `components/` still holds the old learner screens (source → board → test → result); nothing routes to them
+  from `/app` any more, so do not treat them as live behaviour.
+- `apps/web/src/routes/` — the account surfaces (`/dashboard`, `/settings`, `/classes`) and the learner flow at
+  `/maps`, with `apps/web/src/components/maps/` (`BoardCanvas.tsx`) and the test UI it uses.
 - `apps/api/src/routes/prototype.ts`, `apps/api/src/routes/maps.ts`, `apps/api/src/routes/materials.ts`,
   `apps/api/src/routes/ingest.ts`.
 - `apps/api/src/lib/prompt.ts`, `apps/api/src/lib/quality.ts`, `apps/api/src/lib/items.ts` — prompt and

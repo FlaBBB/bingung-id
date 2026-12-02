@@ -4,7 +4,7 @@ You are working in a repo owned by **two developers**, both of whom drive you. A
 is editing another checkout of this repo **right now**. Read this file before your first tool call and
 follow it; `WORKFLOW.md` is the human-facing version of the same rules.
 
-Stack: Bun workspaces monorepo. `apps/api` is Elysia on Bun; `apps/web` is a SolidJS 1.9 SPA on Vite with Tailwind v4, serving the landing page at `/` and the prototype at `/app` (`apps/web/src/app`, `@/…` imports). Prototype API routes live in `apps/api/src/routes/prototype.ts`. Read `docs/agent-prd.md` before touching extraction or prompts. `docs/status.md` is the source of truth for what is built; `docs/data-model.md` and `docs/api-contract.md` are the contracts. See README "Tech stack" and "Getting started".
+Stack: Bun workspaces monorepo. `apps/api` is Elysia on Bun; `apps/web` is a SolidJS 1.9 SPA on Vite with Tailwind v4, serving the landing page at `/`, the build workbench at `/app` (`apps/web/src/app`, `@/…` imports), and the account surfaces plus the learner flow under `apps/web/src/routes/` (`/dashboard`, `/maps`, `/classes`). Prototype API routes live in `apps/api/src/routes/prototype.ts` (build, topics, stored runs, items); ingest is `apps/api/src/routes/ingest.ts`. Read `docs/agent-prd.md` before touching extraction or prompts. `docs/status.md` is the source of truth for what is built; `docs/data-model.md` and `docs/api-contract.md` are the contracts. See README "Tech stack" and "Getting started".
 
 ## 0. Start here, every task
 
@@ -33,8 +33,11 @@ Stack: Bun workspaces monorepo. `apps/api` is Elysia on Bun; `apps/web` is a Sol
   incomparable.
 - **Never write a number to the UI that is not computed from a stored row.** STACK 2026 disqualifies
   fabricated evidence. Anything simulated carries a `SampleTag`.
-- **`apps/web/src/app/**` is a frozen, offline-capable bundle.** Do not import the auth client into it; do
-  not "unify" it with the dashboard. The dashboard is the only writer of `lesson_run`.
+- **`apps/web/src/app/**` is the prototype bundle.** It must not import the auth client: the workbench calls the
+  API with same-origin `fetch` and the session cookie, and the account surfaces own the auth client. Do not
+  "unify" it with the dashboard. Since 2026-12-02 `/app` is a **build workbench over stored runs**
+  (`POST/GET /api/runs`, table `prototype_run`); the five-screen learner flow lives at `/maps` in
+  `apps/web/src/routes/`, not in the bundle. The dashboard is still the only writer of `lesson_run`.
 - **Schema changes are negotiated.** `apps/api/src/lib/db/schema.ts` plus the hand-written idempotent DDL
   in `apps/api/src/lib/db/migrate.ts` must change together — `tests/db.test.ts` fails on drift. Flag it to
   the human first.
@@ -51,7 +54,7 @@ Run the gate and paste the real result — not a description of it:
 bun run lint && bun run typecheck && bun run test && bun run build
 ```
 
-All four pass on a clean clone today (230 API + 55 web tests). **Lint trap:** `eslint .` walks the
+All four pass on a clean clone today (280 API + 68 web tests). **Lint trap:** `eslint .` walks the
 directory, not git. Local caches such as `.buncache/`, `.buntmp/`, `.shots/` (hidden from git by
 `.git/info/exclude`, so invisible in `git status`) produce thousands of third-party lint errors while CI
 stays green. Those are **not** yours to fix: do not touch them, do not add per-file ignores, do not
@@ -79,6 +82,9 @@ Then:
 - Tailwind v4 dev quirk: classes in `.tsx` files created after `vite` started may be missing until the dev
   server restarts. Restart Vite before you change CSS to chase an unstyled element.
 - The LLM drafts; it never scores. `/api/score/test` and `/api/diagnose` are deterministic.
+- A prototype run keeps its own process: the trace events and the failure report stored with it
+  (`prototype_run.trace` / `failures`). A failed tool call belongs in that report, not only in a log line —
+  see `lib/prototype-runs.ts`.
 - Env parsing belongs in `apps/api/src/providers/registry.ts`, not scattered through routes — the registry
   says so, but several `process.env` reads live elsewhere and one constant is copy-pasted across
   `routes/maps.ts` and `routes/prototype.ts`. Do not add a third copy; do not refactor it unasked.
