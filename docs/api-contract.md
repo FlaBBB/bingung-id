@@ -264,6 +264,14 @@ attempt), `rewrite` (terminology corrections applied or rejected) and `build.end
 characters and replies to 4 000, and both are redacted; the trace never leaves the request that produced it and
 `TRACE=off` stops the file, not the reply. The trace is additive: a client that ignores it behaves as before.
 
+### The workbench: stored runs (added 2026-12-02)
+
+| Route | Purpose |
+|---|---|
+| `POST /api/runs` | material → the same build `/api/build` performs, **stored**: the map, the kit, the question pairs, the problems, the material and the process trace. Metered like `/api/build` (one drafting attempt per call). A failed build stores a row with `status: "error"` and the reason, so a failure is findable too. The reply is the whole run. |
+| `GET /api/runs` | the caller's runs, newest first: id, time, status, model, prompt version, attempts, durations, counts, source labels. No outputs, no trace, no material text. |
+| `GET /api/runs/:id` | one run with its outputs, material text and trace. 404 for an id the caller does not own — ownership is part of the lookup, not a check afterwards. |
+
 Ingest and the LLM routes are the metered ones; see the daily cap in `docs/status.md`.
 
 ## Not implemented

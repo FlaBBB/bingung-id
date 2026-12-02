@@ -14,6 +14,7 @@ import {
 import { draftWithRepair } from "@/lib/draft.ts";
 import { analyseMaterial } from "@/lib/gate.ts";
 import { researchBudget } from "@/lib/research.ts";
+import { getRun, listRuns, runDetail, runSummary, saveRun } from "@/lib/prototype-runs.ts";
 import { createTracer, type TraceEvent } from "@/lib/trace.ts";
 import { type GroundingMaterial, type Kit, buildKit, draftToMap, normaliseForGrounding } from "@/lib/kit.ts";
 import { MIN_TRANSCRIPT } from "@/lib/limits.ts";
@@ -239,6 +240,48 @@ async function runMap(args: { material: Material; cfg: LlmConfig; focus?: string
 	};
 }
 
+/**
+ * The build action: the map, then its five question pairs.
+ *
+ * Shared by `/api/build` (the learner flow) and `/api/runs` (the workbench), so a stored run is
+ * exactly the reply the build route would have sent. No session is issued here: a prototype run
+ * is not a learner session, it is a document to inspect.
+ */
+async function buildOutputs(
+	material: Material,
+	cfg: LlmConfig,
+	focus?: string[],
+): Promise<{
+	built: MapRun;
+	items: Awaited<ReturnType<typeof extractItems>> | null;
+	itemsProblems: string[];
+	totalDurationMs: number;
+}> {
+	const started = Date.now();
+	const built = await runMap({ material, cfg, focus });
+	if (!built.map) return { built, items: null, itemsProblems: [], totalDurationMs: Date.now() - started };
+
+	const text = joinedText(material.working.sources);
+	const concepts = built.draft?.concepts.map((concept) => concept.label) ?? [];
+	const items = await extractItems(text, concepts, cfg, {
+		callTimeoutMs: LLM_CALL_TIMEOUT_MS,
+		deadline: AbortSignal.timeout(LLM_TOTAL_TIMEOUT_MS),
+		tracer: createTracer(built.buildId, process.env, built.trace),
+	});
+	return { built, items, itemsProblems: validateItems(items.draft), totalDurationMs: Date.now() - started };
+}
+
+/** What the material looked like for this run, stored beside the outputs. */
+function storedMaterial(material: Material) {
+	return {
+		sources: material.sources.map((source) => ({ kind: source.kind, label: source.label, chars: source.text.length })),
+		workingChars: material.working.chars,
+		truncated: material.working.truncated,
+		text: joinedText(material.working.sources),
+	};
+}
+
+
 export const prototypeRoutes = new Elysia({ name: "prototype" })
 	.use(authPlugin)
 	// Liveness probe for the container healthcheck; the web app reads `limits` from it.
@@ -436,6 +479,90 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 			}
 		},
 		{ auth: true, body: materialBody },
+	)
+
+	/**
+	 * POST /api/runs
+	 * material -> a stored build: the map, its five question pairs, and the process trace.
+	 *
+	 * The workbench's one write. It is `/api/build` plus a row: same material parsing, same build,
+	 * same question pairs, and the trace and outputs are kept so the run can be opened again.
+	 */
+	.post(
+		"/api/runs",
+		async ({ body, set, user }) => {
+			const material = materialFor(body);
+			if (!("working" in material)) {
+				set.status = material.status;
+				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
+			}
+			const cfg = llmConfigFromEnv();
+			if (!cfg) {
+				set.status = 503;
+				return { error: AI_UNAVAILABLE };
+			}
+			const gate = await quotaGate(user.id);
+			if (gate) {
+				set.status = gate.status;
+				return { error: gate.error };
+			}
+
+			const stored = storedMaterial(material);
+			try {
+				const { built, items, itemsProblems, totalDurationMs } = await buildOutputs(material, cfg, body.topicTitles);
+				const usable = items !== null && itemsProblems.length === 0 ? items.draft.items : null;
+				const row = await saveRun({
+					userId: user.id,
+					status: "ok",
+					model: cfg.model,
+					promptVersion: PROMPT_VERSION,
+					itemsPromptVersion: items?.promptVersion ?? null,
+					attempts: built.attempts,
+					durationMs: built.durationMs,
+					totalDurationMs,
+					material: stored,
+					outputs: { draft: built.draft, map: built.map, kit: built.kit, items: usable, problems: built.problems },
+					trace: built.trace,
+				});
+				return runDetail(row);
+			} catch (error) {
+				const failure = llmFailure(error);
+				// A failed build is a process too: the material and the reason are worth finding later.
+				await saveRun({
+					userId: user.id,
+					status: "error",
+					model: cfg.model,
+					promptVersion: PROMPT_VERSION,
+					attempts: 0,
+					durationMs: 0,
+					totalDurationMs: 0,
+					material: stored,
+					outputs: null,
+					trace: [],
+					error: failure.message,
+				});
+				set.status = failure.status;
+				return { error: failure.message };
+			}
+		},
+		{ auth: true, body: materialBody },
+	)
+
+	/** GET /api/runs — the workbench list: newest first, no outputs and no material text. */
+	.get("/api/runs", async ({ user }) => ({ runs: (await listRuns(user.id)).map(runSummary) }), { auth: true })
+
+	/** GET /api/runs/:id — one run with its outputs and trace, owned by the caller. */
+	.get(
+		"/api/runs/:id",
+		async ({ params, set, user }) => {
+			const row = await getRun(user.id, params.id);
+			if (!row) {
+				set.status = 404;
+				return { error: "That run does not exist." };
+			}
+			return runDetail(row);
+		},
+		{ auth: true, params: t.Object({ id: t.String({ minLength: 1, maxLength: 80 }) }) },
 	)
 
 	/**

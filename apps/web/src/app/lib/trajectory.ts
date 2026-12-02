@@ -354,6 +354,8 @@ const strings = (value: unknown): string[] =>
 function stageName(stage: string): string {
 	if (stage === "concepts") return "draft concepts";
 	if (stage === "reconcile") return "repair terminology";
+	if (stage === "reconcile finish") return "repair terminology · budget spent";
+	if (stage.startsWith("reconcile ")) return `repair terminology · turn ${stage.slice("reconcile ".length)}`;
 	if (stage === "relations") return "place relations";
 	if (stage.startsWith("items")) return `write questions ${stage.slice("items".length).trim()}`;
 	if (stage === "topics") return "read the material";

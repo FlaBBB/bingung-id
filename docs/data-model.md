@@ -93,6 +93,17 @@ the same id. Rules:
    rows, not on the whole map: label editing is the only edit L1 allows and ids survive it.
    The stored labels are what diagnosis compares against.
 
+### `prototype_run` — one stored prototype build
+
+The workbench at `/app` keeps every build: the material it came from (`material`, JSON with the
+source labels, the working character count and the text), the outputs (`outputs`, JSON with the
+draft, map, kit, question pairs and the problems reported at delivery) and the process (`trace`, the
+same events the trajectory panel reads). The denormalised columns — `concept_count`,
+`proposition_count`, `item_count`, `attempts`, the two durations, `status`, `model`,
+`prompt_version` — exist so the list screen never parses a 40-100 kB document. Rows belong to
+`user` and cascade with it; `GET /api/runs/:id` looks up by `(user_id, id)`, so another account's
+run is a 404 rather than a permission check.
+
 ### `class` and `class_member` — the lecturer slice
 
 Used by `apps/api/src/routes/class.ts` (`POST /api/class`, `POST /api/class/join`,
