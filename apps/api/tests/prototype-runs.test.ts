@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { getRun, listRuns, runDetail, saveRun, runSummary } from "@/lib/prototype-runs.ts";
+import { failuresFromTrace, getRun, listRuns, runDetail, saveRun, runSummary } from "@/lib/prototype-runs.ts";
 import { db } from "@/lib/db/index.ts";
 import type { ConceptMap, TestItem } from "@/lib/types.ts";
 import { app } from "@/index.ts";
@@ -70,6 +70,15 @@ const TRACE = [
 	{ kind: "build.end", ms: 34_000, concepts: 2, propositions: 1, attempts: 1, map: true },
 ];
 
+/** A build that finished, with one page it could not read and one model stage that threw. */
+const TRACE_WITH_FAILURES = [
+	{ kind: "tool.call", tool: "fetch:web.mit.edu", args: { url: "https://web.mit.edu/16.070/www/lecture/big_o.pdf" } },
+	{ kind: "tool.result", tool: "fetch:web.mit.edu", ms: 104, ok: false, summary: "not a readable page (application/pdf)" },
+	{ kind: "tool.call", tool: "search:keenable", args: { query: "big o notation" } },
+	{ kind: "tool.result", tool: "search:keenable", ms: 600, ok: true, summary: "5 hits" },
+	{ kind: "stage.error", stage: "relations", ms: 90_000, error: "the reply was cut at 5 200 tokens" },
+];
+
 async function stored(userId: string) {
 	return saveRun(
 		{
@@ -136,6 +145,51 @@ describe("stored runs", () => {
 		const row = await stored(owner.userId);
 		expect(await getRun(owner.userId, row.id, db)).not.toBeNull();
 		expect(await getRun(other.userId, row.id, db)).toBeNull();
+	});
+});
+
+describe("the failure report", () => {
+	test("a failed tool and a failed stage are reported with their target", () => {
+		const failures = failuresFromTrace(TRACE_WITH_FAILURES);
+		expect(failures).toEqual([
+			{
+				kind: "tool",
+				name: "fetch:web.mit.edu",
+				target: "https://web.mit.edu/16.070/www/lecture/big_o.pdf",
+				reason: "not a readable page (application/pdf)",
+			},
+			{ kind: "model", name: "relations", reason: "the reply was cut at 5 200 tokens" },
+		]);
+	});
+
+	test("a successful call is not a failure", () => {
+		expect(failuresFromTrace(TRACE_WITH_FAILURES).some((failure) => failure.name === "search:keenable")).toBe(false);
+	});
+
+	test("the report is stored with the run, and the list carries the count", async () => {
+		const { userId } = await signUp();
+		const [row] = [
+			await saveRun(
+				{
+					userId,
+					status: "ok",
+					model: "test-model",
+					promptVersion: "extract-15",
+					attempts: 2,
+					durationMs: 1_000,
+					totalDurationMs: 2_000,
+					material: { sources: [], workingChars: 0, truncated: false, text: "" },
+					outputs: null,
+					trace: TRACE_WITH_FAILURES,
+				},
+				db,
+			),
+		];
+		expect(row!.failureCount).toBe(2);
+		const detail = runDetail(row!);
+		expect(detail.failures).toBe(2);
+		expect(detail.failureDetail.map((failure) => failure.name)).toEqual(["fetch:web.mit.edu", "relations"]);
+		expect(runSummary(row!).failures).toBe(2);
 	});
 });
 

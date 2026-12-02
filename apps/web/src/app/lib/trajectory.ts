@@ -239,6 +239,7 @@ export function traceToSteps(events: unknown[], phase: Phase, startedAt = Date.n
 				const stage = text(event.stage) || "stage";
 				const row = open.get(`stage:${stage}`);
 				if (row) {
+					row.kind = "error";
 					row.ms = num(event.ms);
 					row.detail = `${num(event.ms)} ms · ${text(event.error)}`;
 				}
@@ -264,6 +265,9 @@ export function traceToSteps(events: unknown[], phase: Phase, startedAt = Date.n
 				const tool = text(event.tool) || "tool";
 				const row = open.get(`tool:${tool}`);
 				if (row) {
+					// A failed tool is an error row, not a tool row with a sad detail line: it is
+					// counted in the panel's filter and read back as the run's failure report.
+					if (event.ok === false) row.kind = "error";
 					row.ms = num(event.ms);
 					// The whole payload when the server sent one: a one-line summary is what a log
 					// looks like, not what a reader needs to check the harness's work.

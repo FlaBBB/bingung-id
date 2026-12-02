@@ -25,8 +25,17 @@ export type RunSummary = {
 	concepts: number;
 	propositions: number;
 	items: number;
+	/** Tool calls and model stages that failed; the run screen lists them. */
+	failures: number;
 	material: { sources: RunSource[]; workingChars: number; truncated: boolean };
 	error: string | null;
+};
+
+export type RunFailure = {
+	kind: "tool" | "model";
+	name: string;
+	target?: string;
+	reason: string;
 };
 
 export type RunOutputs = {
@@ -40,6 +49,7 @@ export type RunOutputs = {
 export type RunDetail = RunSummary & {
 	material: RunSummary["material"] & { text: string };
 	outputs: RunOutputs | null;
+	failureDetail: RunFailure[];
 	trace: unknown[];
 };
 

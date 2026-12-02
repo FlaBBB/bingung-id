@@ -138,6 +138,22 @@ describe("trace to steps", () => {
 		expect(steps[0]!.reply).toBe("O(N) tumbuh linear.");
 	});
 
+	test("a failed tool is an error row, not a tool row with a sad detail", () => {
+		const steps = traceToSteps(
+			[
+				{ kind: "tool.call", tool: "fetch:web.mit.edu", args: { url: "https://web.mit.edu/big_o.pdf" } },
+				{ kind: "tool.result", tool: "fetch:web.mit.edu", ms: 104, ok: false, summary: "not a readable page (application/pdf)" },
+				{ kind: "stage.start", stage: "relations", prompt: "p", promptChars: 1 },
+				{ kind: "stage.error", stage: "relations", ms: 90_000, error: "the reply was cut" },
+			],
+			"build",
+			0,
+		);
+		expect(steps.map((step) => step.kind)).toEqual(["error", "error"]);
+		expect(steps[0]!.detail).toContain("failed");
+		expect(steps[0]!.reply).toContain("application/pdf");
+	});
+
 	test("the end of a build says how it ended", () => {
 		const delivered = traceToSteps(
 			[{ kind: "build.end", ms: 34_000, concepts: 8, propositions: 7, attempts: 1, map: true }],

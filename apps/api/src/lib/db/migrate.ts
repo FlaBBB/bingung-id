@@ -114,6 +114,8 @@ CREATE TABLE IF NOT EXISTS "prototype_run" (
   "proposition_count" integer DEFAULT 0 NOT NULL,
   "item_count" integer DEFAULT 0 NOT NULL,
   "outputs" text,
+  "failure_count" integer DEFAULT 0 NOT NULL,
+  "failures" text,
   "trace" text,
   "error" text
 );
@@ -186,6 +188,19 @@ export function migrate(sqlite: SqliteLike): void {
 	// swallow; a fresh one takes the column here.
 	try {
 		sqlite.exec('ALTER TABLE "concept_map" ADD COLUMN "material_id" text');
+	} catch {
+		// already present
+	}
+
+	// Added with the failure report: an existing database has the table but not the two columns.
+	// SQLite has no `ADD COLUMN IF NOT EXISTS`; a duplicate-column error means it is already there.
+	try {
+		sqlite.exec('ALTER TABLE "prototype_run" ADD COLUMN "failure_count" integer DEFAULT 0 NOT NULL');
+	} catch {
+		// already present
+	}
+	try {
+		sqlite.exec('ALTER TABLE "prototype_run" ADD COLUMN "failures" text');
 	} catch {
 		// already present
 	}

@@ -131,12 +131,15 @@ describe("schema DDL matches the Drizzle schema", () => {
 			propositionCount: 7,
 			itemCount: 5,
 			outputs: JSON.stringify({ problems: [] }),
+			failureCount: 2,
+			failures: JSON.stringify([{ kind: "tool", name: "fetch:web.mit.edu", reason: "application/pdf" }]),
 			trace: JSON.stringify([]),
 		});
 		const [row] = await db.select().from(schema.prototypeRun);
 		expect(row?.conceptCount).toBe(8);
 		expect(row?.createdAt).toBeInstanceOf(Date);
 		expect(row?.status).toBe("ok");
+		expect(row?.failureCount).toBe(2);
 	});
 });
 

@@ -266,11 +266,17 @@ characters and replies to 4 000, and both are redacted; the trace never leaves t
 
 ### The workbench: stored runs (added 2026-12-02)
 
+A run's **failure report** is derived from its trace when it is stored: every `tool.result` with `ok: false`
+(a page that could not be read, a search that failed) and every `stage.error` (a model call that threw),
+with the URL or query that failed and the reason. `POST /api/runs` writes `failureCount` and the list beside
+the counts, so a page nobody could read is visible before anyone opens the trace — it is a result of the
+build, not an exception that vanished.
+
 | Route | Purpose |
 |---|---|
-| `POST /api/runs` | material → the same build `/api/build` performs, **stored**: the map, the kit, the question pairs, the problems, the material and the process trace. Metered like `/api/build` (one drafting attempt per call). A failed build stores a row with `status: "error"` and the reason, so a failure is findable too. The reply is the whole run. |
-| `GET /api/runs` | the caller's runs, newest first: id, time, status, model, prompt version, attempts, durations, counts, source labels. No outputs, no trace, no material text. |
-| `GET /api/runs/:id` | one run with its outputs, material text and trace. 404 for an id the caller does not own — ownership is part of the lookup, not a check afterwards. |
+| `POST /api/runs` | material → the same build `/api/build` performs, **stored**: the map, the kit, the question pairs, the problems, the material and the process trace. Metered like `/api/build` (one drafting attempt per call). A failed build stores a row with `status: "error"` and the reason, so a failure is findable too. A build that finished with failed tool calls or a model stage that threw keeps those in the same row: see the failure report below. The reply is the whole run. |
+| `GET /api/runs` | the caller's runs, newest first: id, time, status, model, prompt version, attempts, durations, counts, **failure count**, source labels. No outputs, no trace, no material text. |
+| `GET /api/runs/:id` | one run with its outputs, material text, **failure report** (`failureDetail`) and trace. 404 for an id the caller does not own — ownership is part of the lookup, not a check afterwards. |
 
 Ingest and the LLM routes are the metered ones; see the daily cap in `docs/status.md`.
 

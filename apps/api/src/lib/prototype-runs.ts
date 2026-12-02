@@ -11,6 +11,7 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { db, type Db } from "@/lib/db/index.ts";
+import { isRecord } from "@/lib/guards.ts";
 import { prototypeRun, type PrototypeRunRow } from "@/lib/db/schema.ts";
 import type { Kit } from "@/lib/kit.ts";
 import type { ConceptMap, DraftMap, TestItem } from "@/lib/types.ts";
@@ -33,6 +34,62 @@ export type RunOutputs = {
 	items: TestItem[] | null;
 	problems: string[];
 };
+
+/**
+ * One thing the build tried and could not do.
+ *
+ * A page that would not open, a provider that refused a call: the run still finishes, and without
+ * this list the only evidence is a row inside a trace nobody opens. The workbench counts these on
+ * the list and names them on the run.
+ */
+export type RunFailure = {
+	kind: "tool" | "model";
+	/** `fetch:web.mit.edu`, `search:keenable`, or the drafting stage that failed. */
+	name: string;
+	/** The URL or query that failed, when the tool had one. */
+	target?: string;
+	reason: string;
+};
+
+/**
+ * Reads the failures out of a process trace.
+ *
+ * The trace records a failed tool as `tool.result` with `ok: false` and the reason in `summary`;
+ * the target lives in the `tool.call` that preceded it. A model stage that threw is a
+ * `stage.error`. Both are results of the build, not exceptions — which is exactly why they used to
+ * disappear.
+ */
+export function failuresFromTrace(trace: unknown[]): RunFailure[] {
+	const failures: RunFailure[] = [];
+	const calls = new Map<string, Record<string, unknown>>();
+	for (const event of trace) {
+		if (!isRecord(event) || typeof event.kind !== "string") continue;
+		if (event.kind === "tool.call" && typeof event.tool === "string") {
+			calls.set(event.tool, isRecord(event.args) ? event.args : {});
+			continue;
+		}
+		if (event.kind === "tool.result" && typeof event.tool === "string" && event.ok === false) {
+			const args = calls.get(event.tool) ?? {};
+			const target =
+				typeof args.url === "string" ? args.url : typeof args.query === "string" ? args.query : undefined;
+			failures.push({
+				kind: "tool",
+				name: event.tool,
+				...(target ? { target } : {}),
+				reason: typeof event.summary === "string" ? event.summary : "failed",
+			});
+			continue;
+		}
+		if (event.kind === "stage.error") {
+			failures.push({
+				kind: "model",
+				name: typeof event.stage === "string" ? event.stage : "model",
+				reason: typeof event.error === "string" ? event.error : "failed",
+			});
+		}
+	}
+	return failures;
+}
 
 export type SaveRunInput = {
 	userId: string;
@@ -62,6 +119,7 @@ const countConcepts = (map: ConceptMap | null) => map?.nodes.filter((node) => no
 const countPropositions = (map: ConceptMap | null) => map?.nodes.filter((node) => node.type === "link").length ?? 0;
 
 export async function saveRun(input: SaveRunInput, database: Db = db): Promise<PrototypeRunRow> {
+	const failures = failuresFromTrace(input.trace);
 	const [row] = await database
 		.insert(prototypeRun)
 		.values({
@@ -80,6 +138,8 @@ export async function saveRun(input: SaveRunInput, database: Db = db): Promise<P
 			propositionCount: countPropositions(input.outputs?.map ?? null),
 			itemCount: input.outputs?.items?.length ?? 0,
 			outputs: input.outputs ? JSON.stringify(input.outputs) : null,
+			failureCount: failures.length,
+			failures: JSON.stringify(failures),
 			trace: JSON.stringify(input.trace),
 			error: input.error ?? null,
 		})
@@ -120,6 +180,8 @@ export type RunSummaryReply = {
 	concepts: number;
 	propositions: number;
 	items: number;
+	/** Tool calls and model stages that failed; the trace has the detail. */
+	failures: number;
 	/** Labels only: the list screen never needs the text, and a 60k-char string per row is waste. */
 	material: { sources: RunSource[]; workingChars: number; truncated: boolean };
 	error: string | null;
@@ -140,6 +202,7 @@ export function runSummary(row: PrototypeRunRow): RunSummaryReply {
 		concepts: row.conceptCount,
 		propositions: row.propositionCount,
 		items: row.itemCount,
+		failures: row.failureCount,
 		material: {
 			sources: material?.sources ?? [],
 			workingChars: material?.workingChars ?? 0,
@@ -152,6 +215,8 @@ export function runSummary(row: PrototypeRunRow): RunSummaryReply {
 export type RunDetailReply = RunSummaryReply & {
 	material: RunMaterial;
 	outputs: RunOutputs | null;
+	/** The full report. Rows stored before the report existed are read back from their trace. */
+	failureDetail: RunFailure[];
 	trace: unknown[];
 };
 
@@ -159,10 +224,14 @@ export type RunDetailReply = RunSummaryReply & {
 export function runDetail(row: PrototypeRunRow): RunDetailReply {
 	const summary = runSummary(row);
 	const material = parse<RunMaterial>(row.material);
+	const trace = parse<unknown[]>(row.trace) ?? [];
+	// A row written before the failure report existed has an empty column but a trace that knows.
+	const stored = parse<RunFailure[]>(row.failures);
 	return {
 		...summary,
 		material: material ?? { sources: [], workingChars: 0, truncated: false, text: "" },
 		outputs: parse<RunOutputs>(row.outputs),
-		trace: parse<unknown[]>(row.trace) ?? [],
+		failureDetail: stored ?? failuresFromTrace(trace),
+		trace,
 	};
 }

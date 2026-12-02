@@ -117,6 +117,28 @@ export default function RunDetail(props: { id: string; onBack: () => void; onNew
 							<div class="border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">{value().error}</div>
 						</Show>
 
+						<Show when={value().failureDetail.length > 0}>
+							<section>
+								<h2 class="font-mono text-[9px] uppercase tracking-[0.14em] text-destructive">
+									failures during the build ({value().failureDetail.length})
+								</h2>
+								<ul class="mt-1 space-y-1 border-l-2 border-destructive/50 pl-3">
+									<For each={value().failureDetail}>
+										{(failure) => (
+											<li class="text-[11px] leading-snug">
+												<span class="font-mono text-[10px] text-destructive">{failure.kind}</span>{" "}
+												<span class="font-mono text-[10px]">{failure.name}</span>
+												<Show when={failure.target}>
+													<span class="break-all font-mono text-[10px] text-muted-foreground"> · {failure.target}</span>
+												</Show>
+												<span class="block text-muted-foreground">{failure.reason}</span>
+											</li>
+										)}
+									</For>
+								</ul>
+							</section>
+						</Show>
+
 						<Show when={value().outputs && value().outputs!.problems.length > 0}>
 							<section>
 								<h2 class="font-mono text-[9px] uppercase tracking-[0.14em] text-muted-foreground">problems at delivery</h2>

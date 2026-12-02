@@ -111,6 +111,11 @@ export default function RunList(props: {
 										<Show when={run.material.truncated}>
 											<span class="text-amber-600">material truncated</span>
 										</Show>
+										<Show when={run.failures > 0}>
+											<span class="text-destructive">
+												{run.failures} failure{run.failures === 1 ? "" : "s"}
+											</span>
+										</Show>
 									</div>
 								</button>
 							</li>

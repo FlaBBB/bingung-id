@@ -315,6 +315,10 @@ export const prototypeRun = sqliteTable(
 		itemCount: integer("item_count").notNull().default(0),
 		/** JSON: `{ draft, map, kit, items, problems }`. Null when the build produced no map. */
 		outputs: text("outputs"),
+		/** How many tool calls and model stages failed; the list shows it without parsing the trace. */
+		failureCount: integer("failure_count").notNull().default(0),
+		/** JSON: `[{ kind, name, target, reason }]` — a page that could not be read is a result too. */
+		failures: text("failures"),
 		/** JSON: the same events the trajectory panel reads, so the process survives a reload. */
 		trace: text("trace"),
 		error: text("error"),
