@@ -306,8 +306,8 @@ export function chainFromEnv(env: NodeJS.ProcessEnv = process.env): string[] {
 		.filter((id) => id !== "" && providerById(id) !== undefined);
 }
 
-/** Which providers this process could use right now, for /api/health. */
-export function providerStatus(env: NodeJS.ProcessEnv = process.env) {
+/** Which *search* providers this process could use right now. */
+export function webProviderStatus(env: NodeJS.ProcessEnv = process.env) {
 	return PROVIDERS.map((provider) => ({
 		id: provider.id,
 		label: provider.label,
