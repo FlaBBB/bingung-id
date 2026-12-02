@@ -177,6 +177,71 @@ describe("PDF page rule", () => {
 		).rejects.toMatchObject({ name: "PdfReadError" });
 	});
 
+	test("a long document is read up to the limit when the caller allows a partial read", async () => {
+		const bytes = fixture("pages-25.pdf");
+		let calls = 0;
+		const outcome = await readPdf(bytes, {
+			reader: {
+				readPage: async () => {
+					calls += 1;
+					return "";
+				},
+				config,
+				provider: "fake",
+			},
+			limits: { ...limits, maxPdfPages: 20 },
+			truncate: true,
+		});
+		expect(calls).toBe(0);
+		expect(outcome.pageCount).toBe(25);
+		expect(outcome.pagesRead).toBe(20);
+		expect(outcome.truncated).toBe(true);
+		expect(outcome.from).toBe(1);
+		expect(outcome.to).toBe(20);
+		expect(outcome.pages[0]!.markdown).toContain("Page 1:");
+		expect(outcome.pages.at(-1)!.markdown).toContain("Page 20:");
+	}, PDF_TEST_TIMEOUT);
+
+	test("a page window reads exactly those pages", async () => {
+		const bytes = fixture("pages-25.pdf");
+		const outcome = await readPdf(bytes, {
+			reader: { readPage: async () => "", config, provider: "fake" },
+			limits: { ...limits, maxPdfPages: 20 },
+			pages: { from: 21, to: 25 },
+		});
+		expect(outcome.pagesRead).toBe(5);
+		expect(outcome.from).toBe(21);
+		expect(outcome.to).toBe(25);
+		expect(outcome.truncated).toBe(true);
+		expect(outcome.pages.map((page) => page.markdown)).toEqual([
+			expect.stringContaining("Page 21:"),
+			expect.stringContaining("Page 22:"),
+			expect.stringContaining("Page 23:"),
+			expect.stringContaining("Page 24:"),
+			expect.stringContaining("Page 25:"),
+		]);
+	}, PDF_TEST_TIMEOUT);
+
+	test("a window longer than one call allows is cut to the limit", async () => {
+		const outcome = await readPdf(fixture("pages-25.pdf"), {
+			reader: { readPage: async () => "", config, provider: "fake" },
+			limits: { ...limits, maxPdfPages: 10 },
+			pages: { from: 1, to: 25 },
+		});
+		expect(outcome.pagesRead).toBe(10);
+		expect(outcome.to).toBe(10);
+	}, PDF_TEST_TIMEOUT);
+
+	test("a window that starts past the end of the document is refused", async () => {
+		await expect(
+			readPdf(fixture("pages-25.pdf"), {
+				reader: { readPage: async () => "", config, provider: "fake" },
+				limits: { ...limits, maxPdfPages: 20 },
+				pages: { from: 30, to: 40 },
+			}),
+		).rejects.toMatchObject({ name: "PdfReadError" });
+	}, PDF_TEST_TIMEOUT);
+
 	test("a document over the page limit is refused before any model call", async () => {
 		const bytes = fixture("text-layer.pdf");
 		await expect(

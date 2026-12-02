@@ -43,8 +43,8 @@ export type ResearchDeps = {
 	/** One chat call. `stage` names the turn so the trace reads as a sequence. */
 	chat: (prompt: string, maxTokens: number, stage: string) => Promise<string>;
 	search: (query: string) => Promise<SearchHit[]>;
-	/** `maxVisionPages` is what the build has left to spend on pages without a text layer. */
-	read: (url: string, maxVisionPages: number) => Promise<FetchedPage>;
+	/** What the build has left to spend, and which window to read. */
+	read: (url: string, options: { maxVisionPages: number; maxPages: number; pages?: PageWindow }) => Promise<FetchedPage>;
 };
 
 /** One entry of a finish reply, still untrusted until `parseRewrites` has read it. */
@@ -59,10 +59,28 @@ export type ResearchOutcome = {
 	tools: number;
 };
 
+export type PageWindow = { from: number; to: number };
+
 export type LoopAction =
 	| { action: "search"; query: string; thought?: string }
-	| { action: "read"; url: string; thought?: string }
+	| { action: "read"; url: string; pages?: PageWindow; thought?: string }
 	| { action: "finish"; terms: ResearchTerm[]; unresolved: string[]; thought?: string };
+
+/**
+ * "1-20", "21-36", "5" — the pages a long document should be read from.
+ *
+ * The tool takes one window per call, so a deck longer than the per-call limit is read in pieces
+ * the model chooses instead of being refused. Malformed input is not guessed at: the action is
+ * rejected and the model is told.
+ */
+export function parsePageRange(text: string): PageWindow | null {
+	const match = /^\s*(\d+)\s*(?:[-–]\s*(\d+)\s*)?$/.exec(text);
+	if (!match) return null;
+	const from = Number(match[1]);
+	const to = match[2] === undefined ? from : Number(match[2]);
+	if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to < from) return null;
+	return { from, to };
+}
 
 /** Reads one action. Anything else is a bad turn, and the loop says so instead of guessing. */
 export function parseAction(value: unknown): LoopAction {
@@ -70,6 +88,7 @@ export function parseAction(value: unknown): LoopAction {
 		action?: unknown;
 		query?: unknown;
 		url?: unknown;
+		pages?: unknown;
 		terms?: unknown;
 		unresolved?: unknown;
 		thought?: unknown;
@@ -85,6 +104,12 @@ export function parseAction(value: unknown): LoopAction {
 	if (v.action === "read") {
 		const url = typeof v.url === "string" ? v.url.trim() : "";
 		if (url === "") throw new Error("read action without a url");
+		const pagesText = typeof v.pages === "string" ? v.pages : undefined;
+		if (pagesText !== undefined && pagesText.trim() !== "") {
+			const pages = parsePageRange(pagesText);
+			if (!pages) throw new Error(`read action has an unusable page range: ${pagesText}`);
+			return { action: "read", url, pages, ...withThought };
+		}
 		return { action: "read", url, ...withThought };
 	}
 	if (v.action === "finish") {
@@ -106,6 +131,8 @@ const MAX_INVALID = 2;
 const MAX_PDF_READS = 2;
 /** Pages without a text layer may cost a vision call; the whole build shares this many. */
 const VISION_PAGES_PER_BUILD = 6;
+/** PDF pages one build may read in total, across documents and windows. */
+const PDF_PAGES_PER_BUILD = 40;
 
 const clip = (text: string, max = STEP_CHARS) => (text.length <= max ? text : `${text.slice(0, max)}…`);
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -135,8 +162,9 @@ export async function researchTerms(
 	let turns = 0;
 	let tools = 0;
 	let invalid = 0;
-	let pdfReads = 0;
+	const pdfDocs = new Set<string>();
 	let visionLeft = VISION_PAGES_PER_BUILD;
+	let pagesLeft = PDF_PAGES_PER_BUILD;
 
 	const outcome = (stop: ResearchOutcome["stop"], terms: ResearchTerm[], unresolved: string[]): ResearchOutcome => ({
 		stop,
@@ -207,13 +235,24 @@ export async function researchTerms(
 			if (invalid >= MAX_INVALID) return outcome("error", [], []);
 			continue;
 		}
-		const already = pages.get(action.url);
+		const cacheKey = `${action.url}#${action.pages ? `${action.pages.from}-${action.pages.to}` : "first"}`;
+		const already = pages.get(cacheKey);
 		if (already) {
 			steps.push({ action: "read", input: action.url, summary: `already read in this build · ${already.chars} chars` });
 			continue;
 		}
 		const kind = seenUrls.get(action.url) ?? "html";
-		if (kind === "pdf" && pdfReads >= MAX_PDF_READS) {
+		if (kind === "pdf" && pagesLeft <= 0) {
+			invalid += 1;
+			steps.push({
+				action: "invalid",
+				input: action.url,
+				summary: `this build has read its ${PDF_PAGES_PER_BUILD} PDF pages; work from what you have or finish`,
+			});
+			if (invalid >= MAX_INVALID) return outcome("error", [], []);
+			continue;
+		}
+		if (kind === "pdf" && !pdfDocs.has(action.url) && pdfDocs.size >= MAX_PDF_READS) {
 			invalid += 1;
 			steps.push({
 				action: "invalid",
@@ -224,15 +263,24 @@ export async function researchTerms(
 			continue;
 		}
 		tools += 1;
-		if (kind === "pdf") pdfReads += 1;
+		if (kind === "pdf") pdfDocs.add(action.url);
 		try {
-			const page = await deps.read(action.url, visionLeft);
-			pages.set(action.url, page);
+			const page = await deps.read(action.url, {
+				maxVisionPages: visionLeft,
+				maxPages: pagesLeft,
+				...(action.pages ? { pages: action.pages } : {}),
+			});
+			pages.set(cacheKey, page);
 			visionLeft = Math.max(0, visionLeft - (page.visionPages ?? 0));
+			pagesLeft = Math.max(0, pagesLeft - (page.pages ?? 0));
+			const more =
+				page.pageCount !== undefined && page.pages !== undefined && page.pages < page.pageCount && page.toPage !== undefined
+					? ` (pages ${page.toPage - page.pages + 1}-${page.toPage} of ${page.pageCount}; ask for "${page.toPage + 1}-${page.pageCount}" for the rest)`
+					: "";
 			steps.push({
 				action: "read",
 				input: page.url,
-				summary: `${page.chars} chars: ${page.title}${page.visionPages ? ` · ${page.visionPages} page(s) by vision` : ""}\n${clip(page.text)}`,
+				summary: `${page.chars} chars: ${page.title}${page.visionPages ? ` · ${page.visionPages} page(s) by vision` : ""}${more}\n${clip(page.text)}`,
 			});
 		} catch (error) {
 			steps.push({ action: "read", input: action.url, summary: `could not read: ${message(error)}` });

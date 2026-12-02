@@ -481,8 +481,10 @@ async function readPdfResponse(target: URL, res: Response, opts: FetchOptions): 
 	const bytes = await readCapped(res, limits.bytes);
 	const outcome = await readPdf(bytes, {
 		...(reader ? { reader } : {}),
-		limits: { ...ingestLimits(env), maxPdfBytes: limits.bytes, maxPdfPages: limits.pages },
+		limits: { ...ingestLimits(env), maxPdfBytes: limits.bytes, maxPdfPages: Math.min(limits.pages, opts.maxPages ?? limits.pages) },
 		maxVisionPages: budget,
+		truncate: true,
+		...(opts.pages ? { pages: opts.pages } : {}),
 		signal,
 	});
 	const text = outcome.pages
@@ -504,7 +506,9 @@ async function readPdfResponse(target: URL, res: Response, opts: FetchOptions): 
 		text: text.slice(0, max),
 		chars: Math.min(text.length, max),
 		truncated: text.length > max,
-		pages: outcome.pageCount,
+		pages: outcome.pagesRead,
+		pageCount: outcome.pageCount,
+		toPage: outcome.to,
 		visionPages: outcome.scannedPages,
 	};
 }
@@ -520,8 +524,12 @@ export type FetchedPage = {
 	text: string;
 	chars: number;
 	truncated: boolean;
-	/** Pages in a PDF; absent for an HTML page. */
+	/** Pages read in this call; absent for an HTML page. */
 	pages?: number;
+	/** Pages in the whole PDF, so a caller can ask for the rest. */
+	pageCount?: number;
+	/** Last page of the window that was read (1-based). */
+	toPage?: number;
 	/** Pages a vision model had to read because they carried no text layer. */
 	visionPages?: number;
 };
@@ -676,6 +684,10 @@ export type FetchOptions = {
 	maxChars?: number;
 	/** How many vision pages this call may still spend; the build keeps the total. */
 	maxVisionPages?: number;
+	/** Read only this window of a PDF (1-based, inclusive); absent takes the first pages. */
+	pages?: { from: number; to: number };
+	/** How many pages this call may read at most; the build keeps the total. */
+	maxPages?: number;
 	env?: NodeJS.ProcessEnv;
 };
 
@@ -691,7 +703,7 @@ export async function fetchPage(url: string, opts: FetchOptions = {}): Promise<F
 			tool,
 			ms: Date.now() - started,
 			ok: true,
-			summary: `${page.pages ? `${page.pages} pages${page.visionPages ? `, ${page.visionPages} by vision` : ""} · ` : ""}${page.chars} chars from ${page.title || page.url}`,
+			summary: `${page.pages ? `${page.pages < (page.pageCount ?? 0) ? `${page.pages} of ${page.pageCount} pages` : `${page.pages} pages`}${page.visionPages ? `, ${page.visionPages} by vision` : ""} · ` : ""}${page.chars} chars from ${page.title || page.url}`,
 			detail: page.text.slice(0, 1_500),
 		});
 		return page;

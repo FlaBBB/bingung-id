@@ -32,6 +32,10 @@
  * against an outside source even when the search had found one. The harness now reads the top hits
  * and the prompt shows the page text; when no page can be read, the snippet stands in as before.
  *
+ * extract-17 reads a long PDF in pages instead of refusing it. A 36-page deck hit the 20-page cap and
+ * was reported as a failure with nothing read; the read action now takes a page window and a partial
+ * read comes back as content with the rest named, so the model chooses whether to ask for more.
+ *
  * extract-16 raises the fan-out a concept may have from four to six. extract-15's spine rule asks the
  * root to open one proposition per kind, and a category with four kinds plus what it measures opens
  * five or six: the rubric rejected the very shape the prompt had just asked for.
@@ -50,7 +54,7 @@
  * is built.
  */
 
-export const PROMPT_VERSION = "extract-16";
+export const PROMPT_VERSION = "extract-17";
 
 /**
  * What the learner chose to map, when the gate asked.
@@ -452,6 +456,9 @@ const EVIDENCE_RULES = `Rules:
   term because of it: a snippet is a hint, the page is the evidence. A result marked "pdf" is
   readable too — its text layer is quoted, and pages without one are read by a vision model, so it
   is slower; read one when it is the source that states the term.
+- A long PDF is read in pages. "pages" takes one window ("1-20", "21-36", or one page). When a read
+  reports that it covered only part of the document, ask for the next window if you still need it;
+  do not discard the source because it is long.
 - finish: one entry per term you want to rewrite
     { "key": "c2", "canonical": "kasus dasar", "confidence": 0.9, "reason": "...", "basis": "web" }
   "basis" is "web" only when a page you read states it, "knowledge" otherwise. List in "unresolved"
@@ -486,7 +493,7 @@ ${state.material}
 
 Tools, ONE per reply:
   { "action": "search", "query": "...", "thought": "..." }
-  { "action": "read",   "url": "https://...", "thought": "..." }
+  { "action": "read",   "url": "https://...", "pages": "1-20", "thought": "..." }
   { "action": "finish", "terms": [...], "unresolved": [...], "thought": "..." }
 
 ${EVIDENCE_RULES}

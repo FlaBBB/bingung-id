@@ -147,6 +147,36 @@ describe("a PDF found on the web", () => {
 		}
 	});
 
+	test("a long PDF is read up to the cap and says how much is left", async () => {
+		const restore = stubFetch(() => pdfResponse(fixture("pages-25.pdf")));
+		try {
+			const page = await fetchPage("https://example.com/deck.pdf", { env: {} as NodeJS.ProcessEnv });
+			expect(page.pages).toBe(20);
+			expect(page.pageCount).toBe(25);
+			expect(page.toPage).toBe(20);
+			expect(page.text).toContain("Page 1:");
+			expect(page.text).toContain("Page 20:");
+			expect(page.text).not.toContain("Page 25:");
+		} finally {
+			restore();
+		}
+	});
+
+	test("a page window reads the rest of a long PDF", async () => {
+		const restore = stubFetch(() => pdfResponse(fixture("pages-25.pdf")));
+		try {
+			const page = await fetchPage("https://example.com/deck.pdf", {
+				env: {} as NodeJS.ProcessEnv,
+				pages: { from: 21, to: 25 },
+			});
+			expect(page.pages).toBe(5);
+			expect(page.text).toContain("Page 21:");
+			expect(page.text).not.toContain("Page 1:");
+		} finally {
+			restore();
+		}
+	});
+
 	test("an HTML page is still an HTML page", async () => {
 		const restore = stubFetch(
 			() => new Response("<html><body><article><p>O(log N) finds a name by halving the sorted pile of cards at every step, which is why the number of checks grows so slowly.</p></article></body></html>", { headers: { "content-type": "text/html" } }),

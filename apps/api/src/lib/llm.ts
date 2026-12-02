@@ -489,7 +489,7 @@ async function reconcileTerminology(
 					traced(budget, cfg, name, prompt, maxTokens),
 				search: async (query) =>
 					(await searchChain({ query, limit: 5, signal: callSignal(budget), tracer: budget.tracer })).hits,
-				read: (url, maxVisionPages) => fetchPage(url, { signal: callSignal(budget), tracer: budget.tracer, maxVisionPages }),
+				read: (url, options) => fetchPage(url, { signal: callSignal(budget), tracer: budget.tracer, ...options }),
 			},
 		);
 		// "finish" with no rewrites is an answer ("all terms are correct"), not a failure.

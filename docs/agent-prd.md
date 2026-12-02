@@ -102,6 +102,7 @@ them, and `RECONCILE_LOOP=off` restores the single search-then-read call that re
 | Model reply cut at the token limit | `finishReason` recorded as `reply.truncated`; the relation budget scales with the proposition target (1200 + 220 × max, cap 5 200) | the same call retries at a lower effort, then with no reasoning at all | nothing |
 | Reasoning eats the whole drafting budget | reasoning allowance capped per effort (4k at `low`) and the ladder ends with `reasoning_effort` omitted; once reached, the process stays there | next call starts without reasoning | nothing |
 | A page or a search cannot be read | public-address guard, 8 s/page, "not a readable page"; the failure is recorded | the snippet stands in for the page; the run's failure report names it | nothing in the map; the run screen lists it |
+| A PDF is longer than one read | the page window: 20 pages per read, 40 per build, 2 documents per build; the window is read and the rest is named | the next window (`"pages": "21-36"`), another result, or finish | nothing — a partial read is a result, not a failure |
 | Model returns nothing buildable in three passes | — | `draft: null` | "No usable map after 3 attempts — the model failed, not your transcript. Press Build again." |
 | Model unreachable / timeout | route returns 502/504; each ladder rung gets its own 90 s inside the build's 300 s | — | error with the request id; retry is an infrastructure action |
 | Terminology loop runs out of turns/tools/time | `research.budget` guard in the trace; forced finish without tools | the forced answer, or the single call | nothing |
@@ -117,14 +118,14 @@ The same invariants apply to every input type. A tool may not invent text.
 | PDF | built (`POST /api/ingest/pdf`) | text layer first; a page without one is read by vision when configured, and labelled "vision"; no page is ever OCR-guessed silently. The same limit applies after extraction |
 | Audio | built (`POST /api/ingest/transcribe`) | Mistral Voxtral; returns text, language, duration and the notation it kept. A transcript that fails the length/quality gate is the speech error, not a fake map |
 | Web page | built, **terminology only** | the evidence loop searches and reads pages to settle how a term is spelled (`lib/web.ts`, `lib/research.ts`). A page may never become material: every relation still needs a verbatim span from the uploaded lecture |
-| Web PDF | built, **terminology only** | the same rule as an uploaded PDF: the text layer is read for free, and a page without one goes to vision (`documentBinding`) — capped at 10 MB, 20 pages, 4 vision pages per document, two PDFs and six vision pages per build, 20 s per document. A PDF that cannot yield text is a reported failure, and the loop picks another result |
+| Web PDF | built, **terminology only** | the same rule as an uploaded PDF: the text layer is read for free, and a page without one goes to vision (`documentBinding`). Caps: 10 MB, 20 pages per read, 4 vision pages per document, 20 s per document; per build, two documents, 40 pages and six vision pages. A long document is **read in windows** — the first 20 pages come back with the rest named, and the model may ask for `"pages": "21-36"` instead of losing the source. A PDF that cannot yield any text is a reported failure, and the loop picks another result |
 
 Every new ingest path must end at the same build pipeline (`/api/runs` for the workbench, `/api/build` for the
 account flow); none may bypass grounding or the repair loop.
 
 ## 6. Prompt rules (do not delete)
 
-Current version: `extract-16` (`lib/prompt.ts`). The checks behind every rule are in `lib/quality.ts`; the
+Current version: `extract-17` (`lib/prompt.ts`). The checks behind every rule are in `lib/quality.ts`; the
 evidence and thresholds are in `docs/research/concept-map-quality.md`. Every prompt edit bumps the version —
 past and future maps are only comparable when the rules that produced them are named.
 
@@ -147,7 +148,7 @@ past and future maps are only comparable when the rules that produced them are n
   (`bertambah seiring`, `seiring dengan`); never a link that repeats a node label. Tier A ("terkait",
   "melibatkan") is banned, Tier B ("adalah", "memiliki") is capped at a quarter, Tier C verbs ("meningkat",
   "tumbuh") need their complement; the same link at most twice.
-- **Terminology** (the loop): one action per reply — `search`, `read` or `finish` — with a one-line `thought`.
+- **Terminology** (the loop): one action per reply — `search`, `read` or `finish` — with a one-line `thought`. A `read` may name a page window (`"pages": "1-20"`); a partial read says which pages it covered and what is left.
   A rewrite carries `canonical`, `confidence`, `reason` and `basis`; only what the evidence supports is
   rewritten, the lecturer's language is kept, and terms that are already correct are left alone. A URL must
   have appeared in a result this build.

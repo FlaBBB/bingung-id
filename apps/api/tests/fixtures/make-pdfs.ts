@@ -3,10 +3,12 @@
  *
  *   bun apps/api/tests/fixtures/make-pdfs.ts
  *
- * Two tiny, hand-built PDFs:
+ * Three tiny, hand-built PDFs:
  *   text-layer.pdf — one page with a real text layer (standard-14 Helvetica, two lines);
  *   scanned.pdf    — one page whose only content is a full-page image (a "scan"), so the reader has
- *                    to fall back to the vision capability.
+ *                    to fall back to the vision capability;
+ *   pages-25.pdf   — twenty-five pages with a text layer, for the page-window tests: a document
+ *                    longer than a read is allowed to take at once.
  *
  * They are written here rather than committed as opaque blobs so the fixture stays explainable.
  */
@@ -108,6 +110,26 @@ async function scannedPdf(): Promise<Uint8Array> {
 	return buildPdf(objects);
 }
 
+/** pages-25.pdf: twenty-five pages, one line of real text each. */
+function multiPagePdf(count = 25): Uint8Array {
+	const objects: Uint8Array[] = [
+		enc("<< /Type /Catalog /Pages 2 0 R >>"),
+		enc(`<< /Type /Pages /Kids [${Array.from({ length: count }, (_, index) => `${4 + index * 2} 0 R`).join(" ")}] /Count ${count} >>`),
+		enc("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+	];
+	for (let index = 0; index < count; index += 1) {
+		const content = enc(`BT /F1 24 Tf 60 700 Td (Page ${index + 1}: recursion needs a base case) Tj ET`);
+		objects.push(
+			enc(
+				`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + index * 2} 0 R >>`,
+			),
+		);
+		objects.push(new Uint8Array([...enc(`<< /Length ${content.byteLength} >>\nstream\n`), ...content, ...enc("\nendstream")]));
+	}
+	return buildPdf(objects);
+}
+
 writeFileSync(join(here, "text-layer.pdf"), textLayerPdf());
 writeFileSync(join(here, "scanned.pdf"), await scannedPdf());
-console.log("wrote text-layer.pdf and scanned.pdf");
+writeFileSync(join(here, "pages-25.pdf"), multiPagePdf());
+console.log("wrote text-layer.pdf, scanned.pdf and pages-25.pdf");

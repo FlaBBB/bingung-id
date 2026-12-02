@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { coerceJson } from "@/lib/json.ts";
-import { parseAction, researchBudget, researchEnabled, researchTerms } from "@/lib/research.ts";
+import { parseAction, parsePageRange, researchBudget, researchEnabled, researchTerms } from "@/lib/research.ts";
 import { createTracer, type TraceEvent } from "@/lib/trace.ts";
 import type { FetchedPage, SearchHit } from "@/lib/web.ts";
 
@@ -155,6 +155,26 @@ describe("the evidence loop", () => {
 		expect(outcome.steps.some((step) => step.summary.includes("already read"))).toBe(true);
 	});
 
+	test("a page window is passed to the reader and the rest is named", async () => {
+		const seen: ({ from: number; to: number } | undefined)[] = [];
+		const { deps: d } = deps(
+			[
+				action({ action: "search", query: "big o" }),
+				action({ action: "read", url: "https://x.test/big-o", pages: "1-20" }),
+				action({ action: "finish", terms: [], unresolved: [] }),
+			],
+			{
+				read: async (url: string, options: { pages?: { from: number; to: number } }) => {
+					seen.push(options.pages);
+					return { ...page(url), pages: 20, pageCount: 25, toPage: 20 };
+				},
+			},
+		);
+		const outcome = await researchTerms({ terms, material: "materi", budget: researchBudget({}) }, d);
+		expect(seen[0]).toEqual({ from: 1, to: 20 });
+		expect(outcome.steps.some((step) => step.summary.includes('ask for "21-25" for the rest'))).toBe(true);
+	});
+
 	test("a third PDF in one build is refused instead of read", async () => {
 		const pdfHits: SearchHit[] = ["a", "b", "c"].map((name) => ({
 			title: `Lecture ${name}`,
@@ -209,6 +229,20 @@ describe("budget and actions", () => {
 			terms: [{ key: "c1" }],
 			unresolved: ["c2"],
 		});
+	});
+
+	test("a page range is read from the action, and a bad one is rejected", () => {
+		expect(parsePageRange("1-20")).toEqual({ from: 1, to: 20 });
+		expect(parsePageRange("21–36")).toEqual({ from: 21, to: 36 });
+		expect(parsePageRange("5")).toEqual({ from: 5, to: 5 });
+		expect(parsePageRange("20-1")).toBeNull();
+		expect(parsePageRange("one")).toBeNull();
+		expect(parseAction({ action: "read", url: "https://x.test/a.pdf", pages: "1-20" })).toEqual({
+			action: "read",
+			url: "https://x.test/a.pdf",
+			pages: { from: 1, to: 20 },
+		});
+		expect(() => parseAction({ action: "read", url: "https://x.test/a.pdf", pages: "end" })).toThrow(/page range/);
 	});
 
 	test("a fenced reply is still an action", () => {
