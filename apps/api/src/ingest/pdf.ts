@@ -43,7 +43,11 @@ export type PdfOutcome = {
 	scannedPages: number;
 	/** Pages with no text at all, by any route. */
 	emptyPages: number;
+	/** Pages left unread because the vision budget ran out, rather than because they were blank. */
+	skippedVision: number;
 	pageCount: number;
+	/** The document's own title, when the file declares one. */
+	title?: string;
 };
 
 /** A rendering cap: one page is sent at a time, at a resolution that keeps 9pt body text legible. */
@@ -75,10 +79,13 @@ function standardFontsUrl(): string {
 const VISION_CONCURRENCY = 3;
 
 export type PdfReadOptions = {
-	reader: PageReader;
+	/** The vision capability. Omitted for a source read for evidence: text layer only, no model. */
+	reader?: PageReader;
 	limits: IngestLimits;
 	/** A page whose text layer has fewer characters than this is treated as having none. */
 	textLayerMinChars?: number;
+	/** How many pages without a text layer may be sent to vision. Default: no limit. */
+	maxVisionPages?: number;
 	signal?: AbortSignal;
 	onPage?: (page: PdfPage, total: number) => void;
 	tracer?: Tracer;
@@ -113,6 +120,7 @@ export async function readPdf(bytes: Uint8Array, options: PdfReadOptions): Promi
 		useSystemFonts: false,
 	});
 	let pdf: Awaited<typeof task.promise>;
+	let title: string | undefined;
 	try {
 		pdf = await task.promise;
 	} catch (error) {
@@ -132,7 +140,20 @@ export async function readPdf(bytes: Uint8Array, options: PdfReadOptions): Promi
 			);
 		}
 
+		// Some files carry a title; when they do, a web page has a name that is not its URL.
+		title = await pdf
+			.getMetadata()
+			.then((meta) => {
+				const raw = (meta.info as { Title?: unknown } | undefined)?.Title;
+				return typeof raw === "string" && raw.trim() !== "" ? raw.trim().slice(0, 200) : undefined;
+			})
+			.catch(() => undefined);
+
 		const numbers = Array.from({ length: pdf.numPages }, (_, index) => index + 1);
+		const visionBudget = options.maxVisionPages ?? Number.POSITIVE_INFINITY;
+		let usedVision = 0;
+		let skippedVision = 0;
+
 		const pages = await mapPool(numbers, VISION_CONCURRENCY, async (number) => {
 			options.signal?.throwIfAborted();
 			const page = await pdf.getPage(number);
@@ -142,14 +163,20 @@ export async function readPdf(bytes: Uint8Array, options: PdfReadOptions): Promi
 					? { number, source: "text-layer", markdown: textLayer }
 					: { number, source: "empty", markdown: "" };
 
-			if (result.source === "empty") {
-				const image = await renderPage(page, number);
-				const markdown = image ? (await options.reader.readPage(image, options.reader.config, {
-					signal: options.signal,
-					label: `page:${number}`,
-				})).trim() : "";
-				result.source = markdown === "" ? "empty" : "vision";
-				result.markdown = markdown;
+			if (result.source === "empty" && options.reader) {
+				if (usedVision < visionBudget) {
+					usedVision += 1;
+					const image = await renderPage(page, number);
+					const markdown = image ? (await options.reader.readPage(image, options.reader.config, {
+						signal: options.signal,
+						label: `page:${number}`,
+					})).trim() : "";
+					result.source = markdown === "" ? "empty" : "vision";
+					result.markdown = markdown;
+				} else {
+					// The budget ran out, not the page: say so instead of calling it blank.
+					skippedVision += 1;
+				}
 			}
 			page.cleanup();
 			options.onPage?.(result, numbers.length);
@@ -160,7 +187,9 @@ export async function readPdf(bytes: Uint8Array, options: PdfReadOptions): Promi
 			pages,
 			scannedPages: pages.filter((page) => page.source === "vision").length,
 			emptyPages: pages.filter((page) => page.source === "empty").length,
+			skippedVision,
 			pageCount: pages.length,
+			...(title ? { title } : {}),
 		};
 	} finally {
 		// destroy() lives on the loading task: it releases the pdf.js worker and its parsed objects,

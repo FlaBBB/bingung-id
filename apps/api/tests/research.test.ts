@@ -134,6 +134,48 @@ describe("the evidence loop", () => {
 		expect(calls).toBe(0);
 	});
 
+	test("a page already read is not fetched twice", async () => {
+		let reads = 0;
+		const { deps: d } = deps(
+			[
+				action({ action: "search", query: "big o" }),
+				action({ action: "read", url: "https://x.test/big-o" }),
+				action({ action: "read", url: "https://x.test/big-o" }),
+				action({ action: "finish", terms: [], unresolved: [] }),
+			],
+			{
+				read: async (url: string) => {
+					reads += 1;
+					return page(url);
+				},
+			},
+		);
+		const outcome = await researchTerms({ terms, material: "materi", budget: researchBudget({}) }, d);
+		expect(reads).toBe(1);
+		expect(outcome.steps.some((step) => step.summary.includes("already read"))).toBe(true);
+	});
+
+	test("a third PDF in one build is refused instead of read", async () => {
+		const pdfHits: SearchHit[] = ["a", "b", "c"].map((name) => ({
+			title: `Lecture ${name}`,
+			url: `https://x.test/${name}.pdf`,
+			snippet: "a lecture",
+			kind: "pdf" as const,
+		}));
+		const { deps: d } = deps(
+			[
+				action({ action: "search", query: "big o" }),
+				action({ action: "read", url: "https://x.test/a.pdf" }),
+				action({ action: "read", url: "https://x.test/b.pdf" }),
+				action({ action: "read", url: "https://x.test/c.pdf" }),
+				action({ action: "finish", terms: [], unresolved: [] }),
+			],
+			{ search: async () => pdfHits },
+		);
+		const outcome = await researchTerms({ terms, material: "materi", budget: researchBudget({}) }, d);
+		expect(outcome.steps.some((step) => step.summary.includes("already read 2 PDFs"))).toBe(true);
+	});
+
 	test("two malformed replies end the loop instead of paying for a third", async () => {
 		const { deps: d } = deps(["not json", "{\"action\":\"dance\"}", "never reached"]);
 		const outcome = await researchTerms({ terms, material: "materi", budget: researchBudget({}) }, d);

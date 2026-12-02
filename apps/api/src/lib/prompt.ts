@@ -449,7 +449,9 @@ const EVIDENCE_RULES = `Rules:
   pages. If a result cannot be read (a PDF, a 403), pick another result instead of searching again.
 - read: ONE url that appeared in a result above, and prefer one you have not read yet. You cannot
   read an address you have not seen; the harness will refuse one. Read a page before you rewrite a
-  term because of it: a snippet is a hint, the page is the evidence.
+  term because of it: a snippet is a hint, the page is the evidence. A result marked "pdf" is
+  readable too — its text layer is quoted, and pages without one are read by a vision model, so it
+  is slower; read one when it is the source that states the term.
 - finish: one entry per term you want to rewrite
     { "key": "c2", "canonical": "kasus dasar", "confidence": 0.9, "reason": "...", "basis": "web" }
   "basis" is "web" only when a page you read states it, "knowledge" otherwise. List in "unresolved"

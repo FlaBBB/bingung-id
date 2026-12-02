@@ -117,6 +117,7 @@ The same invariants apply to every input type. A tool may not invent text.
 | PDF | built (`POST /api/ingest/pdf`) | text layer first; a page without one is read by vision when configured, and labelled "vision"; no page is ever OCR-guessed silently. The same limit applies after extraction |
 | Audio | built (`POST /api/ingest/transcribe`) | Mistral Voxtral; returns text, language, duration and the notation it kept. A transcript that fails the length/quality gate is the speech error, not a fake map |
 | Web page | built, **terminology only** | the evidence loop searches and reads pages to settle how a term is spelled (`lib/web.ts`, `lib/research.ts`). A page may never become material: every relation still needs a verbatim span from the uploaded lecture |
+| Web PDF | built, **terminology only** | the same rule as an uploaded PDF: the text layer is read for free, and a page without one goes to vision (`documentBinding`) — capped at 10 MB, 20 pages, 4 vision pages per document, two PDFs and six vision pages per build, 20 s per document. A PDF that cannot yield text is a reported failure, and the loop picks another result |
 
 Every new ingest path must end at the same build pipeline (`/api/runs` for the workbench, `/api/build` for the
 account flow); none may bypass grounding or the repair loop.

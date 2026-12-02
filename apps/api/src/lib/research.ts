@@ -43,7 +43,8 @@ export type ResearchDeps = {
 	/** One chat call. `stage` names the turn so the trace reads as a sequence. */
 	chat: (prompt: string, maxTokens: number, stage: string) => Promise<string>;
 	search: (query: string) => Promise<SearchHit[]>;
-	read: (url: string) => Promise<FetchedPage>;
+	/** `maxVisionPages` is what the build has left to spend on pages without a text layer. */
+	read: (url: string, maxVisionPages: number) => Promise<FetchedPage>;
 };
 
 /** One entry of a finish reply, still untrusted until `parseRewrites` has read it. */
@@ -101,6 +102,10 @@ const STEP_CHARS = 1_200;
 const MATERIAL_CHARS = 6_000;
 /** Two malformed replies in a row means the model is not going to produce one; stop paying for it. */
 const MAX_INVALID = 2;
+/** A PDF is worth reading, but it is the slowest source: two per build is enough for terminology. */
+const MAX_PDF_READS = 2;
+/** Pages without a text layer may cost a vision call; the whole build shares this many. */
+const VISION_PAGES_PER_BUILD = 6;
 
 const clip = (text: string, max = STEP_CHARS) => (text.length <= max ? text : `${text.slice(0, max)}…`);
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -123,10 +128,15 @@ export async function researchTerms(
 	deps: ResearchDeps,
 ): Promise<ResearchOutcome> {
 	const steps: EvidenceStep[] = [];
-	const seenUrls = new Set<string>();
+	/** Every URL a search returned, with what it is: a PDF is readable but slower. */
+	const seenUrls = new Map<string, "html" | "pdf">();
+	/** Pages already read in this build: a second read costs a turn, not a request. */
+	const pages = new Map<string, FetchedPage>();
 	let turns = 0;
 	let tools = 0;
 	let invalid = 0;
+	let pdfReads = 0;
+	let visionLeft = VISION_PAGES_PER_BUILD;
 
 	const outcome = (stop: ResearchOutcome["stop"], terms: ResearchTerm[], unresolved: string[]): ResearchOutcome => ({
 		stop,
@@ -174,7 +184,7 @@ export async function researchTerms(
 			tools += 1;
 			try {
 				const hits = await deps.search(action.query);
-				for (const hit of hits) if (hit.url) seenUrls.add(hit.url);
+				for (const hit of hits) if (hit.url) seenUrls.set(hit.url, hit.kind ?? "html");
 				steps.push({
 					action: "search",
 					input: action.query,
@@ -197,10 +207,33 @@ export async function researchTerms(
 			if (invalid >= MAX_INVALID) return outcome("error", [], []);
 			continue;
 		}
+		const already = pages.get(action.url);
+		if (already) {
+			steps.push({ action: "read", input: action.url, summary: `already read in this build · ${already.chars} chars` });
+			continue;
+		}
+		const kind = seenUrls.get(action.url) ?? "html";
+		if (kind === "pdf" && pdfReads >= MAX_PDF_READS) {
+			invalid += 1;
+			steps.push({
+				action: "invalid",
+				input: action.url,
+				summary: `this build already read ${MAX_PDF_READS} PDFs; choose a page or finish`,
+			});
+			if (invalid >= MAX_INVALID) return outcome("error", [], []);
+			continue;
+		}
 		tools += 1;
+		if (kind === "pdf") pdfReads += 1;
 		try {
-			const page = await deps.read(action.url);
-			steps.push({ action: "read", input: page.url, summary: `${page.chars} chars: ${page.title}\n${clip(page.text)}` });
+			const page = await deps.read(action.url, visionLeft);
+			pages.set(action.url, page);
+			visionLeft = Math.max(0, visionLeft - (page.visionPages ?? 0));
+			steps.push({
+				action: "read",
+				input: page.url,
+				summary: `${page.chars} chars: ${page.title}${page.visionPages ? ` · ${page.visionPages} page(s) by vision` : ""}\n${clip(page.text)}`,
+			});
 		} catch (error) {
 			steps.push({ action: "read", input: action.url, summary: `could not read: ${message(error)}` });
 		}
@@ -239,6 +272,6 @@ export async function researchTerms(
 /** Search hits as the model's next context: title, URL and snippet, one block each. */
 function describe(hits: SearchHit[]): string {
 	return hits
-		.map((hit, index) => `${index + 1}. ${hit.title}${hit.url ? `\n   ${hit.url}` : ""}\n   ${hit.snippet}`)
+		.map((hit, index) => `${index + 1}. ${hit.title}${hit.kind ? ` · ${hit.kind}` : ""}${hit.url ? `\n   ${hit.url}` : ""}\n   ${hit.snippet}`)
 		.join("\n");
 }

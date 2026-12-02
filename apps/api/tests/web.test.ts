@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
 	decodeEntities,
 	fetchEvidence,
@@ -72,7 +74,7 @@ describe("fetching a page", () => {
 
 	test("WEB_FETCH=off reads nothing and keeps the snippets", async () => {
 		const evidence = await fetchEvidence(
-			[{ title: "T", snippet: "snippet only", url: "https://example.test/" }],
+			[{ title: "T", snippet: "snippet only", url: "https://example.com/" }],
 			{ env: { WEB_FETCH: "off" } as NodeJS.ProcessEnv },
 		);
 		expect(evidence.pages).toEqual([]);
@@ -94,5 +96,67 @@ describe("evidence for the prompt", () => {
 	test("a snippet stands in when no page could be read", () => {
 		const text = formatEvidence({ hits: [{ title: "Big O", snippet: "hanya cuplikan" }], pages: [], failures: [] });
 		expect(text).toContain("hanya cuplikan");
+	});
+});
+
+describe("a PDF found on the web", () => {
+	const fixture = (name: string) => new Uint8Array(readFileSync(join(import.meta.dir, "fixtures", name)));
+	const pdfResponse = (bytes: Uint8Array, headers: Record<string, string> = {}) =>
+		new Response(bytes, { status: 200, headers: { "content-type": "application/pdf", ...headers } });
+	const stubFetch = (response: () => Response) => {
+		const original = globalThis.fetch;
+		globalThis.fetch = (async () => response()) as unknown as typeof fetch;
+		return () => {
+			globalThis.fetch = original;
+		};
+	};
+
+	test("a PDF with a text layer is read and quoted", async () => {
+		const restore = stubFetch(() => pdfResponse(fixture("text-layer.pdf")));
+		try {
+			// No provider keys: the vision binding is unavailable, and a text-layer PDF must not need it.
+			const page = await fetchPage("https://example.com/lecture.pdf", { env: {} as NodeJS.ProcessEnv });
+			expect(page.text).toContain("Inheritance lets a subclass reuse methods");
+			expect(page.pages).toBe(1);
+			expect(page.visionPages).toBe(0);
+			expect(page.title).toContain("lecture.pdf");
+		} finally {
+			restore();
+		}
+	});
+
+	test("a scanned PDF without a vision capability is refused with a reason", async () => {
+		const restore = stubFetch(() => pdfResponse(fixture("scanned.pdf")));
+		try {
+			await expect(fetchPage("https://example.com/scan.pdf", { env: {} as NodeJS.ProcessEnv })).rejects.toThrow(
+				/no text layer/,
+			);
+		} finally {
+			restore();
+		}
+	});
+
+	test("a PDF over the byte cap is refused before it is buffered", async () => {
+		const restore = stubFetch(() => pdfResponse(new Uint8Array(0), { "content-length": String(11 * 1024 * 1024) }));
+		try {
+			await expect(fetchPage("https://example.com/huge.pdf", { env: {} as NodeJS.ProcessEnv })).rejects.toThrow(
+				/larger than 10 MB/,
+			);
+		} finally {
+			restore();
+		}
+	});
+
+	test("an HTML page is still an HTML page", async () => {
+		const restore = stubFetch(
+			() => new Response("<html><body><article><p>O(log N) finds a name by halving the sorted pile of cards at every step, which is why the number of checks grows so slowly.</p></article></body></html>", { headers: { "content-type": "text/html" } }),
+		);
+		try {
+			const page = await fetchPage("https://example.com/article", { env: {} as NodeJS.ProcessEnv });
+			expect(page.text).toContain("halving the sorted pile of cards");
+			expect(page.pages).toBeUndefined();
+		} finally {
+			restore();
+		}
 	});
 });

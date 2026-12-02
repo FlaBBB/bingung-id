@@ -21,9 +21,18 @@
 
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { readPdf } from "@/ingest/pdf.ts";
+import { ingestLimits } from "@/lib/ingest-limits.ts";
 import { type Tracer, traceReply } from "@/lib/trace.ts";
+import { documentBinding } from "@/providers/registry.ts";
 
-export type SearchHit = { title: string; snippet: string; url?: string };
+export type SearchHit = {
+	title: string;
+	snippet: string;
+	url?: string;
+	/** What kind of document the URL points at, so the loop knows a PDF is readable but slower. */
+	kind?: "html" | "pdf";
+};
 
 export type SearchOutcome = {
 	hits: SearchHit[];
@@ -335,7 +344,9 @@ export async function searchChain(params: SearchParams, env: NodeJS.ProcessEnv =
 		const started = Date.now();
 		try {
 			params.tracer?.event({ kind: "tool.call", tool: `search:${id}`, args: { query: params.query, limit: params.limit } });
-			const hits = (await provider.search(params, env)).slice(0, params.limit);
+			const hits = (await provider.search(params, env))
+				.slice(0, params.limit)
+				.map((hit) => ({ ...hit, kind: searchHitKind(hit.url) }));
 			const ok = hits.length > 0;
 			params.tracer?.event({
 				kind: "tool.result",
@@ -365,7 +376,7 @@ export function formatHits(hits: SearchHit[], maxChars = 1200): string {
 /** What a search actually returned, for the trace: title, URL and snippet, one block per hit. */
 export function describeHits(hits: SearchHit[]): string {
 	return hits
-		.map((hit, index) => `${index + 1}. ${hit.title}${hit.url ? `\n   ${hit.url}` : ""}\n   ${hit.snippet}`)
+		.map((hit, index) => `${index + 1}. ${hit.title}${hit.kind ? ` · ${hit.kind}` : ""}${hit.url ? `\n   ${hit.url}` : ""}\n   ${hit.snippet}`)
 		.join("\n\n");
 }
 
@@ -388,7 +399,132 @@ const MAX_REDIRECTS = 3;
 /** Two hits: enough to cross-check a term, cheap enough for a stage that runs on every attempt. */
 const PAGES_PER_QUERY = 2;
 
-export type FetchedPage = { url: string; title: string; text: string; chars: number; truncated: boolean };
+/** Caps for a PDF found on the web: a slide deck, not a scanned book. */
+const PDF_BYTES = 10 * 1024 * 1024;
+const PDF_PAGES = 20;
+const PDF_VISION_PAGES = 4;
+const PDF_TIMEOUT_MS = 20_000;
+
+const envNumber = (value: string | undefined, fallback: number) => {
+	const parsed = Number(value);
+	return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+};
+
+/** The caps this process enforces, overridable by env for one deployment. */
+function pdfCaps(env: NodeJS.ProcessEnv) {
+	return {
+		bytes: envNumber(env.WEB_PDF_MAX_BYTES, PDF_BYTES),
+		pages: envNumber(env.WEB_PDF_MAX_PAGES, PDF_PAGES),
+		visionPages: envNumber(env.WEB_PDF_VISION_PAGES, PDF_VISION_PAGES),
+		timeoutMs: envNumber(env.WEB_PDF_MS, PDF_TIMEOUT_MS),
+	};
+}
+
+const looksLikePdf = (url: URL, contentType: string) =>
+	contentType.includes("application/pdf") || (contentType === "" && /\.pdf(?:[?#]|$)/i.test(url.pathname + url.search));
+
+/** Reads a response body while refusing to buffer more than `max` bytes. */
+async function readCapped(res: Response, max: number): Promise<Uint8Array> {
+	if (!res.body) throw new Error("the response had no body");
+	const reader = res.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		total += value.byteLength;
+		if (total > max) {
+			await reader.cancel().catch(() => {});
+			throw new Error(`the PDF is larger than ${Math.round(max / 1024 / 1024)} MB`);
+		}
+		chunks.push(value);
+	}
+	const bytes = new Uint8Array(total);
+	let at = 0;
+	for (const chunk of chunks) {
+		bytes.set(chunk, at);
+		at += chunk.byteLength;
+	}
+	return bytes;
+}
+
+/**
+ * Reads a PDF as evidence: text layer first, vision only for pages that have none.
+ *
+ * This is the same rule the upload path follows, with two differences that belong to the web: the
+ * page budget is smaller (a slide deck, not a book), and the vision budget is per call so one
+ * document cannot spend a build. A PDF with no text layer and no vision budget is a reported
+ * failure, not an empty success — the loop can pick another result instead of quoting nothing.
+ */
+async function readPdfResponse(target: URL, res: Response, opts: FetchOptions): Promise<FetchedPage> {
+	const env = opts.env ?? process.env;
+	const limits = pdfCaps(env);
+	const declared = Number(res.headers.get("content-length") ?? "0");
+	if (Number.isFinite(declared) && declared > limits.bytes) {
+		await res.body?.cancel().catch(() => {});
+		throw new Error(`the PDF is larger than ${Math.round(limits.bytes / 1024 / 1024)} MB`);
+	}
+	const budget = Math.min(limits.visionPages, opts.maxVisionPages ?? limits.visionPages);
+
+	const binding = documentBinding(env);
+	const reader =
+		binding instanceof Error
+			? undefined
+			: {
+					readPage: binding.document.readPage,
+					config: binding.config,
+					provider: binding.provider,
+				};
+	const signal = opts.signal
+		? AbortSignal.any([AbortSignal.timeout(limits.timeoutMs), opts.signal])
+		: AbortSignal.timeout(limits.timeoutMs);
+	const bytes = await readCapped(res, limits.bytes);
+	const outcome = await readPdf(bytes, {
+		...(reader ? { reader } : {}),
+		limits: { ...ingestLimits(env), maxPdfBytes: limits.bytes, maxPdfPages: limits.pages },
+		maxVisionPages: budget,
+		signal,
+	});
+	const text = outcome.pages
+		.map((page) => page.markdown.trim())
+		.filter((markdown) => markdown !== "")
+		.join("\n\n");
+	if (text.length < 80) {
+		throw new Error(
+			outcome.skippedVision > 0
+				? `the PDF needs vision for ${outcome.skippedVision} page(s) and the budget is spent`
+				: "the PDF has no text layer",
+		);
+	}
+	const max = opts.maxChars ?? PAGE_CHARS;
+	const title = outcome.title ?? (decodeURIComponent(target.pathname.split("/").pop() ?? "") || target.host);
+	return {
+		url: target.toString(),
+		title,
+		text: text.slice(0, max),
+		chars: Math.min(text.length, max),
+		truncated: text.length > max,
+		pages: outcome.pageCount,
+		visionPages: outcome.scannedPages,
+	};
+}
+
+/** Search results carry their kind, because a PDF is readable but slower than a page. */
+export function searchHitKind(url: string | undefined): "html" | "pdf" {
+	return url !== undefined && /\.pdf(?:[?#]|$)/i.test(url) ? "pdf" : "html";
+}
+
+export type FetchedPage = {
+	url: string;
+	title: string;
+	text: string;
+	chars: number;
+	truncated: boolean;
+	/** Pages in a PDF; absent for an HTML page. */
+	pages?: number;
+	/** Pages a vision model had to read because they carried no text layer. */
+	visionPages?: number;
+};
 
 export type Evidence = {
 	hits: SearchHit[];
@@ -534,7 +670,14 @@ export function titleOf(html: string): string {
 		.slice(0, 160);
 }
 
-export type FetchOptions = { signal?: AbortSignal; tracer?: Tracer; maxChars?: number };
+export type FetchOptions = {
+	signal?: AbortSignal;
+	tracer?: Tracer;
+	maxChars?: number;
+	/** How many vision pages this call may still spend; the build keeps the total. */
+	maxVisionPages?: number;
+	env?: NodeJS.ProcessEnv;
+};
 
 /** Reads one URL as text. Throws a reason the caller records; never retries. */
 export async function fetchPage(url: string, opts: FetchOptions = {}): Promise<FetchedPage> {
@@ -548,7 +691,7 @@ export async function fetchPage(url: string, opts: FetchOptions = {}): Promise<F
 			tool,
 			ms: Date.now() - started,
 			ok: true,
-			summary: `${page.chars} chars from ${page.title || page.url}`,
+			summary: `${page.pages ? `${page.pages} pages${page.visionPages ? `, ${page.visionPages} by vision` : ""} · ` : ""}${page.chars} chars from ${page.title || page.url}`,
 			detail: page.text.slice(0, 1_500),
 		});
 		return page;
@@ -579,6 +722,7 @@ async function readPage(url: string, opts: FetchOptions): Promise<FetchedPage> {
 		}
 		if (!res.ok) throw new Error(`HTTP ${res.status}`);
 		const type = res.headers.get("content-type") ?? "";
+		if (looksLikePdf(target, type)) return readPdfResponse(target, res, opts);
 		if (!/(text\/html|application\/xhtml\+xml|text\/plain)/i.test(type)) {
 			throw new Error(`not a readable page (${type || "no content type"})`);
 		}
