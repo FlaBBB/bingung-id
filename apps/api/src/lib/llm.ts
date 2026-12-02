@@ -1,4 +1,5 @@
 import { DraftReplyError, type Drafter } from "@/lib/draft.ts";
+import { coerceJson } from "@/lib/json.ts";
 import { buildItemPrompt, ITEM_BATCH, ITEM_COUNT, ITEMS_PROMPT_VERSION, parseItems } from "@/lib/items.ts";
 import {
 	type BuildFocus,
@@ -7,8 +8,9 @@ import {
 	buildRelationPrompt,
 } from "@/lib/prompt.ts";
 import { applyRewrites, parseRewrites } from "@/lib/reconcile.ts";
+import { type ResearchBudget, researchEnabled, researchTerms } from "@/lib/research.ts";
 import { type Tracer, tracePrompt, traceReply } from "@/lib/trace.ts";
-import { fetchEvidence, formatEvidence, searchChain } from "@/lib/web.ts";
+import { fetchEvidence, fetchPage, formatEvidence, searchChain } from "@/lib/web.ts";
 import type { DraftConcept, DraftItems, DraftProposition, TestItem } from "@/lib/types.ts";
 
 /**
@@ -45,6 +47,8 @@ export type LlmBudget = {
 	deadline?: AbortSignal;
 	/** Where the build's process trace goes, when a caller wants to show it. */
 	tracer?: Tracer;
+	/** Caps for the evidence loop, shared by every attempt in one build. Absent = loop off. */
+	research?: ResearchBudget;
 };
 
 /** The signal for one call: the per-call timeout, bounded by the request deadline. */
@@ -131,17 +135,7 @@ function completionText(value: unknown): string {
 	return contentToText(message.content);
 }
 
-/** Strip a markdown fence and any prose around the JSON body. */
-export function coerceJson(raw: string): unknown {
-	let s = raw.trim();
-	const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/);
-	if (fence) s = fence[1]!.trim();
-
-	const first = s.indexOf("{");
-	const last = s.lastIndexOf("}");
-	if (first === -1 || last === -1 || last < first) throw new Error("response contained no JSON object");
-	return JSON.parse(s.slice(first, last + 1));
-}
+export { coerceJson } from "@/lib/json.ts";
 
 export function parseConcepts(value: unknown): DraftConcept[] {
 	const v = value as { concepts?: unknown };
@@ -349,6 +343,16 @@ async function chatJson(
  */
 export function llmDrafter(transcript: string, cfg: LlmConfig, budget: LlmBudget, focus?: BuildFocus): Drafter {
 	let stage: ConceptStage | null = null;
+	/**
+	 * Terminology is decided once per build.
+	 *
+	 * The repair loop re-drafts concepts on a second attempt, and running the evidence stage again
+	 * there re-litigated labels that were already settled: with the loop's budget spent, attempt 3
+	 * got a "finish now" call that translated every Indonesian term into English. The decision is
+	 * made once and re-applied by label; a label the new draft does not contain is left alone.
+	 */
+	let decided = false;
+	let remembered: { from: string; to: string }[] = [];
 	return async (feedback) => {
 		if (!stage || feedback.concepts.length > 0) {
 			const conceptPrompt = buildConceptPrompt(transcript, feedback.concepts, transcript, focus);
@@ -362,8 +366,14 @@ export function llmDrafter(transcript: string, cfg: LlmConfig, budget: LlmBudget
 					}),
 				),
 			);
-			stage = parseStage("concepts", () => parseConceptStage(coerceJson(conceptRaw)));
-			stage = await reconcileTerminology(stage, transcript, cfg, budget);
+			const parsed = parseStage("concepts", () => parseConceptStage(coerceJson(conceptRaw)));
+			if (decided) {
+				stage = { ...parsed, concepts: applyRemembered(parsed.concepts, remembered) };
+			} else {
+				stage = await reconcileTerminology(parsed, transcript, cfg, budget);
+				remembered = changedLabels(parsed.concepts, stage.concepts);
+				decided = true;
+			}
 		}
 		const current = stage;
 
@@ -395,6 +405,58 @@ export function llmDrafter(transcript: string, cfg: LlmConfig, budget: LlmBudget
  * the stage untouched, because a map from unrewritten labels is honest while a failed build is not.
  */
 async function reconcileTerminology(
+	stage: ConceptStage,
+	transcript: string,
+	cfg: LlmConfig,
+	budget: LlmBudget,
+): Promise<ConceptStage> {
+	// The loop is the prototype's default: the model decides what to look up, the build owns the caps.
+	// `RECONCILE_LOOP=off` restores the single call, which is also the A/B baseline.
+	if (budget.research && researchEnabled()) {
+		const outcome = await researchTerms(
+			{
+				terms: stage.concepts.map((concept) => ({ key: concept.key, label: concept.label })),
+				material: transcript,
+				budget: budget.research,
+				tracer: budget.tracer,
+				signal: callSignal(budget),
+			},
+			{
+				chat: (prompt, maxTokens, name) =>
+					traced(budget, name, prompt, () =>
+						chatJson(cfg, prompt, {
+							maxTokens,
+							temperature: 0,
+							signal: callSignal(budget),
+							effort: cfg.jsonEffort,
+						}),
+					),
+				search: async (query) =>
+					(await searchChain({ query, limit: 5, signal: callSignal(budget), tracer: budget.tracer })).hits,
+				read: (url) => fetchPage(url, { signal: callSignal(budget), tracer: budget.tracer }),
+			},
+		);
+		// "finish" with no rewrites is an answer ("all terms are correct"), not a failure.
+		if (outcome.stop === "finish" || outcome.stop === "budget") {
+			try {
+				const result = applyRewrites(stage.concepts, parseRewrites({ terms: outcome.terms }), outcome.unresolved);
+				budget.tracer?.event({
+					kind: "rewrite",
+					applied: result.applied,
+					rejected: result.rejected.map((entry) => `${entry.canonical} — ${entry.why}`),
+					unresolved: outcome.unresolved,
+				});
+				return { ...stage, concepts: result.concepts };
+			} catch {
+				// A finish reply the parser cannot read is a bad turn, not a failed build.
+			}
+		}
+	}
+	return reconcileOnce(stage, transcript, cfg, budget);
+}
+
+/** The single call: one search, one page per hit, one reply. Fallback and A/B baseline. */
+async function reconcileOnce(
 	stage: ConceptStage,
 	transcript: string,
 	cfg: LlmConfig,
@@ -436,6 +498,35 @@ async function reconcileTerminology(
 	} catch {
 		return stage;
 	}
+}
+
+/** The canonical forms decided earlier in this build, applied to a freshly drafted label set. */
+function applyRemembered(
+	concepts: DraftConcept[],
+	rewrites: { from: string; to: string }[],
+): DraftConcept[] {
+	if (rewrites.length === 0) return concepts;
+	const canonical = new Map(rewrites.map((rewrite) => [rewrite.from.toLowerCase(), rewrite.to]));
+	return concepts.map((concept) => {
+		const to = canonical.get(concept.label.toLowerCase());
+		if (to === undefined) return concept;
+		return {
+			...concept,
+			label: to,
+			provenance: "corrected" as const,
+			asWritten: concept.label,
+			note: "canonical form decided earlier in this build",
+		};
+	});
+}
+
+/** What the evidence stage changed, so a later draft can be brought in line without asking again. */
+function changedLabels(before: DraftConcept[], after: DraftConcept[]): { from: string; to: string }[] {
+	const label = new Map(after.map((concept) => [concept.key, concept.label]));
+	return before.flatMap((concept) => {
+		const to = label.get(concept.key);
+		return to !== undefined && to !== concept.label ? [{ from: concept.label, to }] : [];
+	});
 }
 
 /** A reply that does not parse is the model's fault, not the network's: the repair loop gets it. */

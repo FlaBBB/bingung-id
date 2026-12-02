@@ -13,6 +13,7 @@ import {
 } from "@/lib/items.ts";
 import { draftWithRepair } from "@/lib/draft.ts";
 import { analyseMaterial } from "@/lib/gate.ts";
+import { researchBudget } from "@/lib/research.ts";
 import { createTracer, type TraceEvent } from "@/lib/trace.ts";
 import { type GroundingMaterial, type Kit, buildKit, draftToMap, normaliseForGrounding } from "@/lib/kit.ts";
 import { MIN_TRANSCRIPT } from "@/lib/limits.ts";
@@ -207,7 +208,7 @@ async function runMap(args: { material: Material; cfg: LlmConfig; focus?: string
 		llmDrafter(
 			text,
 			args.cfg,
-			{ callTimeoutMs: LLM_CALL_TIMEOUT_MS, deadline: AbortSignal.timeout(LLM_TOTAL_TIMEOUT_MS), tracer },
+			{ callTimeoutMs: LLM_CALL_TIMEOUT_MS, deadline: AbortSignal.timeout(LLM_TOTAL_TIMEOUT_MS), tracer, research: researchBudget() },
 			focused ? { topics: args.focus! } : undefined,
 		),
 		groundingFor(args.material),

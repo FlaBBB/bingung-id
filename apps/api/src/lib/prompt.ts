@@ -32,12 +32,16 @@
  * against an outside source even when the search had found one. The harness now reads the top hits
  * and the prompt shows the page text; when no page can be read, the snippet stands in as before.
  *
+ * extract-14 lets the evidence stage run a loop instead of one call. The model chooses what to look
+ * up next — search, read one of the results, or finish — inside a budget the harness owns, because
+ * one fixed search cannot know which term needs a second source and which is already settled.
+ *
  * Every relation must carry a verbatim evidence span. A relation the transcript
  * does not contain is a hallucination, and the server drops it before the map
  * is built.
  */
 
-export const PROMPT_VERSION = "extract-13";
+export const PROMPT_VERSION = "extract-14";
 
 /**
  * What the learner chose to map, when the gate asked.
@@ -384,4 +388,121 @@ Rules:
 
 MATERIAL:
 ${sourcesBlock}`;
+}
+
+/* ------------------------------------------------------------------------ *
+ * The evidence loop
+ *
+ * The single-call stage gets one search and one page, chosen before the model has read anything.
+ * The loop replaces that fixed script with a choice per turn — search, read, or finish — while the
+ * harness keeps what must not be negotiable: a budget, the tools that exist, and the shape of a
+ * rewrite. The model never sees the answer to "is this term right"; it sees what it looked up.
+ * ------------------------------------------------------------------------ */
+
+/** One thing the loop did, as the next turn and the trace read it. */
+export type EvidenceStep = { action: string; input: string; summary: string };
+
+export type EvidenceLoopState = {
+	terms: { key: string; label: string }[];
+	/** A bounded slice of the material: the pages the model reads are the rest of its context. */
+	material: string;
+	steps: EvidenceStep[];
+	turn: number;
+	turnsLeft: number;
+	toolsLeft: number;
+};
+
+function evidenceHistory(steps: EvidenceStep[]): string {
+	if (steps.length === 0) return "(nothing yet)";
+	return steps
+		.map((step, index) => `${index + 1}. [${step.action}] ${step.input}${step.summary ? `\n   ${step.summary}` : ""}`)
+		.join("\n");
+}
+
+function evidenceTerms(terms: { key: string; label: string }[]): string {
+	return terms.map((term) => `- ${term.key}: ${term.label}`).join("\n");
+}
+
+const EVIDENCE_RULES = `Rules:
+- Every reply is STRICT JSON, one action, no markdown fence, no commentary.
+- "thought": one short sentence on why this action. It is recorded and shown to the learner's
+  trajectory, so write it for a reader, not for yourself.
+- search: one query, 2-8 words. Search the term and its field ("O(1) big o notation"), never a
+  whole sentence. Two searches is usually enough; a third search on the same terms finds the same
+  pages. If a result cannot be read (a PDF, a 403), pick another result instead of searching again.
+- read: ONE url that appeared in a result above, and prefer one you have not read yet. You cannot
+  read an address you have not seen; the harness will refuse one. Read a page before you rewrite a
+  term because of it: a snippet is a hint, the page is the evidence.
+- finish: one entry per term you want to rewrite
+    { "key": "c2", "canonical": "kasus dasar", "confidence": 0.9, "reason": "...", "basis": "web" }
+  "basis" is "web" only when a page you read states it, "knowledge" otherwise. List in "unresolved"
+  the keys whose spelling you suspect is wrong but cannot decide. A term you leave out stays
+  exactly as it is.
+- WHAT MAY BE REWRITTEN — this is an outside source checking the lecturer's spelling, not an
+  editor. Fix only what is wrong in the source: a mis-heard name, a missing symbol, a wrong
+  capitalisation of a well-known notation. KEEP THE LECTURER'S LANGUAGE: an Indonesian lecture
+  keeps Indonesian labels, so "jumlah tahapan" is never rewritten to "number of steps". Never
+  invent a concept, never change the meaning, and never "improve" a term that is already a valid
+  way of writing it in this lecture.
+- "canonical": 1-4 words, the form a textbook would print, and still distinct from the other terms.
+- Finish as soon as the terms you doubted are settled. A term that is already correct needs no
+  action, and one page that settles your doubt is enough. Do not spend turns on terms you were
+  never in doubt about.`;
+
+export function buildEvidenceLoopPrompt(state: EvidenceLoopState): string {
+	return `You are the EVIDENCE stage of a teaching concept-map harness.
+
+A lecture was read and split into concepts. Your job is to decide, term by term, whether the
+lecturer's spelling is right, using the open web. The material may be a transcript from automatic
+speech recognition (it mis-hears technical terms) or a PDF from slides (it carries abbreviations),
+so a term that appears in the source is not proof that it is written correctly.
+
+Terms the extractor took from the source:
+${evidenceTerms(state.terms)}
+
+Material (a bounded slice; the pages you read are the rest of your context):
+"""
+${state.material}
+"""
+
+Tools, ONE per reply:
+  { "action": "search", "query": "...", "thought": "..." }
+  { "action": "read",   "url": "https://...", "thought": "..." }
+  { "action": "finish", "terms": [...], "unresolved": [...], "thought": "..." }
+
+${EVIDENCE_RULES}
+
+Turn ${state.turn}. You have ${state.turnsLeft} turn(s) and ${state.toolsLeft} tool call(s) left.
+What you have done so far (oldest first):
+${evidenceHistory(state.steps)}
+
+Return the next action as STRICT JSON only.`;
+}
+
+export function buildEvidenceFinishPrompt(state: { terms: { key: string; label: string }[]; material: string; steps: EvidenceStep[] }): string {
+	return `You are the EVIDENCE stage of a teaching concept-map harness, and your turn budget is spent.
+No more searches or pages: answer from what you have.
+
+Terms:
+${evidenceTerms(state.terms)}
+
+Material (a bounded slice):
+"""
+${state.material}
+"""
+
+What you looked up:
+${evidenceHistory(state.steps)}
+
+Return STRICT JSON only, no commentary, no fence:
+{ "terms": [ { "key": "c2", "canonical": "kasus dasar", "confidence": 0.9, "reason": "...", "basis": "web" } ], "unresolved": ["c9"] }
+
+- Only rewrite what the evidence above supports; a term you leave out stays exactly as it is.
+- Fix only what is wrong in the source: a mis-heard name, a missing symbol, a wrong capitalisation
+  of a well-known notation. KEEP THE LECTURER'S LANGUAGE: an Indonesian lecture keeps Indonesian
+  labels, so "jumlah tahapan" is never rewritten to "number of steps". Never invent a concept,
+  never change the meaning, and never "improve" a term that is already correct.
+- "canonical": 1-4 words, the form a textbook would print, still distinct from the other terms.
+- "basis": "web" when a page you read states it, "knowledge" otherwise.
+- "confidence": 0.85+ only when you are sure; below that the harness ignores the rewrite anyway.`;
 }
