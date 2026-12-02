@@ -169,15 +169,28 @@ bun run eval:maps   # live map-quality eval over test-transcripts/ (needs LLM_AP
 
 ## Deployment
 
-Every push to `main` runs `.github/workflows/deploy.yml`:
+`.github/workflows/deploy.yml` runs on every push and pull request against **either `main` or `dev`**:
 
-1. **check**: `bun run lint`, `bun run typecheck`, `bun run build` (also runs on PRs).
-2. **deploy** (push to `main` only): build the Docker image `bingung-id:<sha>`, `docker save | gzip | ssh … load` to the VPS, then `ssh … "up <sha>"`.
+1. **check** (all branches): `bun run lint`, `bun run typecheck`, `bun run test`, `bun run build` — one step each, so the checks list names the gate that failed. The workflow sets fake `LLM_API_KEY` / `BETTER_AUTH_SECRET` / `NODE_ENV=test` for these steps: nothing in CI reads `.env.local`, and the tests that call a model stub their own HTTP client.
+2. **deploy** (push to `main` only): build the Docker image `bingung-id:<sha>`, boot it once to prove `/api/health` answers, then `docker save | gzip | ssh … load` to the VPS, then `ssh … "up <sha>"`. Starting a deploy is never cancelled by a newer push (see `concurrency`); a superseded PR run is.
 
 On the VPS (`~/bingung-id`), the CI key in `~/.ssh/authorized_keys` is bound to `deploy.sh` with a forced command, so it can only run `load` and `up <sha>`. `up` copies `deploy/docker-compose.prod.yml` out of the image, starts the container on `127.0.0.1:3110`, waits for the `/api/health` healthcheck, and rolls back to the previous tag if it fails. Caddy serves it at **https://bingung-id.noopal.my.id**.
 
 - Repo secrets: `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`, `DEPLOY_HOST`, `DEPLOY_USER`.
-- Runtime secrets go in `~/bingung-id/.env` on the VPS (read through `env_file`), never in the repo. `LLM_API_KEY` there turns on live drafting (the workbench's runs and the learner flow); leave it unset until the LLM routes are rate-limited (see the audit notes in the PR). `BETTER_AUTH_SECRET` is **required** there — the server throws at boot in production without it.
+- Runtime secrets go in `~/bingung-id/.env` on the VPS (read through `env_file`), never in the repo. `BETTER_AUTH_SECRET` is **required** there — the server throws at boot in production without it.
+- **Turning on live drafting.** The LLM key is a runtime secret on the VPS, not a repo secret: CI never puts it in the image, so adding it to GitHub changes nothing. On the VPS, edit `~/bingung-id/.env` and add the four lines from `.env.example`:
+
+  ```
+  LLM_PROVIDER=openai-compatible        # the only adapter that serves chat; the default
+  LLM_BASE_URL=https://api.mistral.ai/v1
+  LLM_MODEL=deepseek-v4-1-flash-1017
+  LLM_API_KEY=<the key>                 # MISTRAL_API_KEY is accepted as an alias
+  ```
+
+  Then `docker compose up -d` in `~/bingung-id`. `env_file` is read when the container is created, not when the app boots, so a restart is enough — no redeploy needed. On the VPS itself, `curl -s localhost:3110/api/health` shows `"llm":{"configured":true,...}`; add `?llm=probe` to spend one tiny call and see `"reachable":true`. From any machine, `curl -s https://bingung-id.noopal.my.id/api/health` says the same thing about `configured` (it never spends the key unless you ask for a probe).
+
+  Until that key is in place every build route answers **503** and the UI falls back to the offline demo. `/api/health` names the missing variable in `llm.reason`, which is the fastest way to tell "no key here" from "the key was rejected".
+- Optional knobs, all off when unset: `LLM_DAILY_LIMIT` (per-account daily build attempts, default 20 per UTC day), `WEB_SEARCH_PROVIDERS` / `WEB_FETCH` (outside evidence in the terminology stage; Keenable is keyless, a self-hosted SearXNG can be named with `SEARXNG_ENDPOINT`), `RECONCILE_LOOP` (the search/read loop), `ASR_*` (audio ingest; falls back to the chat key).
 - "Report a wrong map" lines go to the `reports` volume (`/app/.reports/reports.jsonl`).
 - Accounts and stored runs live in the `db` volume (`/app/.data/bingung.db`, `DATABASE_PATH`). Back it up by copying that file; deleting it deletes every account. One SQLite file means one API process — do not scale the container to two replicas.
 - `deploy/deploy.sh` is not updated by CI. After changing it, copy it by hand: `scp deploy/deploy.sh nopal:bingung-id/deploy.sh`.
