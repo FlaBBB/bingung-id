@@ -27,7 +27,7 @@ export type TraceEvent =
 	| { kind: "stage.reply"; stage: string; ms: number; reply: string; empty: boolean }
 	| { kind: "stage.error"; stage: string; ms: number; error: string }
 	| { kind: "tool.call"; tool: string; args: Record<string, unknown> }
-	| { kind: "tool.result"; tool: string; ms: number; ok: boolean; summary: string }
+	| { kind: "tool.result"; tool: string; ms: number; ok: boolean; summary: string; detail?: string }
 	/** A deterministic check removed or restored something; `dropped` names what. */
 	| { kind: "guard"; name: string; dropped: string[]; keptIn?: number; keptOut?: number }
 	/** What the rubric blocked this attempt on, so a retry can be read without the prompt. */
@@ -50,9 +50,15 @@ const REPLY_CHARS = 4000;
 /** A guard that drops a whole draft can name every row; a report does not need all of them. */
 const DROPPED_CHARS = 20;
 
-/** Cheap redaction: a key that slipped into a prompt must never land in a trace file. */
+/**
+ * Cheap redaction: a key that slipped into a prompt must never land in a trace file.
+ *
+ * The generic run is letters and digits only: a url slug ("the-fundamentals-of-the-big-o-notation
+ * -7fe14210b675") is long and looks keyish to a loose pattern, and redacting a source URL hides
+ * exactly the evidence a trace exists to show.
+ */
 function redact(text: string): string {
-	return text.replace(/\b(sk-[A-Za-z0-9]{8,}|[A-Za-z0-9_-]{32,})\b/g, "<redacted>");
+	return text.replace(/\b(sk-[A-Za-z0-9_-]{8,}|[A-Za-z0-9]{40,})\b/g, "<redacted>");
 }
 
 /**

@@ -66,7 +66,7 @@ function Payload(props: { label: string; text?: string; tone: "in" | "out" }) {
 				<div class="mt-1">
 					<p class="font-mono text-[9px] uppercase tracking-wide text-muted-foreground">{props.label}</p>
 					<pre
-						class="mt-0.5 max-h-44 overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-muted/40 px-2 py-1 font-mono text-[10px] leading-relaxed"
+						class="mt-0.5 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-muted/40 px-2 py-1 font-mono text-[10px] leading-relaxed"
 						classList={{ "text-destructive": props.tone === "in" && false }}
 					>
 						{text()}

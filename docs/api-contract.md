@@ -257,8 +257,9 @@ Two routes added with the topic gate and the single build request (2026-12-01):
 Both replies carry `trace: TraceEvent[]` (and `/api/build` a `buildId`): the same events the server writes to
 `.traces/<buildId>.jsonl`, returned to the caller that sent the material so the prototype can show what the
 harness did. Events are `build.start`, `attempt.start`, `stage.start` / `stage.reply` / `stage.error` (one per
-model call: `concepts`, `reconcile`, `relations`, `items n-m`, `topics`), `tool.call` / `tool.result` (web search,
-transcription, vision page), `guard` (deterministic checks that dropped something), `rubric` (what blocked an
+model call: `concepts`, `reconcile`, `relations`, `items n-m`, `topics`), `tool.call` / `tool.result` (web search, page fetch,
+transcription, vision page — `tool.result` carries `summary` and, when there is a payload, `detail` with
+what the tool actually returned), `guard` (deterministic checks that dropped something), `rubric` (what blocked an
 attempt), `rewrite` (terminology corrections applied or rejected) and `build.end`. Prompts are truncated to 2 000
 characters and replies to 4 000, and both are redacted; the trace never leaves the request that produced it and
 `TRACE=off` stops the file, not the reply. The trace is additive: a client that ignores it behaves as before.

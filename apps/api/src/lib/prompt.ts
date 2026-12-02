@@ -27,12 +27,17 @@
  * prompt and the rubric ask for the same size: a 60-word note is asked for 6 to 8 concepts, not for
  * 7 to 9 while the rubric rejects fewer than 8.
  *
+ * extract-13 gives the terminology stage the page, not the teaser. The web step used to pass search
+ * snippets ("a site mentions O(log N)") and nothing that states it, so a term could not be settled
+ * against an outside source even when the search had found one. The harness now reads the top hits
+ * and the prompt shows the page text; when no page can be read, the snippet stands in as before.
+ *
  * Every relation must carry a verbatim evidence span. A relation the transcript
  * does not contain is a hallucination, and the server drops it before the map
  * is built.
  */
 
-export const PROMPT_VERSION = "extract-12";
+export const PROMPT_VERSION = "extract-13";
 
 /**
  * What the learner chose to map, when the gate asked.
@@ -178,7 +183,7 @@ export function buildReconcilePromptFor(
 	const transcript = material.ifSources ? shareBudget(material.ifSources, RECONCILE_CHARS) : material.material.slice(0, RECONCILE_CHARS);
 	const list = terms.map((term) => `- ${term.key}: ${term.label}`).join("\n");
 	const web = webEvidence
-		? `\nOutside sources found by the harness:\n${webEvidence}\n`
+		? `\nOutside sources the harness read (title, URL, page text or excerpt):\n${webEvidence}\n`
 		: "\nNo outside web results are available: use your own knowledge of this subject.\n";
 
 	return `You are checking the TERMINOLOGY of a teaching concept map before it is built.

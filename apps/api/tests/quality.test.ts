@@ -141,6 +141,33 @@ describe("link wording (concept-map notes §3)", () => {
 	});
 });
 
+describe("evidence wording (E2)", () => {
+	/** Only the evidence complaint matters here; the fixture is too small to pass the size checks. */
+	const flags = (evidence: string, labels: [string, string]) => {
+		const report = checkQuality(
+			{
+				concepts: [
+					{ key: "c1", label: labels[0] },
+					{ key: "c2", label: labels[1] },
+				],
+				propositions: [{ concept: "c1", link: "mengukur", to: "c2", evidence }],
+			},
+			null,
+		);
+		return report.hard.some((problem) => problem.includes("names neither concept"));
+	};
+
+	test("a sentence naming one word of a multi-word concept does name it", () => {
+		// A lecturer says "Big O", the concept is "Big O notation": demanding the full phrase flagged
+		// evidence that named the concept perfectly well.
+		expect(flags("Big O itu mengukur seberapa banyak tahapan yang dilakukan algoritma", ["Big O notation", "jumlah tahapan"])).toBe(false);
+	});
+
+	test("a sentence about something else is still flagged", () => {
+		expect(flags("Jadi teman-teman harus semangat belajarnya ya", ["inheritance", "reuse kode"])).toBe(true);
+	});
+});
+
 describe("one relation, one label (B8)", () => {
 	test("two children of one concept may not use two members of the same synonym group", () => {
 		const draft = {

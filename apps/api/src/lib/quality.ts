@@ -391,13 +391,20 @@ export function checkQuality(draft: DraftMap, transcript: string | null, bounds?
 	// of a connected map and left the rubric rejecting the map for being disconnected. Reported instead:
 	// the repair loop can quote the sentence that does state it, and a map is never damaged by the check.
 	const normaliseText = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+	/** The words a sentence would have to say for it to be about this label at all. */
+	const wordsOf = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 3);
 	draft.propositions.forEach((proposition, index) => {
 		const evidence = normaliseText(proposition.evidence ?? "");
 		if (evidence === "") return;
-		const from = normaliseText(nameOf(proposition.concept));
-		const to = normaliseText(nameOf(proposition.to));
-		const mentionsConcept = (from !== "" && evidence.includes(from)) || (to !== "" && evidence.includes(to));
-		if (mentionsConcept) return;
+		const from = nameOf(proposition.concept);
+		const to = nameOf(proposition.to);
+		const fromSquashed = normaliseText(from);
+		const toSquashed = normaliseText(to);
+		// Whole label first, then its words: a lecture says "Big O", the concept is "Big O notation",
+		// and demanding the full phrase flagged evidence that named the concept perfectly well.
+		const names = (label: string, squashed: string) =>
+			(squashed !== "" && evidence.includes(squashed)) || wordsOf(label).some((word) => evidence.includes(normaliseText(word)));
+		if (names(from, fromSquashed) || names(to, toSquashed)) return;
 		hard.push(
 			`proposition ${index + 1} ("${nameOf(proposition.concept)} ${proposition.link} ${nameOf(proposition.to)}") cites a sentence that names neither concept; quote the sentence that states it`,
 		);

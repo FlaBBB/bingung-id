@@ -8,7 +8,7 @@ import {
 } from "@/lib/prompt.ts";
 import { applyRewrites, parseRewrites } from "@/lib/reconcile.ts";
 import { type Tracer, tracePrompt, traceReply } from "@/lib/trace.ts";
-import { formatHits, searchChain } from "@/lib/web.ts";
+import { fetchEvidence, formatEvidence, searchChain } from "@/lib/web.ts";
 import type { DraftConcept, DraftItems, DraftProposition, TestItem } from "@/lib/types.ts";
 
 /**
@@ -403,7 +403,14 @@ async function reconcileTerminology(
 	try {
 		const query = `${stage.concepts.slice(0, 8).map((concept) => concept.label).join(" ")} terminology`;
 		const outcome = await searchChain({ query, limit: 5, signal: callSignal(budget), tracer: budget.tracer });
-		const web = outcome.hits.length > 0 ? formatHits(outcome.hits) : null;
+		// A snippet names the source; only the page says what it claims. Reading the top hits is what
+		// turns "some site mentions this term" into evidence the model can actually check, and the
+		// snippets stand in when a page cannot be read.
+		const evidence =
+			outcome.hits.length > 0
+				? await fetchEvidence(outcome.hits, { signal: callSignal(budget), tracer: budget.tracer })
+				: null;
+		const web = evidence ? formatEvidence(evidence) : null;
 		const prompt = buildReconcilePromptFor({ material: transcript }, stage.concepts, web);
 		const raw = await traced(budget, "reconcile", prompt, () =>
 			chatJson(cfg, prompt, {

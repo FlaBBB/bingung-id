@@ -20,6 +20,14 @@ describe("process trace", () => {
 		expect(traceReply(reply)).toBe(reply);
 	});
 
+	test("a url slug survives redaction, a long key does not", () => {
+		// The first would be redacted by a loose 32-character pattern, and it is the evidence the
+		// trace exists to show.
+		const url = "https://towardsdatascience.com/the-fundamentals-of-the-big-o-notation-7fe14210b675";
+		expect(traceReply(url)).toBe(url);
+		expect(traceReply(`token ${"A".repeat(44)} here`)).toBe("token <redacted> here");
+	});
+
 	test("an enormous reply is capped instead of shipped whole", () => {
 		expect(traceReply("lorem ipsum ".repeat(1_000))).toHaveLength(4_000);
 	});

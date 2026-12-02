@@ -104,6 +104,40 @@ describe("trace to steps", () => {
 		expect(steps[0]!.reply).toBe("5 hits: Rekursi");
 	});
 
+	test("a tool result keeps its whole payload, not only the one-line summary", () => {
+		const steps = traceToSteps(
+			[
+				{ kind: "tool.call", tool: "search:keenable", args: { query: "big o terminology", limit: 5 } },
+				{
+					kind: "tool.result",
+					tool: "search:keenable",
+					ms: 600,
+					ok: true,
+					summary: "2 hits: Big O",
+					detail: "1. Big O\n   https://x.test/a\n   O(log N) membagi dua data.\n\n2. Kompleksitas",
+				},
+			],
+			"build",
+			0,
+		);
+		expect(steps[0]!.reply).toContain("https://x.test/a");
+		expect(steps[0]!.reply).toContain("O(log N) membagi dua data.");
+	});
+
+	test("reading a page is its own row, with the URL it opened", () => {
+		const steps = traceToSteps(
+			[
+				{ kind: "tool.call", tool: "fetch:example.test", args: { url: "https://example.test/big-o" } },
+				{ kind: "tool.result", tool: "fetch:example.test", ms: 300, ok: true, summary: "1200 chars from Big O", detail: "O(N) tumbuh linear." },
+			],
+			"build",
+			0,
+		);
+		expect(steps[0]!.name).toBe("read the page");
+		expect(steps[0]!.detail).toContain("https://example.test/big-o");
+		expect(steps[0]!.reply).toBe("O(N) tumbuh linear.");
+	});
+
 	test("the end of a build says how it ended", () => {
 		const delivered = traceToSteps(
 			[{ kind: "build.end", ms: 34_000, concepts: 8, propositions: 7, attempts: 1, map: true }],

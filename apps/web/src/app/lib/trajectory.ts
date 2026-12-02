@@ -253,7 +253,7 @@ export function traceToSteps(events: unknown[], phase: Phase, startedAt = Date.n
 					phase: eventPhase,
 					kind: "tool",
 					name: toolName(tool),
-					detail: text(args.query) ?? text(args.tool) ?? "",
+					detail: text(args.query) ?? text(args.url) ?? "",
 					request: JSON.stringify(args, null, 2),
 				};
 				steps.push(row);
@@ -265,7 +265,9 @@ export function traceToSteps(events: unknown[], phase: Phase, startedAt = Date.n
 				const row = open.get(`tool:${tool}`);
 				if (row) {
 					row.ms = num(event.ms);
-					row.reply = text(event.summary);
+					// The whole payload when the server sent one: a one-line summary is what a log
+					// looks like, not what a reader needs to check the harness's work.
+					row.reply = text(event.detail) ?? text(event.summary);
 					// Keep what was asked for in the line, and add how it went: the query is the part a
 					// reader needs when the answer was wrong.
 					const asked = row.detail ? `${row.detail} · ` : "";
@@ -362,6 +364,7 @@ function stageName(stage: string): string {
 function toolName(tool: string): string {
 	const name = tool.split(":")[0] ?? tool;
 	if (name === "search") return "search the web";
+	if (name === "fetch") return "read the page";
 	if (name === "transcribe") return "transcribe audio";
 	if (name === "vision") return "read a page";
 	return name.replace(/_/g, " ");
