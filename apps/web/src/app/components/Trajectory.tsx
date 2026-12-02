@@ -1,7 +1,8 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
 import ChevronDown from "lucide-solid/icons/chevron-down";
 import X from "lucide-solid/icons/x";
-import { trajectory, type Phase, type RunRecord, type Step } from "@/lib/trajectory";
+import { graphHash, traceToSteps, type Phase, type RunRecord, type Step } from "@/lib/trajectory";
+import type { RunDetail } from "@/components/workbench/api";
 
 /**
  * The trajectory panel: what the harness did on the way to the map, and what it did on earlier runs.
@@ -242,9 +243,7 @@ function RunBody(props: { run: RunRecord }) {
 			</Show>
 
 			<Show when={props.run.steps.length === 0}>
-				<p class="py-6 text-center text-[11px] text-muted-foreground">
-					Nothing recorded yet. Attach material and build — every stage lands here.
-				</p>
+				<p class="py-6 text-center text-[11px] text-muted-foreground">This run stored no process events.</p>
 			</Show>
 
 			<For each={blocks()}>
@@ -278,173 +277,85 @@ function RunBody(props: { run: RunRecord }) {
 	);
 }
 
-export default function Trajectory() {
-	// The history lives in localStorage and is read lazily; without this the panel looks empty
-	// until something else starts a run.
-	trajectory.loadHistory();
-	const [open, setOpen] = createSignal(false);
-	const runs = trajectory.runs;
-	const current = trajectory.current;
-	const selected = trajectory.selected;
-	const count = createMemo(() => runs().length + (current() ? 1 : 0));
+/** A stored run in the shape the panel renders: the trace becomes the steps, the row is the identity. */
+function toRecord(run: RunDetail): RunRecord {
+	const startedAt = new Date(run.createdAt).getTime();
+	return {
+		id: run.id,
+		startedAt,
+		finishedAt: startedAt + (run.totalDurationMs || run.durationMs || 0),
+		status: run.status === "error" ? "error" : run.status === "cancelled" ? "cancelled" : "ok",
+		sources: run.material.sources.map((source) => ({ kind: source.kind, label: source.label, chars: source.chars })),
+		steps: traceToSteps(run.trace, "build", startedAt),
+		build: {
+			buildId: run.id.slice(0, 8),
+			graphHash: run.outputs?.map ? graphHash(run.outputs.map) : "—",
+			model: run.model,
+			promptVersion: run.promptVersion,
+			concepts: run.concepts,
+			propositions: run.propositions,
+			items: run.items,
+			durationMs: run.durationMs,
+			totalDurationMs: run.totalDurationMs,
+			attempts: run.attempts,
+			truncated: run.material.truncated,
+			focusedOn: [],
+		},
+		...(run.error ? { error: run.error } : {}),
+	};
+}
 
-	/** The live run wins; otherwise the run the learner picked; otherwise the newest finished one. */
-	const shown = createMemo(() => {
-		if (current() && selected() === null) return current();
-		const picked = selected() ? runs().find((run) => run.id === selected()) : undefined;
-		return picked ?? runs()[0] ?? current();
-	});
+/**
+ * The process of one stored run.
+ *
+ * The panel belongs to a run, not to the browser: it appears only when a run's screen is open, and
+ * what it shows is the trace that run stored. There is no local history and no "live" mode — a build
+ * is inspected afterwards, on the run it produced, so two runs can never be confused for each other.
+ */
+export default function Trajectory(props: { run: RunDetail | null }) {
+	const [open, setOpen] = createSignal(false);
+	const record = createMemo(() => (props.run ? toRecord(props.run) : null));
 
 	return (
-		<>
-			<button
-				type="button"
-				onClick={() => setOpen((value) => !value)}
-				class="fixed bottom-4 right-4 z-40 flex items-center gap-2 rounded-full border border-border bg-background px-3 py-2 font-mono text-[11px] shadow-sm hover:bg-accent"
-				aria-expanded={open()}
-			>
-				<span
-					class="size-1.5 rounded-full"
-					classList={{
-						"animate-pulse bg-primary": current() !== null,
-						"bg-muted-foreground": current() === null,
-					}}
-				/>
-				trajectory · {count()}
-			</button>
+		<Show when={record()}>
+			{(run) => (
+				<>
+					<button
+						type="button"
+						onClick={() => setOpen((value) => !value)}
+						class="fixed bottom-4 right-4 z-40 flex items-center gap-2 rounded-full border border-border bg-background px-3 py-2 font-mono text-[11px] shadow-sm hover:bg-accent"
+						aria-expanded={open()}
+					>
+						<span class="size-1.5 rounded-full bg-primary" />
+						trajectory · {run().steps.length}
+					</button>
 
-			<Show when={open()}>
-				<aside class="fixed inset-y-4 right-4 z-40 flex w-[36rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl">
-					<header class="flex items-start justify-between border-b border-border px-4 py-2.5">
-						<div>
-							<h2 class="text-sm font-semibold leading-tight">Trajectory</h2>
-							<p class="font-mono text-[10px] text-muted-foreground">
-								what the harness did, stage by stage · stored on this device only
-							</p>
-						</div>
-						<div class="flex items-center gap-1">
-							<button
-								type="button"
-								onClick={() => trajectory.clearHistory()}
-								class="rounded border border-border px-2 py-1 text-[11px] hover:bg-accent"
-							>
-								Clear
-							</button>
-							<button
-								type="button"
-								onClick={() => setOpen(false)}
-								class="rounded p-1.5 hover:bg-accent"
-								aria-label="Close trajectory"
-							>
-								<X size={14} />
-							</button>
-						</div>
-					</header>
-
-					{/* Run picker: the live one, then every finished one, newest first. */}
-					<div class="flex gap-1 overflow-x-auto border-b border-border px-3 py-2">
-						<Show when={current()}>
-							{(run) => (
+					<Show when={open()}>
+						<aside class="fixed inset-y-4 right-4 z-40 flex w-[36rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl">
+							<header class="flex items-start justify-between border-b border-border px-4 py-2.5">
+								<div>
+									<h2 class="text-sm font-semibold leading-tight">Trajectory</h2>
+									<p class="font-mono text-[10px] text-muted-foreground">
+										run {run().id.slice(0, 8)} · the process stored with it
+									</p>
+								</div>
 								<button
 									type="button"
-									onClick={() => trajectory.selectRun(null)}
-									class="shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px]"
-									classList={{
-										"border-primary bg-primary/10 text-foreground": selected() === null,
-										"border-border text-muted-foreground hover:bg-accent": selected() !== null,
-									}}
+									onClick={() => setOpen(false)}
+									class="rounded p-1.5 hover:bg-accent"
+									aria-label="Close trajectory"
 								>
-									<span class="mr-1 inline-block size-1.5 animate-pulse rounded-full bg-primary align-middle" />
-									live · {run().id}
+									<X size={14} />
 								</button>
-							)}
-						</Show>
-						<For each={runs()}>
-							{(run) => (
-								<button
-									type="button"
-									onClick={() => trajectory.selectRun(run.id)}
-									class="shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px]"
-									classList={{
-										"border-foreground bg-accent text-foreground": selected() === run.id,
-										"border-border text-muted-foreground hover:bg-accent": selected() !== run.id,
-									}}
-								>
-									<span
-										class="mr-1 inline-block size-1.5 rounded-full align-middle"
-										classList={{
-											"bg-emerald-500": run.status === "ok",
-											"bg-destructive": run.status === "error",
-											"bg-muted-foreground": run.status === "cancelled",
-										}}
-									/>
-									{run.id}
-								</button>
-							)}
-						</For>
-						<Show when={count() === 0}>
-							<span class="py-0.5 font-mono text-[10px] text-muted-foreground">no runs yet</span>
-						</Show>
-					</div>
+							</header>
 
-					<div class="flex-1 overflow-y-auto px-4 py-3">
-						<Show when={shown()}>{(run) => <RunBody run={run()} />}</Show>
-						<Show when={!shown()}>
-							<p class="py-10 text-center text-[11px] text-muted-foreground">
-								Attach material and build a map — every stage of that build lands here.
-							</p>
-						</Show>
-
-						{/* History, kept short: this row is what two builds are compared on. */}
-						<Show when={runs().length > 0}>
-							<section class="mt-5 border-t border-border pt-3">
-								<header class="mb-1 flex items-baseline gap-2">
-									<h3 class="font-mono text-[9px] uppercase tracking-[0.14em] text-muted-foreground">
-										earlier runs
-									</h3>
-									<span class="h-px flex-1 bg-border" />
-									<span class="font-mono text-[9px] text-muted-foreground">{runs().length}/25</span>
-								</header>
-								<ol class="space-y-1">
-									<For each={runs()}>
-										{(run) => (
-											<li>
-												<button
-													type="button"
-													onClick={() => trajectory.selectRun(run.id)}
-													class="w-full rounded border border-transparent px-1.5 py-1 text-left hover:border-border hover:bg-accent/50"
-													classList={{ "border-border bg-accent/50": selected() === run.id }}
-												>
-													<span class="flex items-baseline gap-2 font-mono text-[10px]">
-														<span
-															class="size-1.5 shrink-0 rounded-full"
-															classList={{
-																"bg-emerald-500": run.status === "ok",
-																"bg-destructive": run.status === "error",
-																"bg-muted-foreground": run.status === "cancelled",
-															}}
-														/>
-														<span class="text-foreground">run {run.id}</span>
-														<span class="text-muted-foreground">{clock(run.startedAt)}</span>
-														<span class="ml-auto text-muted-foreground">
-															{Math.round(((run.finishedAt ?? run.startedAt) - run.startedAt) / 1000)}s
-														</span>
-													</span>
-													<span class="mt-0.5 block truncate font-mono text-[10px] text-muted-foreground">
-														{run.build
-															? `graph ${run.build.graphHash} · ${run.build.concepts}c/${run.build.propositions}p · ${run.build.promptVersion} · ${run.build.attempts ?? 1} attempt(s)`
-															: run.error ?? "no build"}
-													</span>
-												</button>
-											</li>
-										)}
-									</For>
-								</ol>
-							</section>
-						</Show>
-					</div>
-				</aside>
-			</Show>
-		</>
+							<div class="flex-1 overflow-y-auto px-4 py-3">
+								<RunBody run={run()} />
+							</div>
+						</aside>
+					</Show>
+				</>
+			)}
+		</Show>
 	);
 }

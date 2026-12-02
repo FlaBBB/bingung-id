@@ -14,7 +14,6 @@ import {
 	type TopicChoice,
 	toWireSources,
 } from "@/lib/ingest";
-import { beginRun, finishRun, graphHash, recordBuild, recordTrace, step } from "@/lib/trajectory";
 import { createRun, type RunDetail } from "@/components/workbench/api";
 
 /**
@@ -114,19 +113,9 @@ export default function NewRun(props: { onCreated: (run: RunDetail) => void }) {
 	async function onBuild() {
 		setError(null);
 		if (entries().length === 0) return;
-		beginRun(entries());
 		setBusy(true);
-		const gateStarted = Date.now();
-		step({ phase: "gate", kind: "note", name: "check the subject", detail: `${entries().length} source(s) · ${total()} chars` });
 		try {
-			const analysis = await analyseTopics(entries(), (trace, at) => recordTrace(trace, "gate", at));
-			step({
-				phase: "gate",
-				kind: "note",
-				name: analysis ? (analysis.mixed ? "several subjects" : "one subject") : "no answer",
-				detail: analysis ? `${analysis.topics.length} topic(s)` : "the gate could not be read · building anyway",
-				ms: Date.now() - gateStarted,
-			});
+			const analysis = await analyseTopics(entries());
 			if (!analysis || !analysis.mixed || analysis.topics.length <= 1) {
 				await build(null);
 				return;
@@ -144,40 +133,11 @@ export default function NewRun(props: { onCreated: (run: RunDetail) => void }) {
 		setBusy(true);
 		setError(null);
 		setGate(null);
-		const startedAt = Date.now();
-		step({
-			phase: "build",
-			kind: "note",
-			name: "build the run",
-			detail: `${entries().length} source(s) · ${total()} chars${choice ? ` · focus ${choice.topicTitles.join(", ")}` : ""}`,
-		});
 		try {
-			const run = await createRun({ sources: toWireSources(entries()), topicTitles: choice?.topicTitles });
-			// The stored trace is the run's process: replay it into the live panel as well, so the
-			// drawer and the run screen agree.
-			recordTrace(run.trace, "build", startedAt);
-			const map = run.outputs?.map ?? null;
-			recordBuild({
-				buildId: run.id.slice(0, 8),
-				graphHash: map ? graphHash(map) : "—",
-				model: run.model,
-				promptVersion: run.promptVersion,
-				concepts: run.concepts,
-				propositions: run.propositions,
-				items: run.items,
-				durationMs: run.durationMs,
-				totalDurationMs: run.totalDurationMs,
-				attempts: run.attempts,
-				truncated: run.material.truncated,
-				focusedOn: choice?.topicTitles ?? [],
-			});
-			finishRun(run.status === "ok" ? "ok" : "error", run.error ?? undefined);
-			props.onCreated(run);
+			// The reply is the whole run: its stored trace is what the trajectory panel opens later.
+			props.onCreated(await createRun({ sources: toWireSources(entries()), topicTitles: choice?.topicTitles }));
 		} catch (e) {
-			const message = e instanceof Error ? e.message : "the build failed";
-			setError(message);
-			step({ phase: "build", kind: "error", name: "build failed", detail: message, ms: Date.now() - startedAt });
-			finishRun("error", message);
+			setError(e instanceof Error ? e.message : "the build failed");
 		} finally {
 			setBusy(false);
 		}

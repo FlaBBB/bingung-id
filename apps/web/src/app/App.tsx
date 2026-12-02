@@ -20,6 +20,8 @@ export default function App() {
 	const [runs, setRuns] = createSignal<RunSummary[] | null>(null);
 	const [error, setError] = createSignal<string | null>(null);
 	const [signedOut, setSignedOut] = createSignal(false);
+	/** The run whose screen is open. The trajectory panel exists only while this is set. */
+	const [openedRun, setOpenedRun] = createSignal<RunDetailData | null>(null);
 
 	async function load() {
 		setRuns(null);
@@ -40,12 +42,14 @@ export default function App() {
 	});
 
 	function openRun(id: string) {
+		setOpenedRun(null);
 		setView({ name: "run", id });
 	}
 
 	function created(run: RunDetailData) {
 		// The reply is the whole run, so the list gains its summary without a second request.
 		setRuns((previous) => (previous === null ? [run] : [run, ...previous]));
+		setOpenedRun(run);
 		setView({ name: "run", id: run.id });
 	}
 
@@ -96,16 +100,22 @@ export default function App() {
 				<Match when={view().name === "run"}>
 					<RunDetail
 						id={(view() as { name: "run"; id: string }).id}
+						onLoaded={setOpenedRun}
 						onBack={() => {
+							setOpenedRun(null);
 							setView({ name: "list" });
 							void load();
 						}}
-						onNew={() => setView({ name: "new" })}
+						onNew={() => {
+							setOpenedRun(null);
+							setView({ name: "new" });
+						}}
 					/>
 				</Match>
 			</Switch>
 
-			<Trajectory />
+			{/* The process belongs to an opened run: no run, no panel. */}
+			<Trajectory run={view().name === "run" ? openedRun() : null} />
 		</div>
 	);
 }

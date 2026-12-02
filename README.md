@@ -20,7 +20,8 @@ Team: **Paguyuban Lara Ati** — Naufal Ardian, Aqsa Herry Prastyo, Fikri Muhamm
 The prototype at `/app` is a **build workbench**, not a learner walkthrough. Sign in, then start a run or open one
 you built earlier: each run keeps what went in (sources and the working character count), what came out (reference
 map, kit, five pre-test/post-test pairs with the correct option and each distractor's misconception) and the process
-that produced it (every stage, tool call, rewrite and failure). The learner flow itself lives on the account side at
+that produced it (every stage, tool call, rewrite and failure), opened in the trajectory panel that belongs to that
+run. The learner flow itself lives on the account side at
 `/maps` — map, pre-test, board, post-test, result — so the prototype can be read without playing the student.
 
 The learner flow works end to end at `/maps`: the map and kit are generated → five pre-test items with a confidence

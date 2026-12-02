@@ -1,6 +1,5 @@
 import { For, Show, createEffect, createSignal } from "solid-js";
 import ReferenceMap from "@/components/ReferenceMap";
-import TraceList from "@/components/workbench/TraceList";
 import { getRun, type RunDetail as RunDetailData } from "@/components/workbench/api";
 import type { TestForm } from "@/lib/types";
 
@@ -9,8 +8,9 @@ import type { TestForm } from "@/lib/types";
  *
  * This is the screen the prototype exists for. It shows the outputs as artefacts rather than as a
  * learner flow — the reference map, the pre-test and post-test forms with their answers and
- * misconceptions — and beside them the process that made them. Nothing here expects a learner to
- * click through a session; that lives on the account side.
+ * misconceptions. The process that produced them opens in the trajectory panel, which belongs to
+ * this run; nothing here expects a learner to click through a session, and that lives on the
+ * account side.
  */
 
 const time = (iso: string) => {
@@ -46,7 +46,13 @@ function Form(props: { title: string; form: TestForm; tone: "pre" | "post" }) {
 	);
 }
 
-export default function RunDetail(props: { id: string; onBack: () => void; onNew: () => void }) {
+export default function RunDetail(props: {
+	id: string;
+	onBack: () => void;
+	onNew: () => void;
+	/** The opened run, for the trajectory panel: its process is shown there, not on this page. */
+	onLoaded?: (run: RunDetailData | null) => void;
+}) {
 	const [run, setRun] = createSignal<RunDetailData | null>(null);
 	const [error, setError] = createSignal<string | null>(null);
 
@@ -54,9 +60,16 @@ export default function RunDetail(props: { id: string; onBack: () => void; onNew
 		const id = props.id;
 		setRun(null);
 		setError(null);
+		props.onLoaded?.(null);
 		void getRun(id)
-			.then(setRun)
-			.catch((e: unknown) => setError(e instanceof Error ? e.message : "the run could not be loaded"));
+			.then((value) => {
+				setRun(value);
+				props.onLoaded?.(value);
+			})
+			.catch((e: unknown) => {
+				setError(e instanceof Error ? e.message : "the run could not be loaded");
+				props.onLoaded?.(null);
+			});
 	});
 
 	return (
@@ -216,11 +229,6 @@ export default function RunDetail(props: { id: string; onBack: () => void; onNew
 								The map was built, but the five question pairs were not delivered: the item reply failed validation.
 							</p>
 						</Show>
-
-						<section>
-							<h2 class="mb-2 font-mono text-[9px] uppercase tracking-[0.14em] text-muted-foreground">process</h2>
-							<TraceList trace={value().trace} startedAt={new Date(value().createdAt).getTime()} />
-						</section>
 
 						<Show when={value().outputs?.draft}>
 							{(draft) => (
