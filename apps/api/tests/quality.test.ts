@@ -163,8 +163,67 @@ describe("evidence wording (E2)", () => {
 		expect(flags("Big O itu mengukur seberapa banyak tahapan yang dilakukan algoritma", ["Big O notation", "jumlah tahapan"])).toBe(false);
 	});
 
+	test("a notation label is not judged by its spelling", () => {
+		// The lecture says "O N kuadrat", the label says "O(N^2)": no sentence can match both, so the
+		// check stays out of it instead of flagging every membership proposition.
+		expect(flags("Ada empat yang paling sering: O(1), O(N), O(N kuadrat), dan O(log N).", ["O(N^2)", "Big O notation"])).toBe(false);
+	});
+
 	test("a sentence about something else is still flagged", () => {
 		expect(flags("Jadi teman-teman harus semangat belajarnya ya", ["inheritance", "reuse kode"])).toBe(true);
+	});
+});
+
+describe("the lecture's enumeration (C7)", () => {
+	const lecture = "Jadi ada empat yang paling sering: O(1), O(N), O(N kuadrat), dan O(log N).";
+	const concepts = [
+		{ key: "c1", label: "Big O notation" },
+		{ key: "c2", label: "O(1)" },
+		{ key: "c3", label: "O(N)" },
+		{ key: "c4", label: "O(N^2)" },
+		{ key: "c5", label: "jumlah tahapan" },
+	];
+
+	test("kinds that hang only from their effects are flagged", () => {
+		// The measured shape of the bad Big O map: each class points at the consequence, never at the
+		// category the lecture enumerated.
+		const report = checkQuality(
+			{
+				concepts,
+				propositions: [
+					{ concept: "c1", link: "mengukur", to: "c5" },
+					{ concept: "c2", link: "membuat", to: "c5", evidence: "jumlah tahapan tetap sama" },
+					{ concept: "c3", link: "mengikuti", to: "c5", evidence: "jumlah tahapan mengikuti data" },
+					{ concept: "c4", link: "meningkat terhadap", to: "c5", evidence: "jumlah tahapan meningkat" },
+				],
+			},
+			lecture,
+		);
+		expect(report.hard.some((problem) => problem.includes("enumerates kinds of one idea"))).toBe(true);
+	});
+
+	test("the same family under its category is accepted", () => {
+		const report = checkQuality(
+			{
+				concepts,
+				propositions: [
+					{ concept: "c2", link: "jenis dari", to: "c1" },
+					{ concept: "c3", link: "jenis dari", to: "c1" },
+					{ concept: "c4", link: "jenis dari", to: "c1" },
+					{ concept: "c1", link: "mengukur", to: "c5" },
+				],
+			},
+			lecture,
+		);
+		expect(report.hard.some((problem) => problem.includes("enumerates kinds of one idea"))).toBe(false);
+	});
+
+	test("without an enumeration cue the rubric claims nothing", () => {
+		const report = checkQuality(
+			{ concepts, propositions: [{ concept: "c2", link: "membuat", to: "c5" }] },
+			"Big O notation mengukur jumlah tahapan.",
+		);
+		expect(report.hard.some((problem) => problem.includes("enumerates kinds of one idea"))).toBe(false);
 	});
 });
 

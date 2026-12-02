@@ -32,6 +32,11 @@
  * against an outside source even when the search had found one. The harness now reads the top hits
  * and the prompt shows the page text; when no page can be read, the snippet stands in as before.
  *
+ * extract-15 makes the lecture's own enumeration the map's spine. Measured on the Big O lecture: every
+ * attempt connected each complexity class to its effect ("O(1) membuat jumlah tahapan") and none made
+ * it a kind of "Big O notation", although the lecture says "ada empat yang paling sering". The
+ * relation prompt now names that exact wrong shape; the rubric flags the unparented family.
+ *
  * extract-14 lets the evidence stage run a loop instead of one call. The model chooses what to look
  * up next — search, read one of the results, or finish — inside a budget the harness owns, because
  * one fixed search cannot know which term needs a second source and which is already settled.
@@ -41,7 +46,7 @@
  * is built.
  */
 
-export const PROMPT_VERSION = "extract-14";
+export const PROMPT_VERSION = "extract-15";
 
 /**
  * What the learner chose to map, when the gate asked.
@@ -148,8 +153,10 @@ Rules:
 - Skip things mentioned only in passing (greetings, the channel, tools, people's names) and meta talk.
 - When the lecturer contrasts two ideas or warns that students mix them up ("beda", "jangan tertukar",
   "banyak yang salah", "vs"), include BOTH sides as concepts (e.g. stack and queue, TCP and UDP).
-- When the lecture lists kinds of something, include every kind the lecturer explains and the category they
-  belong to.${repair}
+- When the lecture lists kinds of something ("ada empat …", "jenisnya …", "contohnya …"), include every kind
+  the lecturer names and the category they belong to — the category is usually the root. The map is read as
+  "these are kinds of that", so the category and its kinds must both survive.
+${repair}
 
 ${materialSection(material, renderBuildFocus(focus))}`;
 }
@@ -257,6 +264,11 @@ Rules:
   concept has a real relation. Never park a concept only because writing the link is hard.
 - Read every proposition as a sentence "<concept> <link> <to>". It must be grammatical, true, and what the
   lecturer says. Direction matters: the subject comes first.
+- SPINE FIRST: when the lecture enumerates kinds or members of one idea ("ada empat …", "jenisnya …",
+  "contohnya …"), the map's spine is that idea → its kinds, every kind joined with the SAME link.
+  A kind connected only to its effect is a broken map: "O(1) --membuat--> jumlah tahapan" without
+  "O(1) --jenis dari--> Big O notation" loses the one thing the lecture says about the four.
+  Write the membership propositions first, then the defining relation of each kind.
 - STRUCTURE: start from the root, go to the intermediate concepts, then to the details (general → specific).
   No concept may take part in more than 4 propositions as "to", and no concept may start more than 4.
   Never attach many concepts to one shared target; relate them through an intermediate concept instead.

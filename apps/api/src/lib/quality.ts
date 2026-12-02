@@ -82,6 +82,12 @@ const SYNONYM_GROUPS: string[][] = [
 /** "O(1) tidak bertambah seiring jumlah data" is a real claim about invariance, so negation is exempt. */
 const NEGATED = /(?:^|\s)(?:tidak|bukan|tak)\s/;
 
+/** A link that names membership: the one relation a family of kinds is joined by. */
+const KIND_LINK = /(?:jenis|bagian|termasuk|merupakan|macam|kategori)/i;
+
+/** "ada empat", "jenisnya", "terdiri dari", "contohnya": the lecture is naming a family. */
+const ENUMERATION = /(?:ada\s+(?:dua|tiga|empat|lima|enam)|jenisnya|macamnya|terdiri\s+dari|kategorinya)/i;
+
 /** Tier B: legitimate for class membership, uninformative as a default (B2, by share). */
 const TIER_B: Record<string, true> = {
 	memiliki: true,
@@ -398,6 +404,11 @@ export function checkQuality(draft: DraftMap, transcript: string | null, bounds?
 		if (evidence === "") return;
 		const from = nameOf(proposition.concept);
 		const to = nameOf(proposition.to);
+		// A notation is spelled out in the lecture ("O N kuadrat") and written differently in the
+		// label ("O(N^2)"), so a literal check cannot judge whether the sentence names it. Judging
+		// anyway flagged every membership proposition of the Big O map on every attempt.
+		const notation = (label: string) => /[^\p{L}\s]/u.test(label);
+		if (notation(from) || notation(to)) return;
 		const fromSquashed = normaliseText(from);
 		const toSquashed = normaliseText(to);
 		// Whole label first, then its words: a lecture says "Big O", the concept is "Big O notation",
@@ -409,6 +420,44 @@ export function checkQuality(draft: DraftMap, transcript: string | null, bounds?
 			`proposition ${index + 1} ("${nameOf(proposition.concept)} ${proposition.link} ${nameOf(proposition.to)}") cites a sentence that names neither concept; quote the sentence that states it`,
 		);
 	});
+
+	// C7. The lecture enumerated a family, and the map left it unparented.
+	//
+	// "Ada empat yang paling sering: O(1), O(N), O(N^2), O(log N)" is the spine of that map: each kind
+	// hangs from the category. Measured on the 4 820-word Big O lecture, every attempt instead joined
+	// each kind to its effect ("O(1) membuat jumlah tahapan") and none to "Big O notation" — a map
+	// that is connected and still cannot show that the four are kinds of one idea. Only judged when
+	// the material says so: the transcript carries an enumeration cue, and a family is at least three
+	// labels sharing a two-character prefix (O(1), O(N), O(N^2), O(log N) share "O(").
+	if (transcript && ENUMERATION.test(transcript)) {
+		const families = new Map<string, { key: string; label: string }[]>();
+		for (const concept of draft.concepts) {
+			const prefix = concept.label.trim().slice(0, 2).toLowerCase();
+			if (prefix.length < 2 || !/[\p{L}\p{N}]/u.test(prefix)) continue;
+			families.set(prefix, [...(families.get(prefix) ?? []), concept]);
+		}
+		for (const family of families.values()) {
+			if (family.length < 3) continue;
+			const keys = new Set(family.map((concept) => concept.key));
+			// A spine is one category joined to at least two of them by a kind link, in either
+			// direction: "O(1) --jenis dari--> Big O notation" and "Big O notation --jenis dari-->
+			// O(1)" say the same thing, and the user's own good map writes the first.
+			const anchors = new Map<string, number>();
+			for (const proposition of draft.propositions) {
+				if (!KIND_LINK.test(proposition.link)) continue;
+				const anchor = keys.has(proposition.concept) && !keys.has(proposition.to)
+					? proposition.to
+					: keys.has(proposition.to) && !keys.has(proposition.concept)
+						? proposition.concept
+						: null;
+				if (anchor !== null) anchors.set(anchor, (anchors.get(anchor) ?? 0) + 1);
+			}
+			if ([...anchors.values()].some((count) => count >= 2)) continue;
+			hard.push(
+				`the lecture enumerates kinds of one idea (${family.map((concept) => `"${concept.label}"`).join(", ")}), but no category is joined to them by a kind link; add the "jenis dari" propositions the lecture states (one shared link for all of them)`,
+			);
+		}
+	}
 
 	return {
 		hard,

@@ -6,6 +6,7 @@ import {
 	buildConceptPrompt,
 	buildReconcilePromptFor,
 	buildRelationPrompt,
+	sizeTargets,
 } from "@/lib/prompt.ts";
 import { applyRewrites, parseRewrites } from "@/lib/reconcile.ts";
 import { type ResearchBudget, researchEnabled, researchTerms } from "@/lib/research.ts";
@@ -67,15 +68,27 @@ function callSignal(budget: LlmBudget): AbortSignal {
  */
 async function traced(
 	budget: LlmBudget,
+	cfg: LlmConfig,
 	stage: string,
 	prompt: string,
-	ask: () => Promise<string>,
+	maxTokens: number,
 ): Promise<string> {
 	const tracer: Tracer | undefined = budget.tracer;
 	const started = Date.now();
 	tracer?.event({ kind: "stage.start", stage, prompt: tracePrompt(prompt), promptChars: prompt.length });
 	try {
-		const reply = await ask();
+		const reply = await chatJson(cfg, prompt, {
+			maxTokens,
+			temperature: 0,
+			signal: callSignal(budget),
+			effort: cfg.jsonEffort,
+			onMeta: (meta) => {
+				if (meta.finishReason !== "length") return;
+				// The parser will report a JSON error; without this event that error reads like the
+				// model wrote nonsense instead of running out of room mid-array.
+				tracer?.event({ kind: "guard", name: "reply.truncated", dropped: [`${stage} reply cut at ${meta.budget} tokens`] });
+			},
+		});
 		tracer?.event({
 			kind: "stage.reply",
 			stage,
@@ -277,6 +290,8 @@ async function chatJson(
 		temperature?: number;
 		signal?: AbortSignal;
 		effort?: LlmConfig["reasoningEffort"];
+		/** Called once per attempt that produced text: a reply cut at the limit must be explainable. */
+		onMeta?: (meta: { finishReason: string | null; budget: number }) => void;
 	} = {},
 ): Promise<string> {
 	// Reasoning tokens come out of the completion budget. At max effort the model
@@ -322,7 +337,10 @@ async function chatJson(
 		}
 
 		const raw = completionText(json);
-		if (raw) return raw;
+		if (raw) {
+			opts.onMeta?.({ finishReason: finishReason(json), budget: (opts.maxTokens ?? 2000) + reasoningBudget });
+			return raw;
+		}
 
 		const truncated = finishReason(json) === "length";
 		if (truncated && effort && effort !== "low") reasoningDowngraded = true;
@@ -333,6 +351,19 @@ async function chatJson(
 	}
 
 	throw new EmptyReplyError(lastError);
+}
+
+/**
+ * How much room a relation reply needs.
+ *
+ * A 4820-word lecture asks for 12-20 propositions, each with a verbatim evidence span: at 3000
+ * tokens the reply was cut mid-array on attempt 2 of the Big O build, which the loop reported as a
+ * JSON parse error and paid for with a whole retry. The budget scales with the target the prompt
+ * asked for; the trace now records a cut reply as `reply.truncated`.
+ */
+function relationTokenBudget(sizing: string): number {
+	const target = sizeTargets(sizing).propositions[1];
+	return Math.min(5_200, 1_200 + target * 220);
 }
 
 /**
@@ -357,14 +388,7 @@ export function llmDrafter(transcript: string, cfg: LlmConfig, budget: LlmBudget
 		if (!stage || feedback.concepts.length > 0) {
 			const conceptPrompt = buildConceptPrompt(transcript, feedback.concepts, transcript, focus);
 			const conceptRaw = await askStage("concepts", () =>
-				traced(budget, "concepts", conceptPrompt, () =>
-					chatJson(cfg, conceptPrompt, {
-						maxTokens: 1200,
-						temperature: 0,
-						signal: callSignal(budget),
-						effort: cfg.jsonEffort,
-					}),
-				),
+				traced(budget, cfg, "concepts", conceptPrompt, 1200),
 			);
 			const parsed = parseStage("concepts", () => parseConceptStage(coerceJson(conceptRaw)));
 			if (decided) {
@@ -379,14 +403,7 @@ export function llmDrafter(transcript: string, cfg: LlmConfig, budget: LlmBudget
 
 		const relationPrompt = buildRelationPrompt(transcript, current, feedback.relations, transcript, focus);
 		const relationRaw = await askStage("relations", () =>
-			traced(budget, "relations", relationPrompt, () =>
-				chatJson(cfg, relationPrompt, {
-					maxTokens: 3000,
-					temperature: 0,
-					signal: callSignal(budget),
-					effort: cfg.jsonEffort,
-				}),
-			),
+			traced(budget, cfg, "relations", relationPrompt, relationTokenBudget(transcript)),
 		);
 
 		return {
@@ -423,14 +440,7 @@ async function reconcileTerminology(
 			},
 			{
 				chat: (prompt, maxTokens, name) =>
-					traced(budget, name, prompt, () =>
-						chatJson(cfg, prompt, {
-							maxTokens,
-							temperature: 0,
-							signal: callSignal(budget),
-							effort: cfg.jsonEffort,
-						}),
-					),
+					traced(budget, cfg, name, prompt, maxTokens),
 				search: async (query) =>
 					(await searchChain({ query, limit: 5, signal: callSignal(budget), tracer: budget.tracer })).hits,
 				read: (url) => fetchPage(url, { signal: callSignal(budget), tracer: budget.tracer }),
@@ -474,14 +484,7 @@ async function reconcileOnce(
 				: null;
 		const web = evidence ? formatEvidence(evidence) : null;
 		const prompt = buildReconcilePromptFor({ material: transcript }, stage.concepts, web);
-		const raw = await traced(budget, "reconcile", prompt, () =>
-			chatJson(cfg, prompt, {
-				maxTokens: 1200,
-				temperature: 0,
-				signal: callSignal(budget),
-				effort: cfg.jsonEffort,
-			}),
-		);
+		const raw = await traced(budget, cfg, "reconcile", prompt, 1200);
 		const reply = coerceJson(raw);
 		const unresolvedValue = (reply as { unresolved?: unknown }).unresolved;
 		const unresolved = Array.isArray(unresolvedValue)
@@ -594,9 +597,7 @@ export async function extractItems(
 		for (let attempt = 0; attempt < 2 && !batch; attempt += 1) {
 			try {
 				const prompt = buildItemPrompt(transcript, menu.length >= count ? menu : concepts, from, count, attempt > 0, covered);
-				const raw = await traced(budget, `items ${from + 1}-${from + count}`, prompt, () =>
-					chatJson(cfg, prompt, { maxTokens: 2400, temperature: 0.2, signal: callSignal(budget), effort: cfg.jsonEffort }),
-				);
+				const raw = await traced(budget, cfg, `items ${from + 1}-${from + count}`, prompt, 2400);
 				batch = parseItems(coerceJson(raw), from).items;
 			} catch (error) {
 				lastError = error;
