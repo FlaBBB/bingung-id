@@ -17,8 +17,8 @@ Legend: 🟢 built & verified · 🟡 partial / mock · 🔴 not started · ⚪ 
 | Styling | **Tailwind v4** | tokens adapted from kitbuild-cf (MIT, see NOTICE) |
 | LLM | InferHub (OpenAI-compatible), `cb/deepseek-v4.1-flash` | drafting only; 90 s per model call, 300 s per build |
 | Reasoning | JSON drafting caps its reasoning allowance (4k at `low`) and walks an effort ladder: configured → `low` → **no reasoning** | a flat 14k allowance let a relation prompt spend everything on thinking and return no JSON; the last rung is the one that always answers |
-| Storage (a run) | **SQLite `prototype_run`** (material, outputs, trace, failure report) via `POST/GET /api/runs` | a run must be reopenable from another machine and after the browser is cleared; `localStorage` keeps only the live trajectory drawer's history |
-| Storage (finished runs) | **SQLite** (`DATABASE_PATH`, Drizzle `sqlite-core`) | one file on a volume, no second service; the container is capped at 256 MB |
+| Storage (a prototype run) | **SQLite `prototype_run`** (material, outputs, trace, failure report) via `POST/GET /api/runs` | a run must be reopenable from another machine and after the browser is cleared; `localStorage` keeps only the live trajectory drawer's history |
+| Storage (learner sessions) | **SQLite** (`lesson_run`, `lesson_session`; `DATABASE_PATH`, Drizzle `sqlite-core`) | one file on a volume, no second service; the container is capped at 256 MB |
 | Auth | **Better Auth 1.7** (email + password, `student`/`lecturer` role) | sessions in the same SQLite file; password change and reset built, reset link delivered via the server log (no mailer), no email verification |
 
 ## Verified working (2026-12-02, this build)
