@@ -11,7 +11,7 @@ never produces a score. All scoring is deterministic code in `apps/api/src/lib/`
 
 | Method | Route | Purpose | Input | Output |
 |---|---|---|---|---|
-| GET | `/api/health` | liveness + limits (container healthcheck; the web reads `limits`) | — | `{ ok, limits }` |
+| GET | `/api/health` | liveness + limits (container healthcheck; the web reads `limits`) + which LLM is bound | `?llm=probe` (optional) | `{ ok, llm{ configured, reachable, provider, model, baseUrl, reason, latencyMs }, limits }` — `configured` is the env alone and costs nothing; `reachable` is `null` unless `?llm=probe`, which spends one tiny model call. A missing or unreachable model never fails the route (`ok` stays `true`) |
 | POST | `/api/extract` | material → draft map + kit | `{ sources[] }` (or the old `{ transcript }`) | `{ draft, map\|null, kit\|null, problems[], model, promptVersion, durationMs, sessionId\|null, material{ sources, attachedChars, workingChars, truncated } }` |
 | POST | `/api/items` | material → 5 pre/post item pairs | `{ sources[], concepts?[] }` (or the old `{ transcript }`) | `{ items\|null, problems[], model, promptVersion, durationMs, disclaimer, sessionId\|null, material{…} }` |
 | POST | `/api/score/test` | score one form (`pre` or `post`) | `{ items, form, answers[{ itemId, optionId, confidence }] }` | `{ form, items[], correct, total, mastery, lucky, misconception, unknown, disclaimer, basis }` |

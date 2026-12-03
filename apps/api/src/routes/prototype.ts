@@ -281,12 +281,76 @@ function storedMaterial(material: Material) {
 	};
 }
 
+/**
+ * How long /health waits for the model to answer. A healthcheck that can hang is not a
+ * healthcheck, so this probe never outlives the caller's own timeout.
+ */
+const LLM_PROBE_TIMEOUT_MS = 2_500;
+
+/**
+ * What /health can say about the model, without a key or a network call.
+ *
+ * An operator's first question about a deployment is "is the LLM wired up at all?", and the
+ * answer used to be invisible: without a key the build routes answered 503 and nothing else said
+ * why. `configured` is the env alone; `reachable` costs one tiny call and is only asked when the
+ * caller passes `?llm=probe`, because the container healthcheck runs every 10 s and must not spend
+ * the key. Neither field can fail the healthcheck: a dead model is a degraded feature, not a dead
+ * server, and rolling back the deploy would not revive it.
+ */
+async function llmStatus(probe: boolean) {
+	const binding = chatBinding();
+	if (binding instanceof ProviderError) {
+		// The registry knows which env var was missing and why; repeat it instead of guessing.
+		return {
+			configured: false,
+			reachable: null as boolean | null,
+			provider: null as string | null,
+			model: null as string | null,
+			baseUrl: null as string | null,
+			reason: binding.detail ?? binding.message,
+			latencyMs: null as number | null,
+		};
+	}
+	const status = {
+		configured: true,
+		reachable: null as boolean | null,
+		provider: binding.provider,
+		// The model id, never the key.
+		model: binding.config.model,
+		baseUrl: binding.config.baseUrl,
+		reason: null as string | null,
+		latencyMs: null as number | null,
+	};
+	if (!probe) return status;
+
+	const started = Date.now();
+	const signal = AbortSignal.timeout(LLM_PROBE_TIMEOUT_MS);
+	try {
+		await binding.chat.complete(
+			{
+				messages: [{ role: "user", content: "Reply with the single word: ok" }],
+				maxTokens: 5,
+				temperature: 0,
+				effort: "none",
+				signal,
+				label: "health",
+			},
+			binding.config,
+		);
+		return { ...status, reachable: true, latencyMs: Date.now() - started };
+	} catch (error) {
+		const message = error instanceof Error ? error.message : "the model call failed";
+		return { ...status, reachable: false, latencyMs: Date.now() - started, reason: message.slice(0, 300) };
+	}
+}
 
 export const prototypeRoutes = new Elysia({ name: "prototype" })
 	.use(authPlugin)
 	// Liveness probe for the container healthcheck; the web app reads `limits` from it.
-	.get("/api/health", () => ({
+	// It stays cheap (no model call unless `?llm=probe`) and never fails on a missing model.
+	.get("/api/health", async ({ query }) => ({
 		ok: true,
+		llm: await llmStatus(query.llm === "probe"),
 		limits: {
 			maxTranscriptChars: MAX_TRANSCRIPT,
 			llmCallTimeoutMs: LLM_CALL_TIMEOUT_MS,
