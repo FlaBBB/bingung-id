@@ -193,3 +193,33 @@ describe("/api/materials", () => {
 		expect(withForeign.status).toBe(200);
 	});
 });
+
+describe("source kinds beyond the original three", () => {
+	async function saveWith(cookie: string, source: Record<string, unknown>): Promise<Response> {
+		return save(cookie, { sources: [source] });
+	}
+
+	test("an image, a docx and a pptx source are stored and read back with their kind", async () => {
+		const cookie = await signUp();
+		for (const kind of ["image", "docx", "pptx"] as const) {
+			const response = await saveWith(cookie, { ...SOURCE, kind, label: `a.${kind}` });
+			expect(response.status).toBe(200);
+			const saved = await json(response);
+			const reopened = await open(cookie, String(saved.id));
+			const body = await json(reopened);
+			const sources = body.sources as { kind: string }[];
+			expect(sources[0]?.kind).toBe(kind);
+		}
+	});
+
+	test("a kind the material table does not know is refused with the list", async () => {
+		const cookie = await signUp();
+		const response = await saveWith(cookie, { ...SOURCE, kind: "video" });
+		// Refused before storage, by the same schema that names every accepted kind.
+		expect([400, 422]).toContain(response.status);
+		const body = await response.text();
+		expect(body).not.toContain("Unhandled");
+		const stored = await list(cookie).then((response) => json(response));
+		expect((stored.materials as unknown[]).length).toBe(0);
+	});
+});

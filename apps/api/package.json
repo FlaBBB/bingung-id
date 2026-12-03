@@ -17,6 +17,7 @@
     "better-auth": "1.7.28",
     "drizzle-orm": "0.45.4",
     "elysia": "^1.4.32",
+    "fflate": "^0.8.3",
     "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {

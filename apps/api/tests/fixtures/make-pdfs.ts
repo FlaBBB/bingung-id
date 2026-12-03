@@ -8,7 +8,9 @@
  *   scanned.pdf    — one page whose only content is a full-page image (a "scan"), so the reader has
  *                    to fall back to the vision capability;
  *   pages-25.pdf   — twenty-five pages with a text layer, for the page-window tests: a document
- *                    longer than a read is allowed to take at once.
+ *                    longer than a read is allowed to take at once;
+ *   slide-diagram.pdf — one page with a text layer *and* an embedded diagram picture, the shape of a
+ *                    real lecture slide whose diagram the text layer cannot see.
  *
  * They are written here rather than committed as opaque blobs so the fixture stays explainable.
  */
@@ -129,7 +131,52 @@ function multiPagePdf(count = 25): Uint8Array {
 	return buildPdf(objects);
 }
 
+/** slide-diagram.pdf: a text layer plus one embedded picture, as a real lecture slide is. */
+async function slideDiagramPdf(): Promise<Uint8Array> {
+	const width = 400;
+	const height = 240;
+	const canvas = createCanvas(width, height);
+	const ctx = canvas.getContext("2d");
+	ctx.fillStyle = "#ffffff";
+	ctx.fillRect(0, 0, width, height);
+	ctx.fillStyle = "#111111";
+	ctx.font = "24px sans-serif";
+	ctx.fillText("Animal", 40, 60);
+	ctx.fillText("-> Dog", 40, 120);
+	ctx.fillText("-> Cat", 40, 180);
+	const raw = ctx.getImageData(0, 0, width, height).data;
+	const rgb = new Uint8Array(width * height * 3);
+	for (let i = 0, j = 0; i < raw.length; i += 4, j += 3) {
+		rgb[j] = raw[i]!;
+		rgb[j + 1] = raw[i + 1]!;
+		rgb[j + 2] = raw[i + 2]!;
+	}
+	const image = new Uint8Array(deflateSync(rgb, { level: 9 }));
+	const content = enc(
+		"BT /F1 20 Tf 60 760 Td (Class hierarchy: inheritance and polymorphism) Tj ET " +
+		`q ${width} 0 0 ${height} 60 400 cm /Im0 Do Q`,
+	);
+	const objects = [
+		enc("<< /Type /Catalog /Pages 2 0 R >>"),
+		enc("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+		enc(
+			`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> /XObject << /Im0 6 0 R >> >> /Contents 5 0 R >>`,
+		),
+		enc("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+		new Uint8Array([...enc(`<< /Length ${content.byteLength} >>\nstream\n`), ...content, ...enc("\nendstream")]),
+		new Uint8Array([
+			...enc(
+				`<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length ${image.byteLength} >>\nstream\n`,
+			),
+			...image,
+			...enc("\nendstream"),
+		]),
+	];
+	return buildPdf(objects);
+}
+
 writeFileSync(join(here, "text-layer.pdf"), textLayerPdf());
+writeFileSync(join(here, "slide-diagram.pdf"), await slideDiagramPdf());
 writeFileSync(join(here, "scanned.pdf"), await scannedPdf());
 writeFileSync(join(here, "pages-25.pdf"), multiPagePdf());
-console.log("wrote text-layer.pdf, scanned.pdf and pages-25.pdf");
+console.log("wrote text-layer.pdf, scanned.pdf, pages-25.pdf and slide-diagram.pdf");

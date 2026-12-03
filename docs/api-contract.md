@@ -241,9 +241,14 @@ account rather than `403`, so an id never confirms that someone else's row exist
 | `GET /api/materials` | the caller's stored material |
 | `GET /api/materials/:id` | one owned material |
 | `DELETE /api/materials/:id` | delete one owned material |
-| `POST /api/ingest/transcribe` | audio → transcript (`?language=` or `auto`) |
-| `POST /api/ingest/pdf` | PDF → text |
-| `GET /api/ingest/limits` | the size/duration caps this deployment allows |
+| `POST /api/ingest/transcribe` | audio → transcript (`?language=` or `auto`). Accepts the phone-recorder containers too (`.amr`, `.3gp`, `.aac`, `.opus`) and falls back to the file extension when the browser sends no type |
+| `POST /api/ingest/pdf` | PDF → text. The reply names every page's provenance (`source: "text-layer" \| "vision" \| "empty"`, `imagePages`), and `imagesRead` / `imagesSkipped` count the pictures found inside text pages |
+| `POST /api/ingest/image` | PNG/JPEG/WebP/GIF → text, one vision call. The bytes decide the format; HEIC and AVIF are refused with the way to convert |
+| `POST /api/ingest/office` | `.docx` / `.pptx` → text, **no model call** (the package's own XML is read). Replies `format`, `pageCount` (slides), `pictures` (counted, not read), `truncated`. A picture-only deck is a 422 that says to export it to PDF |
+| `GET /api/ingest/limits` | the size/duration caps and accepted formats this deployment allows (`audio`, `pdf`, `image`, `office`, `providers`) |
+
+`POST /api/materials` accepts the same source kinds as the drafting routes: `audio`, `pdf`, `text`,
+`image`, `docx`, `pptx` (one list, `lib/sources.ts`; an unknown kind is refused rather than stored).
 
 Two routes added with the topic gate and the single build request (2026-12-01):
 
