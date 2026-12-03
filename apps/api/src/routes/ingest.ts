@@ -27,6 +27,16 @@ import { PdfReadError, readPdf } from "@/ingest/pdf.ts";
 import { isProviderError, ProviderError } from "@/providers/contract.ts";
 import { documentBinding, providerStatus, transcribeBinding } from "@/providers/registry.ts";
 
+/** The request's own deadline fired (`AbortSignal.timeout`), rather than a vendor timing out. */
+function isAbortError(error: unknown): boolean {
+	return (
+		typeof error === "object" &&
+		error !== null &&
+		"name" in error &&
+		((error as { name?: unknown }).name === "TimeoutError" || (error as { name?: unknown }).name === "AbortError")
+	);
+}
+
 /** A sentence a learner can act on, in place of a vendor error string. */
 function userMessage(error: unknown, limits: ReturnType<typeof ingestLimits>): { status: number; error: string; hint?: string } {
 	if (isProviderError(error)) {
@@ -277,6 +287,14 @@ export const ingestRoutes = new Elysia({ name: "ingest" })
 				trace,
 			};
 		} catch (error) {
+			// The route's own deadline, not a provider timeout: the read itself ran too long.
+			if (isAbortError(error)) {
+				set.status = 504;
+				return {
+					error: `Reading this PDF took longer than ${Math.round(limits.ingestTimeoutMs / 1000)} s.`,
+					hint: "A shorter document, or fewer pages at once, finishes in time.",
+				};
+			}
 			if (error instanceof VisionUnavailable) {
 				set.status = 503;
 				return {
