@@ -2,11 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { ingestLimits } from "@/lib/ingest-limits.ts";
 import {
 	ACCEPTED_AUDIO_LABELS,
+	ACCEPT_ATTRIBUTE,
 	audioUploadProblem,
+	effectiveAudioMime,
 	isAcceptedAudio,
 	NoSpeechError,
 	transcribeAudio,
 } from "@/ingest/audio.ts";
+import { imageMime, imageProblem } from "@/ingest/image.ts";
 import { parseTranscriptBody } from "@/providers/adapters/mistral-transcribe.ts";
 import type { ProviderCredentials, Transcript, TranscribeProvider } from "@/providers/contract.ts";
 import { readPdf } from "@/ingest/pdf.ts";
@@ -46,6 +49,22 @@ describe("audio upload rules", () => {
 
 	test("a parameterised content type is still the same format", () => {
 		expect(isAcceptedAudio("audio/webm;codecs=opus")).toBe(true);
+	});
+
+	test("a phone recorder's formats are accepted: AMR, 3GP, AAC and Opus", () => {
+		for (const mime of ["audio/amr", "audio/3gpp", "audio/aac", "audio/opus"]) expect(isAcceptedAudio(mime)).toBe(true);
+	});
+
+	test("a file the browser gave no type is judged by its extension", () => {
+		expect(effectiveAudioMime("", "Voice 001.amr")).toBe("audio/amr");
+		expect(effectiveAudioMime("application/octet-stream", "kuliah.3gp")).toBe("audio/3gpp");
+		expect(effectiveAudioMime("audio/webm;codecs=opus", "a.webm")).toBe("audio/webm");
+		expect(audioUploadProblem({ ...input, mimeType: "", filename: "note.amr" }, limits)).toBeNull();
+	});
+
+	test("the picker lists the extensions too, because AMR often arrives untyped", () => {
+		expect(ACCEPT_ATTRIBUTE).toContain(".amr");
+		expect(ACCEPT_ATTRIBUTE).toContain(".3gp");
 	});
 
 	test("a non-audio upload is refused with the format list", () => {
@@ -250,5 +269,72 @@ describe("PDF page rule", () => {
 				limits: { ...limits, maxPdfPages: 0.5 },
 			}),
 		).rejects.toMatchObject({ name: "PdfReadError" });
+	});
+});
+
+describe("image rules", () => {
+	const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
+	const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0]);
+
+	test("the bytes decide the format, not the declared type", () => {
+		expect(imageMime(jpeg)).toBe("image/jpeg");
+		expect(imageMime(png, "image/png")).toBe("image/png");
+		// A PNG named .jpg is still a PNG.
+		expect(imageMime(png, "image/jpeg")).toBe("image/png");
+	});
+
+	test("an iPhone HEIC is refused with the way to convert it", () => {
+		const heic = new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63]);
+		const problem = imageProblem(heic);
+		expect(problem?.status).toBe(415);
+		expect(problem?.hint).toContain("JPEG");
+	});
+
+	test("a PDF renamed as an image is not an image", () => {
+		expect(imageProblem(new TextEncoder().encode("%PDF-1.4"))?.status).toBe(415);
+	});
+
+	test("a webp is recognised by its RIFF container", () => {
+		const webp = new Uint8Array([...new TextEncoder().encode("RIFF"), 0, 0, 0, 0, ...new TextEncoder().encode("WEBPVP8 ")]);
+		expect(imageMime(webp)).toBe("image/webp");
+	});
+});
+
+describe("pictures inside a PDF page", () => {
+	// pdf.js loads its standard-font data on first use, which can take a few seconds under cold cache.
+	const reader = (calls: number[]) => ({
+		provider: "fake",
+		config: { env: {}, baseUrl: "", apiKey: "", model: "fake" },
+		readPage: async (page: { number: number }) => {
+			calls.push(page.number);
+			return "Animal -> Dog -> Cat";
+		},
+	});
+
+	test("a slide's diagram is read as text beside its own text layer", async () => {
+		const calls: number[] = [];
+		const outcome = await readPdf(fixture("slide-diagram.pdf"), { reader: reader(calls), limits, maxImageReads: 4 });
+		const [page] = outcome.pages;
+		expect(page?.source).toBe("text-layer");
+		expect(page?.markdown).toContain("Class hierarchy: inheritance and polymorphism");
+		expect(page?.markdown).toContain("[picture 1 on page 1]");
+		expect(page?.imagePages).toBe(1);
+		expect(outcome.imagesRead).toBe(1);
+		// The page itself was never rendered: only the picture was sent.
+		expect(calls).toEqual([1]);
+	});
+
+	test("with no image budget, the text layer is read and nothing is sent to the model", async () => {
+		const calls: number[] = [];
+		const outcome = await readPdf(fixture("slide-diagram.pdf"), { reader: reader(calls), limits });
+		expect(outcome.pages[0]?.imagePages).toBe(0);
+		expect(calls).toEqual([]);
+	});
+
+	test("a blank page still uses the page budget, not the picture one", async () => {
+		const calls: number[] = [];
+		const outcome = await readPdf(fixture("scanned.pdf"), { reader: reader(calls), limits, maxImageReads: 4 });
+		expect(outcome.pages[0]?.source).toBe("vision");
+		expect(calls).toEqual([1]);
 	});
 });

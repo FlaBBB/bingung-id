@@ -43,7 +43,8 @@ describe("request sources", () => {
 
 	test("an unknown kind names the usable ones", () => {
 		const parsed = parseSources({ sources: [{ kind: "video", label: "x", text: "y" }] }, limits);
-		expect("error" in parsed && parsed.error).toContain("audio, pdf or text");
+		// The message names every kind the route accepts, so a client sees the new ones too.
+		expect("error" in parsed && parsed.error).toContain("audio, pdf, text, image, docx, pptx");
 	});
 
 	test("input over the request cap is refused with the real number", () => {
