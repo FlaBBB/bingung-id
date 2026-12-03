@@ -1,5 +1,6 @@
 import { For, Show } from "solid-js";
 import FileText from "lucide-solid/icons/file-text";
+import Image from "lucide-solid/icons/image";
 import Mic from "lucide-solid/icons/mic";
 import Presentation from "lucide-solid/icons/presentation";
 import X from "lucide-solid/icons/x";
@@ -24,21 +25,35 @@ type Props = {
 	onEdit: (entry: MaterialEntry) => void;
 };
 
-const ICON: Record<MaterialKind, typeof Mic> = { audio: Mic, pdf: Presentation, text: FileText };
+const ICON: Record<MaterialKind, typeof Mic> = {
+	audio: Mic,
+	pdf: Presentation,
+	docx: FileText,
+	pptx: Presentation,
+	image: Image,
+	text: FileText,
+};
 
 export default function MaterialList(props: Props) {
 	const counts = () => {
-		const map: Record<MaterialKind, number> = { audio: 0, pdf: 0, text: 0 };
+		const map: Record<MaterialKind, number> = { audio: 0, pdf: 0, text: 0, image: 0, docx: 0, pptx: 0 };
 		for (const entry of props.entries) map[entry.kind] += 1;
 		return map;
 	};
 
-	/** "2 pdfs · 1 audio": the request is described by what it holds, not by which button was used. */
+	/** "2 pdfs · 1 audio · 1 photo": the request is described by what it holds, not by which button was used. */
 	const summary = () => {
-		const plural = (kind: MaterialKind) => (kind === "text" ? "notes" : kind === "pdf" ? "pdfs" : "audio");
+		const plural: Record<MaterialKind, string> = {
+			audio: "audio",
+			pdf: "pdfs",
+			text: "notes",
+			image: "photos",
+			docx: "docx",
+			pptx: "pptx",
+		};
 		return (Object.keys(counts()) as MaterialKind[])
 			.filter((kind) => counts()[kind] > 0)
-			.map((kind) => `${counts()[kind]} ${plural(kind)}`)
+			.map((kind) => `${counts()[kind]} ${plural[kind]}`)
 			.join(" · ");
 	};
 
@@ -121,12 +136,24 @@ function provenance(entry: MaterialEntry): string {
 		const pages = note.pages?.length ?? 0;
 		const parts = [`${pages} page${pages === 1 ? "" : "s"}`, chars];
 		parts.push(scanned > 0 ? `${scanned} read by the model` : "from the text layer");
+		if ((note.imagesRead ?? 0) > 0) parts.push(`${note.imagesRead} picture(s) read`);
 		if ((note.emptyPages ?? 0) > 0) parts.push(`${note.emptyPages} empty`);
+		const skipped = (note.skippedPages ?? 0) + (note.imagesSkipped ?? 0);
+		if (skipped > 0) parts.push(`${skipped} not read (limit)`);
 		return parts.join(" · ");
 	}
 	if (note.source === "audio") {
 		const parts = [note.durationSec ? formatDuration(note.durationSec) : "audio", chars];
 		if (note.language) parts.push(`language ${note.language}`);
+		return parts.join(" · ");
+	}
+	if (note.source === "image") {
+		return `photo · ${chars} · read by the model`;
+	}
+	if (note.source === "docx" || note.source === "pptx") {
+		const what = note.source === "pptx" ? `${note.slides ?? 0} slides` : "word document";
+		const parts = [what, chars, "from the file — no model call"];
+		if ((note.pictures ?? 0) > 0) parts.push(`${note.pictures} picture(s) not read`);
 		return parts.join(" · ");
 	}
 	if (note.source === "text-file") return `file · ${chars}`;

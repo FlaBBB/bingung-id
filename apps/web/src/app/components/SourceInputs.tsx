@@ -1,4 +1,5 @@
 import { For, Match, Show, Switch, createSignal, onCleanup } from "solid-js";
+import Camera from "lucide-solid/icons/camera";
 import FileText from "lucide-solid/icons/file-text";
 import Upload from "lucide-solid/icons/upload";
 import {
@@ -8,30 +9,35 @@ import {
 	IngestError,
 	type IngestLimits,
 	type IngestNote,
+	type MaterialKind,
 	recordingSupported,
 	type Recorder,
 	startRecording,
 	uploadAudio,
+	uploadImage,
+	uploadOffice,
 	uploadPdf,
 } from "@/lib/ingest";
 
 /**
- * Audio and PDF intake for Screen 01.
+ * Intake for Screen 01: a recording, the slides, a photo of the board.
  *
- * Both paths end in text, which the parent places in the transcript box: the learner sees exactly
- * what the system read and can correct a mis-heard term before a map is built from it. Nothing here
- * calls `/extract`; that stays a deliberate second click.
+ * Every path ends at the same place — text plus a note saying what produced it — so the drafting
+ * flow downstream never learns which door it came through. Nothing here calls `/extract`; that stays
+ * a deliberate second click.
  *
  * Honesty rules (STACK 2026): every note names what produced the text — the recording, the PDF's
- * text layer, or a model reading a scanned page — so a model-read page is never passed off as the
- * lecturer's own text.
+ * text layer, a model reading a scanned page, a model reading a photo, or the Office package's own
+ * XML — so a model-read page is never passed off as the lecturer's own text. The three doors are
+ * separate because their costs are: a `.pptx` and a text-layer PDF cost no model call, a scanned
+ * page and a photo each cost one.
  */
 
 type Props = {
 	limits: IngestLimits;
 	busy: boolean;
 	/** One result is one attachment: the parent appends it to the request's material. */
-	onAdded: (entry: { kind: "audio" | "pdf"; label: string; text: string; note: IngestNote }) => void;
+	onAdded: (entry: { kind: MaterialKind; label: string; text: string; note: IngestNote }) => void;
 	/** How many attachments are already queued, so the cap is honest before an upload starts. */
 	count: () => number;
 	maxSources: number;
@@ -45,63 +51,137 @@ const LANGUAGES = [
 	{ value: "ms", label: "Malay" },
 ] as const;
 
+/**
+ * What a phone actually hands the browser. An Android recorder writes `.amr`/`.3gp`, a phone voice
+ * memo `.m4a`/`.aac`, and the browser often reports no MIME type at all for the first two — so the
+ * extension is part of the picker, not just a fallback on the server.
+ */
+const AUDIO_ACCEPT = "audio/*,.m4a,.mp3,.wav,.webm,.ogg,.opus,.flac,.amr,.3gp,.3ga,.aac";
+const DOCUMENT_ACCEPT = "application/pdf,.pdf,.docx,.pptx";
+const IMAGE_ACCEPT = "image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif";
+
 export default function SourceInputs(props: Props) {
-	const [pdfBusy, setPdfBusy] = createSignal(false);
+	const [documentBusy, setDocumentBusy] = createSignal(false);
+	const [imageBusy, setImageBusy] = createSignal(false);
 	const [audioBusy, setAudioBusy] = createSignal(false);
 	const [recorder, setRecorder] = createSignal<Recorder | null>(null);
 	const [elapsed, setElapsed] = createSignal(0);
 	const [language, setLanguage] = createSignal<string>("auto");
 	const [note, setNote] = createSignal<IngestNote | null>(null);
 	const [error, setError] = createSignal<{ message: string; hint?: string } | null>(null);
-	let pdfInput: HTMLInputElement | undefined;
+	let documentInput: HTMLInputElement | undefined;
+	let imageInput: HTMLInputElement | undefined;
 	let audioInput: HTMLInputElement | undefined;
 	let ticker: ReturnType<typeof setInterval> | undefined;
 
 	const limits = () => props.limits ?? FALLBACK_LIMITS;
 	const recording = () => recorder() !== null;
-	const working = () => props.busy || pdfBusy() || audioBusy();
+	const readingDocuments = () => documentBusy();
+	const readingImages = () => imageBusy();
+	const working = () => props.busy || documentBusy() || imageBusy() || audioBusy();
 
 	function fail(e: unknown) {
 		if (e instanceof IngestError) setError({ message: e.message, hint: e.hint });
 		else setError({ message: e instanceof Error ? e.message : "something went wrong" });
 	}
 
-	/* ---------------------------------- PDF ---------------------------------- */
+	function atCapacity(wanted: number): boolean {
+		if (props.count() + wanted <= props.maxSources) return false;
+		setError({
+			message: `This request already has ${props.count()} attachments; it accepts ${props.maxSources}.`,
+			hint: "Remove one first, or build the map for one lecture at a time.",
+		});
+		return true;
+	}
+
+	function add(kind: MaterialKind, label: string, result: { text: string; note: IngestNote }) {
+		setNote(result.note);
+		props.onAdded({ kind, label, text: result.text, note: result.note });
+	}
+
+	/* ------------------------------- Documents ------------------------------- */
 
 	/**
-	 * Several PDFs at once are read one after another, not in parallel: each one may spend a model
-	 * call per scanned page, and a learner attaching six decks should not fire six at the provider.
+	 * Several documents at once are read one after another, not in parallel: each scanned page or
+	 * picture may spend a model call, and a learner attaching six decks should not fire six at the
+	 * provider. A PDF goes through the page reader; Word and PowerPoint are read from their package.
 	 */
-	async function onPdfs(files: File[]) {
+	async function onDocuments(files: File[]) {
 		setError(null);
-		if (props.count() + files.length > props.maxSources) {
-			setError({
-				message: `This request already has ${props.count()} attachments; it accepts ${props.maxSources}.`,
-				hint: "Remove one first, or build the map for one lecture at a time.",
-			});
-			if (pdfInput) pdfInput.value = "";
+		if (atCapacity(files.length)) {
+			if (documentInput) documentInput.value = "";
 			return;
 		}
-		setPdfBusy(true);
+		setDocumentBusy(true);
 		const failures: string[] = [];
 		try {
 			for (const file of files) {
-				if (file.size > limits().maxPdfBytes) {
-					failures.push(`"${file.name}" is ${formatBytes(file.size)}; PDFs are read up to ${formatBytes(limits().maxPdfBytes)}.`);
+				const lower = file.name.toLowerCase();
+				const isPdf = lower.endsWith(".pdf") || file.type === "application/pdf";
+				const isOffice = lower.endsWith(".docx") || lower.endsWith(".pptx");
+				if (!isPdf && !isOffice) {
+					failures.push(`"${file.name}": that is not a PDF, .docx or .pptx.`);
+					continue;
+				}
+				const cap = isPdf ? limits().maxPdfBytes : limits().maxOfficeBytes;
+				if (file.size > cap) {
+					failures.push(`"${file.name}" is ${formatBytes(file.size)}; this kind is read up to ${formatBytes(cap)}.`);
 					continue;
 				}
 				try {
-					const result = await uploadPdf(file);
-					setNote(result.note);
-					props.onAdded({ kind: "pdf", label: file.name, text: result.text, note: result.note });
+					if (isPdf) add("pdf", file.name, await uploadPdf(file));
+					else add(lower.endsWith(".pptx") ? "pptx" : "docx", file.name, await uploadOffice(file));
 				} catch (e) {
-					failures.push(`"${file.name}": ${e instanceof Error ? e.message : "could not be read"}`);
+					const hint = e instanceof IngestError && e.hint ? ` ${e.hint}` : "";
+					failures.push(`"${file.name}": ${e instanceof Error ? e.message : "could not be read"}${hint}`);
 				}
 			}
-			if (failures.length > 0) setError({ message: failures.join(" "), hint: failures.length < files.length ? "The other file(s) were added." : undefined });
+			if (failures.length > 0) {
+				setError({
+					message: failures.join(" "),
+					hint: failures.length < files.length ? "The other file(s) were added." : undefined,
+				});
+			}
 		} finally {
-			setPdfBusy(false);
-			if (pdfInput) pdfInput.value = "";
+			setDocumentBusy(false);
+			if (documentInput) documentInput.value = "";
+		}
+	}
+
+	/* --------------------------------- Images -------------------------------- */
+
+	/** One picture is one model call: a whiteboard photo, a screenshot of a slide. */
+	async function onImages(files: File[]) {
+		setError(null);
+		if (atCapacity(files.length)) {
+			if (imageInput) imageInput.value = "";
+			return;
+		}
+		setImageBusy(true);
+		const failures: string[] = [];
+		try {
+			for (const file of files) {
+				if (file.size > limits().maxImageBytes) {
+					failures.push(`"${file.name}" is ${formatBytes(file.size)}; a picture is read up to ${formatBytes(limits().maxImageBytes)}.`);
+					continue;
+				}
+				try {
+					add("image", file.name, await uploadImage(file));
+				} catch (e) {
+					// The server names an iPhone HEIC and suggests JPEG; keep that sentence whole.
+					const hint = e instanceof IngestError && e.hint ? ` ${e.hint}` : "";
+					failures.push(`"${file.name}": ${e instanceof Error ? e.message : "could not be read"}${hint}`);
+				}
+			}
+			if (failures.length > 0) {
+				setError({
+					message: failures.join(" "),
+					hint: failures.length < files.length ? "The other picture(s) were added." : undefined,
+				});
+			}
+		} finally {
+			setImageBusy(false);
+			if (imageInput) imageInput.value = "";
 		}
 	}
 
@@ -150,18 +230,13 @@ export default function SourceInputs(props: Props) {
 	async function transcribe(blob: Blob, filename: string) {
 		setAudioBusy(true);
 		setError(null);
-		if (props.count() + 1 > props.maxSources) {
-			setError({
-				message: `This request already has ${props.count()} attachments; it accepts ${props.maxSources}.`,
-				hint: "Remove one first.",
-			});
+		if (atCapacity(1)) {
 			setAudioBusy(false);
+			if (audioInput) audioInput.value = "";
 			return;
 		}
 		try {
-			const result = await uploadAudio(blob, filename, language());
-			setNote(result.note);
-			props.onAdded({ kind: "audio", label: filename, text: result.text, note: result.note });
+			add("audio", filename, await uploadAudio(blob, filename, language()));
 		} catch (e) {
 			fail(e);
 		} finally {
@@ -172,11 +247,7 @@ export default function SourceInputs(props: Props) {
 
 	async function onAudioFiles(files: File[]) {
 		setError(null);
-		if (props.count() + files.length > props.maxSources) {
-			setError({
-				message: `This request already has ${props.count()} attachments; it accepts ${props.maxSources}.`,
-				hint: "Remove one first.",
-			});
+		if (atCapacity(files.length)) {
 			if (audioInput) audioInput.value = "";
 			return;
 		}
@@ -202,12 +273,12 @@ export default function SourceInputs(props: Props) {
 
 	return (
 		<div class="border border-border bg-card">
-			<div class="grid divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+			<div class="grid divide-y divide-border lg:grid-cols-3 lg:divide-x lg:divide-y-0">
 				{/* Audio */}
 				<div class="p-4">
-					<div class="mb-3 flex items-baseline justify-between">
+					<div class="mb-3 flex items-baseline justify-between gap-2">
 						<h2 class="font-heading text-sm font-semibold">Audio lecture</h2>
-						<span class="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+						<span class="shrink-0 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
 							voices into text
 						</span>
 					</div>
@@ -237,14 +308,14 @@ export default function SourceInputs(props: Props) {
 									disabled={working()}
 									class="h-9 border border-border px-3 text-sm hover:bg-accent disabled:opacity-50"
 								>
-									Upload audio
+									{audioBusy() ? "Transcribing…" : "Upload audio"}
 								</button>
 								<input
 									ref={audioInput}
 									type="file"
 									hidden
 									multiple
-									accept="audio/*,.m4a,.mp3,.wav,.webm,.ogg,.flac"
+									accept={AUDIO_ACCEPT}
 									onChange={(e) => {
 										const files = [...(e.target.files ?? [])];
 										if (files.length > 0) void onAudioFiles(files);
@@ -279,7 +350,7 @@ export default function SourceInputs(props: Props) {
 						</div>
 					</Show>
 
-					<div class="mt-3 flex items-center gap-2">
+					<div class="mt-3 flex flex-wrap items-center gap-2">
 						<label class="text-[11px] text-muted-foreground" for="audio-language">
 							Language
 						</label>
@@ -291,50 +362,93 @@ export default function SourceInputs(props: Props) {
 						>
 							<For each={LANGUAGES}>{(lang) => <option value={lang.value}>{lang.label}</option>}</For>
 						</select>
-						<span class="ml-auto text-[10px] text-muted-foreground">
-							max {formatDuration(limits().maxAudioSeconds)}
-						</span>
+						<span class="ml-auto text-[10px] text-muted-foreground">max {formatDuration(limits().maxAudioSeconds)}</span>
 					</div>
+
+					<p class="mt-3 text-[11px] leading-relaxed text-muted-foreground">
+						A phone recording is fine: M4A, AMR, 3GP, MP3, WAV. Mis-heard terms are listed below so you can fix them.
+					</p>
 				</div>
 
-				{/* PDF */}
+				{/* PDF, Word, PowerPoint */}
 				<div class="p-4">
-					<div class="mb-3 flex items-baseline justify-between">
-						<h2 class="font-heading text-sm font-semibold">Slide deck</h2>
-						<span class="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">PDF</span>
+					<div class="mb-3 flex items-baseline justify-between gap-2">
+						<h2 class="font-heading text-sm font-semibold">Slides &amp; documents</h2>
+						<span class="shrink-0 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+							pdf · docx · pptx
+						</span>
 					</div>
 
 					<div class="flex flex-wrap items-center gap-2">
 						<button
 							type="button"
-							onClick={() => pdfInput?.click()}
+							onClick={() => documentInput?.click()}
 							disabled={working()}
 							class="flex h-9 items-center gap-2 bg-primary px-3 text-sm font-medium text-primary-foreground disabled:opacity-50"
 						>
 							<Upload size={14} stroke-width={2} />
-							{pdfBusy() ? "Reading pages…" : "Upload PDF"}
+							{readingDocuments() ? "Reading…" : "Upload files"}
 						</button>
 						<input
-							ref={pdfInput}
+							ref={documentInput}
 							type="file"
 							hidden
 							multiple
-							accept="application/pdf,.pdf"
+							accept={DOCUMENT_ACCEPT}
 							onChange={(e) => {
 								const files = [...(e.target.files ?? [])];
-								if (files.length > 0) void onPdfs(files);
+								if (files.length > 0) void onDocuments(files);
 							}}
 						/>
-						<span class="text-[10px] text-muted-foreground">
-							up to {limits().maxPdfPages} pages · {formatBytes(limits().maxPdfBytes)}
-						</span>
 					</div>
 
 					<p class="mt-3 text-[11px] leading-relaxed text-muted-foreground">
-						Pages with a text layer are read exactly. A scanned page is read by the model, and that is
-						labelled below — it is not the lecturer's own text.
+						PDF up to {limits().maxPdfPages} pages · {formatBytes(limits().maxPdfBytes)}. Word and PowerPoint up
+						to {formatBytes(limits().maxOfficeBytes)}.
 					</p>
-					<p class="mt-2 text-[10px] text-muted-foreground">A text-layer deck costs no model call.</p>
+					<p class="mt-2 text-[11px] leading-relaxed text-muted-foreground">
+						Text layers are read exactly; a scanned page, or a picture inside a slide, is read by the model and
+						labelled below. A text-layer PDF, a .docx and a .pptx cost no model call (up to{" "}
+						{limits().maxPdfImages} pictures per file are read separately).
+					</p>
+				</div>
+
+				{/* Photo / screenshot */}
+				<div class="p-4">
+					<div class="mb-3 flex items-baseline justify-between gap-2">
+						<h2 class="font-heading text-sm font-semibold">Photo of the board</h2>
+						<span class="shrink-0 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+							png · jpeg · webp
+						</span>
+					</div>
+
+					<div class="flex flex-wrap items-center gap-2">
+						<button
+							type="button"
+							onClick={() => imageInput?.click()}
+							disabled={working()}
+							class="flex h-9 items-center gap-2 border border-border px-3 text-sm hover:bg-accent disabled:opacity-50"
+						>
+							<Camera size={14} stroke-width={2} />
+							{readingImages() ? "Reading picture…" : "Upload photo"}
+						</button>
+						<input
+							ref={imageInput}
+							type="file"
+							hidden
+							multiple
+							accept={IMAGE_ACCEPT}
+							onChange={(e) => {
+								const files = [...(e.target.files ?? [])];
+								if (files.length > 0) void onImages(files);
+							}}
+						/>
+					</div>
+
+					<p class="mt-3 text-[11px] leading-relaxed text-muted-foreground">
+						A whiteboard photo, a handwritten note, or a screenshot of a slide. One picture is one model call, up
+						to {formatBytes(limits().maxImageBytes)}; an iPhone HEIC photo cannot be read — share it as JPEG.
+					</p>
 				</div>
 			</div>
 
@@ -354,7 +468,27 @@ export default function SourceInputs(props: Props) {
 											{(current().scannedPages ?? 0) > 0
 												? `, ${current().scannedPages} read by the model (no text layer)`
 												: ", all from the text layer"}
+											{(current().imagesRead ?? 0) > 0 ? `, ${current().imagesRead} picture(s) read` : ""}
 											{(current().emptyPages ?? 0) > 0 ? `, ${current().emptyPages} empty` : ""}
+											{(current().skippedPages ?? 0) + (current().imagesSkipped ?? 0) > 0
+												? `, ${(current().skippedPages ?? 0) + (current().imagesSkipped ?? 0)} not read (limit)`
+												: ""}
+										</span>
+									</Match>
+									<Match when={current().source === "docx" || current().source === "pptx"}>
+										<span class="font-medium text-foreground">Read from {current().detail}</span>
+										<span class="text-muted-foreground">
+											{" "}
+											· {current().source === "pptx" ? `${current().slides ?? 0} slides` : "Word document"}, from
+											the file itself — no model call
+											{(current().pictures ?? 0) > 0 ? ` · ${current().pictures} picture(s) not read` : ""}
+										</span>
+									</Match>
+									<Match when={current().source === "image"}>
+										<span class="font-medium text-foreground">Read from {current().detail}</span>
+										<span class="text-muted-foreground">
+											{" "}
+											· one picture read by the model — check a term it may have mis-read
 										</span>
 									</Match>
 									<Match when={current().source === "audio"}>
@@ -370,6 +504,18 @@ export default function SourceInputs(props: Props) {
 										<span class="font-medium text-foreground">{current().detail}</span>
 									</Match>
 								</Switch>
+
+								<Show when={current().source === "image"}>
+									<p class="mt-1 text-muted-foreground">
+										This text is not the lecturer's own — a model read a picture of it. Check a term it may have
+										mis-read.
+									</p>
+								</Show>
+								<Show when={current().source === "docx" || current().source === "pptx"}>
+									<p class="mt-1 text-muted-foreground">
+										This is the file's own text, so it is as exact as the file. Pictures inside it are not read.
+									</p>
+								</Show>
 
 								<Show when={(current().notation?.length ?? 0) > 0}>
 									<p class="mt-2 text-muted-foreground">
@@ -387,7 +533,7 @@ export default function SourceInputs(props: Props) {
 								</Show>
 
 								<p class="mt-2 text-muted-foreground">
-									This text is in the box below. Fix a mis-heard term there, then build the map.
+									It is attached to this request; click it in the list to correct a term, then build the map.
 								</p>
 							</div>
 						</div>

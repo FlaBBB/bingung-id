@@ -7,7 +7,6 @@ import { isRecord } from "@/lib/guards";
 import {
 	analyseTopics,
 	FALLBACK_LIMITS,
-	formatBytes,
 	fetchIngestLimits,
 	type IngestLimits,
 	type MaterialEntry,
@@ -99,7 +98,9 @@ export default function NewRun(props: { onCreated: (run: RunDetail) => void }) {
 
 	async function onFile(file: File) {
 		if (!/\.(txt|md)$/i.test(file.name)) {
-			setError(`"${file.name}" is not supported here. PDFs go through "Upload PDF"; audio through "Upload audio".`);
+			setError(
+				`"${file.name}" is not a .txt/.md note. A recording goes through "Upload audio", a PDF/Word/PowerPoint file through "Upload files", and a photo through "Upload photo".`,
+			);
 			return;
 		}
 		if (entries().length + 1 > maxSources()) {
@@ -144,13 +145,14 @@ export default function NewRun(props: { onCreated: (run: RunDetail) => void }) {
 	}
 
 	return (
-		<div class="mx-auto max-w-3xl px-4 py-10">
+		<div class="mx-auto max-w-5xl px-4 py-10">
 			<header class="mb-6">
 				<p class="font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground">new run</p>
 				<h1 class="mt-1 text-2xl font-semibold tracking-tight">Give the harness material</h1>
 				<p class="mt-1 text-sm text-muted-foreground">
-					One action: the system reads it, builds the reference map, writes the five question pairs and stores
-					the whole process. The next screen shows what came out, not a learner walkthrough.
+					A recording, the slides, a photo of the board, or a note. One action: the system reads it, builds the
+					reference map, writes the five question pairs and stores the whole process. The next screen shows what
+					came out, not a learner walkthrough.
 				</p>
 			</header>
 
@@ -238,7 +240,10 @@ export default function NewRun(props: { onCreated: (run: RunDetail) => void }) {
 							/>
 						</div>
 					</div>
-					<p class="text-[11px] text-muted-foreground">Add a note, then click it above to type or paste into it.</p>
+					<p class="text-[11px] text-muted-foreground">
+						Add a note, then click it above to type or paste into it. A recording, a PDF, Word, PowerPoint or a photo
+						has its own door above, and each keeps its own provenance.
+					</p>
 				</div>
 
 				<Show when={gate()}>
@@ -266,7 +271,8 @@ export default function NewRun(props: { onCreated: (run: RunDetail) => void }) {
 							{busy() ? "Building and storing…" : "Build run"}
 						</button>
 						<span class="ml-auto font-mono text-[11px] text-muted-foreground">
-							{entries().length} attachment{entries().length === 1 ? "" : "s"} · {formatBytes(total())}
+							{entries().length} attachment{entries().length === 1 ? "" : "s"} ·{" "}
+							{total().toLocaleString("en")} chars
 						</span>
 					</div>
 					<Show when={total() > 0 && total() < MIN_CHARS}>
