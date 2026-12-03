@@ -231,15 +231,24 @@ export async function readPdf(bytes: Uint8Array, options: PdfReadOptions): Promi
 			if (result.source === "text-layer" && options.reader && imageBudget > 0) {
 				const list = await page.getOperatorList().catch(() => null);
 				const refs = list ? await embeddedImageRefs(list.fnArray, list.argsArray) : [];
-				for (const ref of refs) {
+				// Resolve every picture on the page at once: the waits share one deadline instead of
+				// costing one each, and an object that never arrives is skipped rather than awaited.
+				const pictures = await Promise.all(refs.map((ref) => renderXObject(page, ref.ref, options.signal).catch(() => null)));
+				for (let index = 0; index < pictures.length; index += 1) {
 					if (usedImages >= imageBudget) {
+						// The rest are unread because of the budget, not because they were blank.
+						skippedImages += pictures.length - index;
+						break;
+					}
+					const picture = pictures[index];
+					if (!picture) {
 						skippedImages += 1;
 						continue;
 					}
+					// A logo or a bullet rule is decoration; reading it would only spend a call.
+					if (Math.max(picture.width, picture.height) < minImagePx) continue;
 					usedImages += 1;
 					try {
-						const picture = await renderXObject(page, ref.ref);
-						if (!picture || Math.max(picture.width, picture.height) < minImagePx) continue;
 						const markdown = (
 							await options.reader.readPage(
 								{ png: picture.png, width: picture.width, height: picture.height, number },
@@ -373,8 +382,71 @@ async function embeddedImageRefs(fnArray: number[], argsArray: unknown[][]): Pro
 	return found;
 }
 
-/** An image object resolved from `page.objs`, narrowed to the fields a renderer needs. */
-type RawImage = { width?: unknown; height?: unknown; kind?: unknown; data?: Uint8Array };
+/**
+ * An image object resolved from `page.objs`, narrowed to the fields a renderer needs.
+ *
+ * `data` is a `Uint8ClampedArray` for the decoded pixel path (pdf.js uses it for RGBA), not a
+ * `Uint8Array` — reading it with `instanceof Uint8Array` silently discarded every picture.
+ */
+type RawImage = { width?: unknown; height?: unknown; kind?: unknown; data?: Uint8Array | Uint8ClampedArray };
+
+/**
+ * How long one image object may take to arrive before it is written off.
+ *
+ * pdf.js decodes image XObjects in the worker and resolves them into `page.objs` asynchronously;
+ * an object the document never draws in a way the worker resolves simply never arrives. Waiting for
+ * it without a bound is not a slow request, it is a request that never finishes — measured on a real
+ * 38-page deck (`Downloads/03 - Query Lanjut…pdf`), where 15 of 62 objects never arrived.
+ *
+ * The cap is 1.5 s because resolution is otherwise immediate: on that deck 47 of the 62 arrived
+ * with a p99 of 37 ms. The waits run in parallel per page, so a page of dead objects costs one
+ * deadline, not one per picture.
+ */
+const XOBJECT_WAIT_MS = 1_500;
+
+/** The object store a page exposes; narrowed so the wait below is testable without pdf.js. */
+export type XObjectStore = { get: (ref: string, callback: (data: unknown) => void) => unknown };
+
+/**
+ * Waits for one image object, or gives up.
+ *
+ * Three ways out, and none of them is "forever": the object arrives (returns it), the deadline
+ * passes (returns null, counted as skipped), or the caller aborts (rethrows the abort reason so the
+ * route can answer 504 instead of hanging).
+ */
+export async function awaitXObject(
+	store: XObjectStore,
+	ref: string,
+	options: { timeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<RawImage | null> {
+	const timeoutMs = options.timeoutMs ?? XOBJECT_WAIT_MS;
+	const signal = options.signal;
+	signal?.throwIfAborted();
+	return new Promise<RawImage | null>((resolve, reject) => {
+		let settled = false;
+		const finish = (value: RawImage | null) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", onAbort);
+			resolve(value);
+		};
+		const timer = setTimeout(() => finish(null), timeoutMs);
+		const onAbort = () => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			reject(signal?.reason ?? new Error("aborted"));
+		};
+		signal?.addEventListener("abort", onAbort, { once: true });
+		try {
+			store.get(ref, (data) => finish(asRawImage(data)));
+		} catch {
+			// `objs.get` without a callback throws for an unresolved object; with one it registers,
+			// so a throw here means the store rejected the request and the deadline still applies.
+		}
+	});
+}
 
 function asRawImage(value: unknown): RawImage | null {
 	if (!value || typeof value !== "object") return null;
@@ -389,25 +461,21 @@ function asRawImage(value: unknown): RawImage | null {
  * such as a JPEG the file stored as-is, is handed to the canvas decoder instead. Both routes end in
  * a PNG the vision capability accepts.
  */
-async function renderXObject(page: PdfPageProxy, ref: string): Promise<{ png: Uint8Array; width: number; height: number } | null> {
-	// pdf.js delivers the decoded object asynchronously after the operator list; `objs.get(ref)`
-	// throws until then, so the callback form is the only safe read.
-	const image = asRawImage(
-		await new Promise<unknown>((resolve) => {
-			try {
-				page.objs.get(ref, resolve);
-			} catch {
-				resolve(null);
-			}
-		}),
-	);
+async function renderXObject(
+	page: PdfPageProxy,
+	ref: string,
+	signal?: AbortSignal,
+): Promise<{ png: Uint8Array; width: number; height: number } | null> {
+	const image = await awaitXObject(page.objs, ref, { signal });
 	if (!image) return null;
 	const width = Math.round(Number(image.width));
 	const height = Math.round(Number(image.height));
 	if (width < 1 || height < 1) return null;
 	const { createCanvas, Image } = await loadCanvas();
-	if (image.kind === 3 && image.data instanceof Uint8Array) {
-		const pixels = image.data;
+	const bytes = image.data;
+	const isPixels = bytes instanceof Uint8Array || bytes instanceof Uint8ClampedArray;
+	if (image.kind === 3 && isPixels && bytes) {
+		const pixels = bytes;
 		const channels = Math.round(pixels.byteLength / (width * height));
 		if (channels !== 3 && channels !== 4) return null;
 		const canvas = createCanvas(width, height);
@@ -427,9 +495,9 @@ async function renderXObject(page: PdfPageProxy, ref: string): Promise<{ png: Ui
 		context.putImageData(imageData, 0, 0);
 		return { png: new Uint8Array(canvas.toBuffer("image/png")), width, height };
 	}
-	if (image.data instanceof Uint8Array) {
+	if (isPixels && bytes) {
 		const decoded = new Image();
-		decoded.src = Buffer.from(image.data);
+		decoded.src = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 		const canvas = createCanvas(width, height);
 		canvas.getContext("2d").drawImage(decoded, 0, 0);
 		return { png: new Uint8Array(canvas.toBuffer("image/png")), width, height };
@@ -449,4 +517,4 @@ export class PdfReadError extends Error {
 }
 
 /** Exposed for tests: the two steps of one page. */
-export const __test = { readTextLayer, renderPage };
+export const __test = { readTextLayer, renderPage, renderXObject };

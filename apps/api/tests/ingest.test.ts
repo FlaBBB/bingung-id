@@ -12,7 +12,7 @@ import {
 import { imageMime, imageProblem } from "@/ingest/image.ts";
 import { parseTranscriptBody } from "@/providers/adapters/mistral-transcribe.ts";
 import type { ProviderCredentials, Transcript, TranscribeProvider } from "@/providers/contract.ts";
-import { readPdf } from "@/ingest/pdf.ts";
+import { awaitXObject, readPdf, __test } from "@/ingest/pdf.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -336,5 +336,60 @@ describe("pictures inside a PDF page", () => {
 		const outcome = await readPdf(fixture("scanned.pdf"), { reader: reader(calls), limits, maxImageReads: 4 });
 		expect(outcome.pages[0]?.source).toBe("vision");
 		expect(calls).toEqual([1]);
+	});
+});
+
+describe("an image object that never arrives", () => {
+	const image = { width: 400, height: 240, kind: 3, data: new Uint8Array(400 * 240 * 4) };
+
+	test("a store that answers immediately is read", async () => {
+		const store = { get: (_ref: string, cb: (data: unknown) => void) => cb(image) };
+		expect(await awaitXObject(store, "img_p0_1")).toMatchObject({ width: 400, height: 240 });
+	});
+
+	test("a store that never answers is given up on, not waited on", async () => {
+		// This is the hang: pdf.js resolves image objects asynchronously, and one that never resolves
+		// used to keep the whole ingest request open forever.
+		const store = { get: () => undefined };
+		const started = Date.now();
+		expect(await awaitXObject(store, "img_p26_1", { timeoutMs: 50 })).toBeNull();
+		expect(Date.now() - started).toBeLessThan(1_000);
+	});
+
+	test("an aborted read stops waiting instead of returning a picture", async () => {
+		const store = { get: () => undefined };
+		const controller = new AbortController();
+		const waiting = awaitXObject(store, "img_p26_1", { timeoutMs: 5_000, signal: controller.signal });
+		controller.abort(new Error("deadline"));
+		await expect(waiting).rejects.toThrow("deadline");
+	});
+
+	test("a store that throws for an unresolved object still honours the deadline", async () => {
+		const store = {
+			get: () => {
+				throw new Error("Requesting object that isn't resolved yet");
+			},
+		};
+		expect(await awaitXObject(store, "img_p0_1", { timeoutMs: 30 })).toBeNull();
+	});
+});
+
+describe("a picture pdf.js actually handed over", () => {
+	test("a decoded pixel buffer is a Uint8ClampedArray, and it must not be discarded", async () => {
+		// The bug: `instanceof Uint8Array` is false for the RGBA buffer pdf.js resolves, so every
+		// picture was dropped after being decoded and counted as "not read".
+		const width = 40;
+		const height = 30;
+		const data = new Uint8ClampedArray(width * height * 4).fill(200);
+		const page = { objs: { get: (_ref: string, callback: (data: unknown) => void) => callback({ width, height, kind: 3, data }) } };
+		const picture = await __test.renderXObject(page as never, "img_p0_1");
+		expect(picture).not.toBeNull();
+		expect(picture).toMatchObject({ width, height });
+		expect(picture?.png.byteLength).toBeGreaterThan(0);
+	});
+
+	test("an object with no pixels is refused rather than rendered as a blank", async () => {
+		const page = { objs: { get: (_ref: string, callback: (data: unknown) => void) => callback({ width: 40, height: 30, kind: 9 }) } };
+		expect(await __test.renderXObject(page as never, "img_p0_1")).toBeNull();
 	});
 });
