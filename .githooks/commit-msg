@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs for every commit `pre-commit` can miss, merges in particular.
+set -u
+exec "$(dirname "$0")/check-identity"

@@ -11,10 +11,14 @@ Stack: Bun workspaces monorepo. `apps/api` is Elysia on Bun; `apps/web` is a Sol
 1. `git status` — read it before you trust any earlier message, including your own summary. If the tree is dirty with work you did not do, **stop and say so**.
 2. Confirm which directory you are in. Do **not** `cd` into another checkout, and never into a sibling
    `../bingung-*` directory. You see one developer's checkout; that is not the team's truth.
-3. `git fetch origin && git switch -c <type>/<area>-<thing> origin/main`. Branch from `origin/main`, never
+3. `bun run hooks` once per clone — it points `core.hooksPath` at the tracked `.githooks/`, which
+   refuses a commit whose author or committer email is a placeholder (`@localhost`, `@*.local`,
+   `@example.com`). `git clone` does not copy this setting. The identity is in the commit forever:
+   a wrong one cannot be repaired without rewriting a branch two people share.
+4. `git fetch origin && git switch -c <type>/<area>-<thing> origin/main`. Branch from `origin/main`, never
    from another feature branch and never from a stale local `main` (local `main` is currently many
    commits behind and is not a safe base).
-4. Read the one or two files that actually decide the change before writing anything. Prefer `grep`/glob
+5. Read the one or two files that actually decide the change before writing anything. Prefer `grep`/glob
    over guessing a path: `docs/contributing.md` and older plans name directories that **no longer exist**
    (`lib/scoring/`, `lib/ai/`, `routes/{sesi,hasil,peta}`).
 
@@ -24,6 +28,8 @@ Stack: Bun workspaces monorepo. `apps/api` is Elysia on Bun; `apps/web` is a Sol
   `git reset --hard`, never `git clean -xfd`, never `git stash` work you did not create. Each of those has
   destroyed a teammate's uncommitted work elsewhere; ask the human instead.
 - **Never create `backup/*` branches.** A merged PR is the backup.
+- **Never `--no-verify` past the identity check.** A commit authored as `…@localhost` cannot be linked
+  to GitHub, and the only repair is rewriting a branch two people share.
 - **Scope the diff to the task.** If you find yourself touching 15+ files, stop and report a plan instead.
   One PR-sized outcome per branch.
 - **Never delete or "tidy" a file you cannot prove is dead.** Kebab-case `.gitkeep` dirs, `preview.html`,
