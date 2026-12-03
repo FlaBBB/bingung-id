@@ -249,8 +249,34 @@ Two routes added with the topic gate and the single build request (2026-12-01):
 
 | Route | Purpose |
 |---|---|
-| `POST /api/topics` | material → did the learner attach one subject or several? Runs **before** an expensive build and never blocks one: an unreadable reply falls back to "one subject". Only a provider failure (bad key, outage) is reported, because that would stop the build anyway. Metered. |
+| `POST /api/topics` | material → did the learner attach one subject or several? Runs **before** an expensive build and never blocks one: an unreadable reply falls back to "one subject". A reply with no distant/unrelated pair is reported as **one topic** (the model's sections of one lecture are not a choice), so `mixed: false` and the UI never asks. Only a provider failure (bad key, outage) is reported, because that would stop the build anyway. Metered. |
 | `POST /api/build` | material → the map **and** its five question pairs in one request. `/api/extract` and `/api/items` stay: the eval scores a map alone, and regenerating only the questions must not pay for another full build. Metered. |
+
+### The process trace on `/api/build` and `/api/topics`
+
+Both replies carry `trace: TraceEvent[]` (and `/api/build` a `buildId`): the same events the server writes to
+`.traces/<buildId>.jsonl`, returned to the caller that sent the material so the prototype can show what the
+harness did. Events are `build.start`, `attempt.start`, `stage.start` / `stage.reply` / `stage.error` (one per
+model call: `concepts`, `reconcile` (then `reconcile 2`… for each evidence-loop turn, and `reconcile finish` when the budget forced the answer), `relations`, `items n-m`, `topics`), `tool.call` / `tool.result` (web search, page fetch,
+transcription, vision page — `tool.result` carries `summary` and, when there is a payload, `detail` with
+what the tool actually returned), `guard` (deterministic checks that dropped something), `rubric` (what blocked an
+attempt), `rewrite` (terminology corrections applied or rejected) and `build.end`. Prompts are truncated to 2 000
+characters and replies to 4 000, and both are redacted; the trace never leaves the request that produced it and
+`TRACE=off` stops the file, not the reply. The trace is additive: a client that ignores it behaves as before.
+
+### The workbench: stored runs (added 2026-12-02)
+
+A run's **failure report** is derived from its trace when it is stored: every `tool.result` with `ok: false`
+(a page that could not be read, a search that failed) and every `stage.error` (a model call that threw),
+with the URL or query that failed and the reason. `POST /api/runs` writes `failureCount` and the list beside
+the counts, so a page nobody could read is visible before anyone opens the trace — it is a result of the
+build, not an exception that vanished.
+
+| Route | Purpose |
+|---|---|
+| `POST /api/runs` | material → the same build `/api/build` performs, **stored**: the map, the kit, the question pairs, the problems, the material and the process trace. Metered like `/api/build` (one drafting attempt per call). A failed build stores a row with `status: "error"` and the reason, so a failure is findable too. A build that finished with failed tool calls or a model stage that threw keeps those in the same row: see the failure report below. The reply is the whole run. |
+| `GET /api/runs` | the caller's runs, newest first: id, time, status, model, prompt version, attempts, durations, counts, **failure count**, source labels. No outputs, no trace, no material text. |
+| `GET /api/runs/:id` | one run with its outputs, material text, **failure report** (`failureDetail`) and trace. 404 for an id the caller does not own — ownership is part of the lookup, not a check afterwards. |
 
 Ingest and the LLM routes are the metered ones; see the daily cap in `docs/status.md`.
 

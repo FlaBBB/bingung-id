@@ -78,7 +78,7 @@ bun install --frozen-lockfile
 bun run lint && bun run typecheck && bun run test && bun run build
 ```
 
-Run the same four before you open the PR. They all pass today (230 API + 55 web tests), so anything
+Run the same four before you open the PR. They all pass today (280 API + 68 web tests), so anything
 red is yours.
 
 Two traps, both of which have already bitten us:
@@ -112,10 +112,12 @@ they are stale — they currently describe `apps/api/src/lib/scoring/`, `apps/ap
 | Scoring | wherever the four-cell classification and map score live | Deterministic; the LLM must never score |
 | LLM I/O | `apps/api/src/lib/llm.ts`, `apps/api/src/providers/` | There are already two HTTP clients (`providers/http.ts` and `postWithCapacityRetry` in `llm.ts`). Adding a third is how we lose a deadline |
 | UI primitives | `apps/web/src/components/ui/` | Changing one changes every screen |
-| Contracts | `docs/api-contract.md`, `docs/data-model.md` | 12 live routes are missing from the contract today |
+| Contracts | `docs/api-contract.md`, `docs/data-model.md` | every live route is listed today (checked 2026-12-02); add yours in the same commit, or the next reader assumes it is not built |
 
-`apps/web/src/app/**` is the **frozen prototype bundle**. It stays self-contained and offline-capable;
-do not import the auth client into it. Say so to your agent explicitly — agents love to "unify" it.
+`apps/web/src/app/**` is the **prototype bundle**, and since 2026-12-02 it is a build workbench over stored
+runs (`POST/GET /api/runs`) rather than the five-screen learner flow. It must not import the auth client: it talks
+to the API with same-origin `fetch` and the session cookie. The learner flow is `/maps` in `apps/web/src/routes/`.
+Say so to your agent explicitly — agents love to "unify" it with the dashboard.
 
 ---
 
@@ -131,7 +133,7 @@ A change is done when all six are true:
 - [ ] The branch is deleted.
 
 The `status.md` legend is the contract: 🟢 built & verified · 🟡 partial / mock · 🔴 not started ·
-⚪ out of scope. It currently claims "230 API + 55 web tests"; that figure moves every day, so re-run the
+⚪ out of scope. It currently claims "280 API + 68 web tests"; that figure moves every day, so re-run the
 suite rather than trusting either number.
 That is the kind of drift that makes the whole document untrustworthy, so update it as you go.
 
@@ -161,7 +163,7 @@ A short checklist, because most of our lost time came from prompts, not from cod
 - Say **which directory** to work in, and that it is your checkout.
 - Say **"read `AGENTS.md` first"** — it is the file that makes the agent follow §3–§6.
 - State the **outcome**, and the **files you believe are involved**.
-- Say what **not** to touch: `main`, `docs/agent-prd.md`'s invariants, the frozen `/app` bundle,
+- Say what **not** to touch: `main`, `docs/agent-prd.md`'s invariants, the `/app` workbench bundle,
   `bun.lock`.
 - Ask for **one PR-sized change**. If the agent proposes 15 files, split it.
 - After the agent is done: **read `git status` and `git diff --stat` yourself** before you trust the

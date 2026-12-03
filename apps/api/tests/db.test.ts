@@ -112,6 +112,35 @@ describe("schema DDL matches the Drizzle schema", () => {
 
 		await expectReject(db.insert(schema.lessonRun).values(run));
 	});
+
+	test("prototype_run stores a build and reads it back", async () => {
+		const db = freshDb();
+		await db.insert(schema.user).values({ id: "u1", name: "Sari", email: "s@example.com", createdAt: now, updatedAt: now });
+		await db.insert(schema.prototypeRun).values({
+			id: "r1",
+			userId: "u1",
+			createdAt: new Date("2026-12-02T03:00:00.000Z"),
+			status: "ok",
+			model: "test-model",
+			promptVersion: "extract-14",
+			attempts: 2,
+			durationMs: 34_000,
+			totalDurationMs: 41_000,
+			material: JSON.stringify({ sources: [], workingChars: 0, truncated: false, text: "" }),
+			conceptCount: 8,
+			propositionCount: 7,
+			itemCount: 5,
+			outputs: JSON.stringify({ problems: [] }),
+			failureCount: 2,
+			failures: JSON.stringify([{ kind: "tool", name: "fetch:web.mit.edu", reason: "application/pdf" }]),
+			trace: JSON.stringify([]),
+		});
+		const [row] = await db.select().from(schema.prototypeRun);
+		expect(row?.conceptCount).toBe(8);
+		expect(row?.createdAt).toBeInstanceOf(Date);
+		expect(row?.status).toBe("ok");
+		expect(row?.failureCount).toBe(2);
+	});
 });
 
 describe("foreign keys", () => {

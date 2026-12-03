@@ -122,8 +122,43 @@ const SEPARATING: TopicRelation[] = ["distant", "unrelated"];
  * able to press "use the recommendation" and get a coherent map. So it keeps the model's `main`
  * topics when the model gave any, otherwise everything that is not the outlier of a separating pair.
  */
+/**
+ * "Topik utama: Big O notation" is a label for the group, not a title. Keep the name after the
+ * colon; a label without one is already a name and is left alone.
+ */
+const LABEL_PREFIX = /^(?:topik utama|topik|main topic|main subject|topic|pokok)\s*:\s*/i;
+
+function titleFromLabel(label: string): string | undefined {
+	const title = label.replace(LABEL_PREFIX, "").trim();
+	return title === "" ? undefined : title;
+}
+
+/**
+ * One subject, reported as one topic.
+ *
+ * `mixed` only ever came from a separating pair, so a reply with no distant/unrelated pair is a
+ * coherent request whatever it listed: a lecture split into "theory" and "practice" sections is one
+ * topic, not three. Keeping the sections would hand the UI (and the trajectory) a list that looks
+ * like a choice, and would let a later threshold turn an outline into a question.
+ */
+function collapseToOne(topics: Topic[], reply: TopicReply): Topic[] {
+	const heaviest = [...topics].sort((a, b) => b.weight - a.weight)[0]!;
+	const summary = topics.map((topic) => topic.summary).filter((text) => text !== "").join(" ");
+	return [
+		{
+			id: topics[0]!.id,
+			title: titleFromLabel(reply.label) ?? heaviest.title,
+			summary: summary.length > 400 ? `${summary.slice(0, 399)}…` : summary,
+			sources: [...new Set(topics.flatMap((topic) => topic.sources))],
+			weight: 1,
+			recommended: true,
+			reason: "One subject.",
+		},
+	];
+}
+
 export function analyseTopics(reply: TopicReply, sources: Source[], model: string, provider: string): TopicAnalysis {
-	const topics: Topic[] = reply.topics.map((topic, index) => ({
+	const listed: Topic[] = reply.topics.map((topic, index) => ({
 		id: `t${index + 1}`,
 		title: topic.title,
 		summary: topic.summary,
@@ -143,11 +178,29 @@ export function analyseTopics(reply: TopicReply, sources: Source[], model: strin
 			undefined,
 		);
 
-	const mixed = topics.length > 1 && separation !== undefined;
+	// Nothing was judged far apart: one subject, however many sections the model listed.
+	if (separation === undefined) {
+		const only = collapseToOne(listed, reply)[0]!;
+		return {
+			topics: [only],
+			mixed: false,
+			separation: null,
+			recommendation: {
+				topicIds: [only.id],
+				label: only.title,
+				reason: reply.reason || "The material is one subject.",
+			},
+			model,
+			provider,
+		};
+	}
+
+	const topics = listed;
+	const mixed = topics.length > 1;
 
 	// What to keep: the model's main set when it named one, else everything except the far side of
 	// the separating pair. Never empty: a gate that recommends nothing is worse than no gate.
-	const outlier = separation ? (topics[separation.b - 1]!.weight <= topics[separation.a - 1]!.weight ? separation.b : separation.a) : null;
+	const outlier = topics[separation.b - 1]!.weight <= topics[separation.a - 1]!.weight ? separation.b : separation.a;
 	const modelKeep =
 		reply.main.length > 0
 			? reply.main.map((index) => `t${index}`)
@@ -155,11 +208,8 @@ export function analyseTopics(reply: TopicReply, sources: Source[], model: strin
 	// The model sometimes names both sides of a pair it just called unrelated as the "main" group.
 	// Recommending both would ask the learner to map exactly what the gate says does not belong
 	// together, so keep the heavier side and say why in the recommendation's own words.
-	const bothSides =
-		separation !== undefined &&
-		modelKeep.includes(`t${separation.a}`) &&
-		modelKeep.includes(`t${separation.b}`);
-	const narrowed = mixed && bothSides && modelKeep.length > 1 && outlier !== null;
+	const bothSides = modelKeep.includes(`t${separation.a}`) && modelKeep.includes(`t${separation.b}`);
+	const narrowed = mixed && bothSides && modelKeep.length > 1;
 	const keepIds = mixed ? (narrowed ? modelKeep.filter((id) => id !== `t${outlier}`) : modelKeep) : topics.map((topic) => topic.id);
 
 	const kept = keepIds.filter((id) => topics.some((topic) => topic.id === id));
@@ -182,15 +232,13 @@ export function analyseTopics(reply: TopicReply, sources: Source[], model: strin
 	return {
 		topics,
 		mixed,
-		separation: separation
-			? { a: `t${separation.a}`, b: `t${separation.b}`, relation: separation.relation, why: separation.why }
-			: null,
+		separation: { a: `t${separation.a}`, b: `t${separation.b}`, relation: separation.relation, why: separation.why },
 		recommendation: {
 			topicIds: recommended,
 			label: narrowed
 				? recommended.map((id) => topics.find((t) => t.id === id)?.title).filter(Boolean).join(" and ")
 				: reply.label || (recommended.map((id) => topics.find((t) => t.id === id)?.title).filter(Boolean).join(" and ") || "the main subject"),
-			reason: narrowed && separation ? separation.why : reply.reason || "The largest coherent part of the material.",
+			reason: narrowed ? separation.why : reply.reason || "The largest coherent part of the material.",
 		},
 		model,
 		provider,

@@ -198,7 +198,13 @@ export function normaliseDraft(draft: DraftMap): DraftMap {
 		if (twin) {
 			keyMap.set(concept.key, twin.key);
 		} else {
-			kept.push({ key: concept.key, label });
+			kept.push({
+				key: concept.key,
+				label,
+				...(concept.provenance ? { provenance: concept.provenance } : {}),
+				...(concept.asWritten ? { asWritten: concept.asWritten } : {}),
+				...(concept.note ? { note: concept.note } : {}),
+			});
 			keyMap.set(concept.key, concept.key);
 		}
 	}
@@ -263,16 +269,23 @@ export function validateDraft(draft: DraftMap): string[] {
 	// A concept labelled "Big O" next to "Big O notation" is the same idea twice;
 	// coreference failure is the most common concept-level error in automatic
 	// map extraction (Galletti et al., LDK 2025).
-	const normalised = draft.concepts.map((concept) =>
-		concept.label.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ""),
-	);
+	/** The words of a label, so "Big O" and "Big O notation" are the same words and nothing else is. */
+	const words = (label: string) =>
+		new Set(
+			label
+				.toLowerCase()
+				.split(/[^\p{L}\p{N}]+/u)
+				.filter((word) => word.length >= 2),
+		);
+	const labelWords = draft.concepts.map((concept) => words(concept.label));
+	const isSubset = (a: Set<string>, b: Set<string>) => [...a].every((word) => b.has(word));
 	const nearDuplicates: string[] = [];
-	for (let i = 0; i < normalised.length; i += 1) {
-		for (let j = i + 1; j < normalised.length; j += 1) {
-			const a = normalised[i]!;
-			const b = normalised[j]!;
-			if (a === b || a.length < 4 || b.length < 4) continue;
-			if (a.includes(b) || b.includes(a)) {
+	for (let i = 0; i < labelWords.length; i += 1) {
+		for (let j = i + 1; j < labelWords.length; j += 1) {
+			const a = labelWords[i]!;
+			const b = labelWords[j]!;
+			if (a.size === 0 || b.size === 0 || a.size === b.size) continue;
+			if (isSubset(a, b) || isSubset(b, a)) {
 				nearDuplicates.push(`${draft.concepts[i]!.label} / ${draft.concepts[j]!.label}`);
 			}
 		}

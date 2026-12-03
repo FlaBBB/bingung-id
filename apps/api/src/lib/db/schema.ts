@@ -279,3 +279,52 @@ export const classMember = sqliteTable(
 
 export type ClassRow = typeof classGroup.$inferSelect;
 export type ClassMemberRow = typeof classMember.$inferSelect;
+
+/**
+ * One prototype build, kept after the tab is closed.
+ *
+ * `/app` is a workbench for the harness: material goes in, a concept map and its question pairs
+ * come out, and the process that produced them is the thing under review. That used to live only in
+ * the browser (`localStorage`), so a run could not be opened from another machine, compared across
+ * days, or found again once the browser was cleared — and a bad map could not be looked at after
+ * the fact at all.
+ *
+ * The outputs and the trace are JSON columns because they are documents, not query targets: the
+ * columns beside them denormalise only what the list screen shows, so listing never parses them.
+ */
+export const prototypeRun = sqliteTable(
+	"prototype_run",
+	{
+		id: text("id").primaryKey(),
+		userId: text("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+		/** `ok` when the build finished (even with problems reported), `error` when it failed. */
+		status: text("status").notNull(),
+		model: text("model").notNull(),
+		promptVersion: text("prompt_version").notNull(),
+		itemsPromptVersion: text("items_prompt_version"),
+		attempts: integer("attempts").notNull().default(0),
+		durationMs: integer("duration_ms").notNull().default(0),
+		totalDurationMs: integer("total_duration_ms").notNull().default(0),
+		/** JSON: `{ sources: [{kind,label,chars}], workingChars, truncated, text }`. */
+		material: text("material").notNull(),
+		conceptCount: integer("concept_count").notNull().default(0),
+		propositionCount: integer("proposition_count").notNull().default(0),
+		itemCount: integer("item_count").notNull().default(0),
+		/** JSON: `{ draft, map, kit, items, problems }`. Null when the build produced no map. */
+		outputs: text("outputs"),
+		/** How many tool calls and model stages failed; the list shows it without parsing the trace. */
+		failureCount: integer("failure_count").notNull().default(0),
+		/** JSON: `[{ kind, name, target, reason }]` — a page that could not be read is a result too. */
+		failures: text("failures"),
+		/** JSON: the same events the trajectory panel reads, so the process survives a reload. */
+		trace: text("trace"),
+		error: text("error"),
+	},
+	(table) => [index("prototype_run_user_created_idx").on(table.userId, table.createdAt)],
+);
+
+export type PrototypeRunRow = typeof prototypeRun.$inferSelect;
+export type PrototypeRunInsert = typeof prototypeRun.$inferInsert;

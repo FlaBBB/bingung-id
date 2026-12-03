@@ -3,7 +3,6 @@ import {
 	classifyProblems,
 	DraftReplyError,
 	draftWithRepair,
-	pruneWeakEvidence,
 	type Drafter,
 	type DraftFeedback,
 } from "@/lib/draft.ts";
@@ -198,17 +197,18 @@ describe("repair loop", () => {
 		await expect(draftWithRepair(transcript, down)).rejects.toThrow("upstream 503");
 	});
 
-	test("a sentence that names neither concept is pruned, not repaired", () => {
+	test("a sentence that names neither concept is reported, not cut out of the map", async () => {
 		const draft: DraftMap = {
 			concepts: [
 				{ key: "c1", label: "inheritance" },
 				{ key: "c2", label: "reuse kode" },
 				{ key: "c3", label: "subclass" },
+				{ key: "c4", label: "overriding" },
 			],
 			propositions: [
 				{
 					concept: "c1",
-					link: "bertujuan",
+					link: "bertujuan untuk",
 					to: "c2",
 					evidence: "Tujuan inheritance sebenarnya untuk reuse kode",
 				},
@@ -218,11 +218,15 @@ describe("repair loop", () => {
 					to: "c1",
 					evidence: "Jadi teman-teman harus semangat belajarnya ya",
 				},
+				{ concept: "c4", link: "menulis ulang", to: "c3" },
 			],
+			root: "c1",
 		};
-		const pruned = pruneWeakEvidence(draft);
-		expect(pruned.draft.propositions).toHaveLength(1);
-		expect(pruned.dropped).toHaveLength(1);
+		const result = await draftWithRepair(transcript, async () => draft);
+		// The weak proposition survives: silently dropping it is what turned a connected map into two
+		// components that the rubric then rejected for being disconnected.
+		expect(result.draft?.propositions).toHaveLength(3);
+		expect(result.problems.join(" ")).toContain("cites a sentence that names neither concept");
 	});
 
 	test("a malformed stage reply is repaired by the stage that wrote it", async () => {

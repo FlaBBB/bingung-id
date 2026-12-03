@@ -1,5 +1,6 @@
 import { type GroundingMaterial, normaliseDraft, pruneUngrounded, validateDraft } from "@/lib/kit.ts";
 import { qualityProblems, type SizeBounds } from "@/lib/quality.ts";
+import { type Tracer, traceDropped } from "@/lib/trace.ts";
 import type { DraftMap } from "@/lib/types.ts";
 
 /**
@@ -51,54 +52,13 @@ export function classifyProblems(problems: string[]): DraftFeedback {
 	};
 }
 
-const normalise = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-
-/**
- * Drop propositions whose cited sentence cannot support them.
- *
- * The sentence must mention at least one of the two concepts, and either the link
- * verb or both concepts. `pruneUngrounded` only proves the sentence exists somewhere
- * in the transcript; a real lecture can mention both words in unrelated sentences.
- * Pruning here is deterministic and cheap: sending the relation back for repair costs
- * a slow round trip and usually fails the same way.
- */
-export function pruneWeakEvidence(draft: DraftMap): { draft: DraftMap; dropped: string[] } {
-	const labels = new Map(draft.concepts.map((concept) => [concept.key, concept.label]));
-	const dropped: string[] = [];
-
-	const propositions = draft.propositions.filter((proposition) => {
-		const evidence = normalise(proposition.evidence ?? "");
-		if (evidence === "") return true;
-
-		const from = normalise(labels.get(proposition.concept) ?? "");
-		const to = normalise(labels.get(proposition.to) ?? "");
-		const mentionsConcept = (from !== "" && evidence.includes(from)) || (to !== "" && evidence.includes(to));
-		const supported =
-			evidence.includes(normalise(proposition.link)) ||
-			(from !== "" && to !== "" && evidence.includes(from) && evidence.includes(to));
-
-		if (mentionsConcept && supported) return true;
-		dropped.push(`${labels.get(proposition.concept)} --${proposition.link}--> ${labels.get(proposition.to)}`);
-		return false;
-	});
-
-	const used = new Set(propositions.flatMap((proposition) => [proposition.concept, proposition.to]));
-	return {
-		draft: {
-			concepts: draft.concepts.filter((concept) => used.has(concept.key)),
-			propositions,
-			...(draft.root && used.has(draft.root) ? { root: draft.root } : {}),
-			...(draft.focusQuestion ? { focusQuestion: draft.focusQuestion } : {}),
-		},
-		dropped,
-	};
-}
-
 /**
  * Up to MAX_DRAFT_ATTEMPTS model passes. Each pass is repaired deterministically, then
  * judged by the basic gate (validateDraft: the map must be buildable) and by the quality
  * rubric (qualityProblems: docs/research/concept-map-quality.md §4.1). Failures go back to
- * the failing stage as feedback.
+ * the failing stage as feedback. Nothing is pruned between the two but ungrounded propositions:
+ * a deterministic rule that removed a supported relation turned a connected map into two
+ * components, which the rubric then rejected for being disconnected.
  *
  * When no pass meets the rubric, the best buildable model draft (fewest rubric failures)
  * is returned with its problems listed, because a slightly flawed lecture map is far more
@@ -109,6 +69,7 @@ export async function draftWithRepair(
 	drafter: Drafter,
 	grounding: string | GroundingMaterial = transcript,
 	bounds?: SizeBounds,
+	tracer?: Tracer,
 ): Promise<DraftResult> {
 	let feedback: DraftFeedback = { concepts: [], relations: [] };
 	let best: { draft: DraftMap; dropped: string[]; problems: string[] } | null = null;
@@ -116,6 +77,9 @@ export async function draftWithRepair(
 	let lastDropped: string[] = [];
 
 	for (let attempt = 1; attempt <= MAX_DRAFT_ATTEMPTS; attempt += 1) {
+		// What the model is told is wrong decides what the next attempt can fix, so it is recorded
+		// first: an attempt that was never told about the broken component cannot be blamed for it.
+		tracer?.event({ kind: "attempt.start", attempt, feedback: [...feedback.concepts, ...feedback.relations] });
 		let raw: DraftMap;
 		try {
 			raw = await drafter(feedback);
@@ -127,15 +91,24 @@ export async function draftWithRepair(
 			continue;
 		}
 		const grounded = pruneUngrounded(normaliseDraft(raw), grounding);
-		const weak = pruneWeakEvidence(grounded.draft);
-		const dropped = [...grounded.dropped, ...weak.dropped];
-		const basic = validateDraft(weak.draft);
-		const problems = [...basic, ...qualityProblems(weak.draft, transcript, bounds)];
+		if (grounded.dropped.length > 0) {
+			tracer?.event({
+				kind: "guard",
+				name: "grounding",
+				dropped: traceDropped(grounded.dropped),
+				keptIn: raw.propositions.length,
+				keptOut: grounded.draft.propositions.length,
+			});
+		}
+		const dropped = grounded.dropped;
+		const basic = validateDraft(grounded.draft);
+		const problems = [...basic, ...qualityProblems(grounded.draft, transcript, bounds)];
+		if (problems.length > 0) tracer?.event({ kind: "rubric", problems });
 		if (problems.length === 0) {
-			return { draft: weak.draft, dropped, problems, attempts: attempt };
+			return { draft: grounded.draft, dropped, problems, attempts: attempt };
 		}
 		if (basic.length === 0 && (!best || problems.length < best.problems.length)) {
-			best = { draft: weak.draft, dropped, problems };
+			best = { draft: grounded.draft, dropped, problems };
 		}
 		lastProblems = problems;
 		lastDropped = dropped;

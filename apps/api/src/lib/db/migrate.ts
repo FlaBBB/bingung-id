@@ -98,6 +98,29 @@ CREATE TABLE IF NOT EXISTS "lesson_session" (
 CREATE UNIQUE INDEX IF NOT EXISTS "lesson_session_user_fingerprint_idx" ON "lesson_session" ("user_id", "fingerprint");
 CREATE INDEX IF NOT EXISTS "lesson_session_user_kind_idx" ON "lesson_session" ("user_id", "kind");
 
+CREATE TABLE IF NOT EXISTS "prototype_run" (
+  "id" text PRIMARY KEY NOT NULL,
+  "user_id" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
+  "created_at" integer NOT NULL,
+  "status" text NOT NULL,
+  "model" text NOT NULL,
+  "prompt_version" text NOT NULL,
+  "items_prompt_version" text,
+  "attempts" integer DEFAULT 0 NOT NULL,
+  "duration_ms" integer DEFAULT 0 NOT NULL,
+  "total_duration_ms" integer DEFAULT 0 NOT NULL,
+  "material" text NOT NULL,
+  "concept_count" integer DEFAULT 0 NOT NULL,
+  "proposition_count" integer DEFAULT 0 NOT NULL,
+  "item_count" integer DEFAULT 0 NOT NULL,
+  "outputs" text,
+  "failure_count" integer DEFAULT 0 NOT NULL,
+  "failures" text,
+  "trace" text,
+  "error" text
+);
+CREATE INDEX IF NOT EXISTS "prototype_run_user_created_idx" ON "prototype_run" ("user_id", "created_at");
+
 CREATE TABLE IF NOT EXISTS "material" (
   "id" text PRIMARY KEY NOT NULL,
   "user_id" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
@@ -165,6 +188,19 @@ export function migrate(sqlite: SqliteLike): void {
 	// swallow; a fresh one takes the column here.
 	try {
 		sqlite.exec('ALTER TABLE "concept_map" ADD COLUMN "material_id" text');
+	} catch {
+		// already present
+	}
+
+	// Added with the failure report: an existing database has the table but not the two columns.
+	// SQLite has no `ADD COLUMN IF NOT EXISTS`; a duplicate-column error means it is already there.
+	try {
+		sqlite.exec('ALTER TABLE "prototype_run" ADD COLUMN "failure_count" integer DEFAULT 0 NOT NULL');
+	} catch {
+		// already present
+	}
+	try {
+		sqlite.exec('ALTER TABLE "prototype_run" ADD COLUMN "failures" text');
 	} catch {
 		// already present
 	}

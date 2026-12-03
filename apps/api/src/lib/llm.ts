@@ -1,13 +1,17 @@
 import { DraftReplyError, type Drafter } from "@/lib/draft.ts";
+import { coerceJson } from "@/lib/json.ts";
 import { buildItemPrompt, ITEM_BATCH, ITEM_COUNT, ITEMS_PROMPT_VERSION, parseItems } from "@/lib/items.ts";
 import {
 	type BuildFocus,
 	buildConceptPrompt,
 	buildReconcilePromptFor,
 	buildRelationPrompt,
+	sizeTargets,
 } from "@/lib/prompt.ts";
 import { applyRewrites, parseRewrites } from "@/lib/reconcile.ts";
-import { formatHits, searchChain } from "@/lib/web.ts";
+import { type ResearchBudget, researchEnabled, researchTerms } from "@/lib/research.ts";
+import { type Tracer, tracePrompt, traceReply } from "@/lib/trace.ts";
+import { fetchEvidence, fetchPage, formatEvidence, searchChain } from "@/lib/web.ts";
 import type { DraftConcept, DraftItems, DraftProposition, TestItem } from "@/lib/types.ts";
 
 /**
@@ -42,12 +46,67 @@ export type LlmBudget = {
 	callTimeoutMs: number;
 	/** Whole request, across every attempt and every stage. */
 	deadline?: AbortSignal;
+	/** Where the build's process trace goes, when a caller wants to show it. */
+	tracer?: Tracer;
+	/** Caps for the evidence loop, shared by every attempt in one build. Absent = loop off. */
+	research?: ResearchBudget;
 };
 
 /** The signal for one call: the per-call timeout, bounded by the request deadline. */
 function callSignal(budget: LlmBudget): AbortSignal {
 	const perCall = AbortSignal.timeout(budget.callTimeoutMs);
 	return budget.deadline ? AbortSignal.any([perCall, budget.deadline]) : perCall;
+}
+
+/**
+ * Runs one model stage and records what was asked and what came back.
+ *
+ * The trace is what makes a build explainable after the fact: a reply that parsed into two
+ * propositions instead of ten is invisible unless the reply itself sits next to the stage that
+ * asked for it. Every exit is recorded, including a failure, because "attempt 2 never asked" and
+ * "attempt 2 asked and timed out" are different bugs.
+ */
+async function traced(
+	budget: LlmBudget,
+	cfg: LlmConfig,
+	stage: string,
+	prompt: string,
+	maxTokens: number,
+): Promise<string> {
+	const tracer: Tracer | undefined = budget.tracer;
+	const started = Date.now();
+	tracer?.event({ kind: "stage.start", stage, prompt: tracePrompt(prompt), promptChars: prompt.length });
+	try {
+		const reply = await chatJson(cfg, prompt, {
+			maxTokens,
+			temperature: 0,
+			timeoutMs: budget.callTimeoutMs,
+			deadline: budget.deadline,
+			effort: cfg.jsonEffort,
+			onMeta: (meta) => {
+				if (meta.finishReason !== "length") return;
+				// The parser will report a JSON error; without this event that error reads like the
+				// model wrote nonsense instead of running out of room mid-array.
+				tracer?.event({ kind: "guard", name: "reply.truncated", dropped: [`${stage} reply cut at ${meta.budget} tokens`] });
+			},
+		});
+		tracer?.event({
+			kind: "stage.reply",
+			stage,
+			ms: Date.now() - started,
+			reply: traceReply(reply),
+			empty: reply.trim() === "",
+		});
+		return reply;
+	} catch (error) {
+		tracer?.event({
+			kind: "stage.error",
+			stage,
+			ms: Date.now() - started,
+			error: error instanceof Error ? error.message : String(error),
+		});
+		throw error;
+	}
 }
 
 export function contentToText(content: unknown): string {
@@ -90,17 +149,7 @@ function completionText(value: unknown): string {
 	return contentToText(message.content);
 }
 
-/** Strip a markdown fence and any prose around the JSON body. */
-export function coerceJson(raw: string): unknown {
-	let s = raw.trim();
-	const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/);
-	if (fence) s = fence[1]!.trim();
-
-	const first = s.indexOf("{");
-	const last = s.lastIndexOf("}");
-	if (first === -1 || last === -1 || last < first) throw new Error("response contained no JSON object");
-	return JSON.parse(s.slice(first, last + 1));
-}
+export { coerceJson } from "@/lib/json.ts";
 
 export function parseConcepts(value: unknown): DraftConcept[] {
 	const v = value as { concepts?: unknown };
@@ -133,10 +182,23 @@ export function parsePropositions(value: unknown, concepts: DraftConcept[]): Dra
 	const v = value as { propositions?: unknown };
 	if (!Array.isArray(v.propositions)) throw new Error("JSON is missing propositions[]");
 
-	// The model sometimes writes the label ("binary search") where the key ("c4") belongs.
+	// The model sometimes writes the label ("binary search") where the key ("c4") belongs, and
+	// often both at once ("c4: binary search"), which the concept prompt's own JSON example shows.
+	// Rejecting that shape threw away an otherwise correct relation stage on every attempt.
 	const keys = new Set(concepts.map((concept) => concept.key));
 	const keyOfLabel = new Map(concepts.map((concept) => [concept.label.toLowerCase(), concept.key]));
-	const resolve = (ref: string) => (keys.has(ref) ? ref : keyOfLabel.get(ref.toLowerCase()));
+	const resolve = (ref: string) => {
+		const trimmed = ref.trim();
+		if (keys.has(trimmed)) return trimmed;
+		// "c4: binary search" / "c4 - binary search" / "c4 (binary search)".
+		const keyed = /^([A-Za-z]\w*)\s*[:\-–(]\s*(.+?)\)?$/.exec(trimmed);
+		if (keyed && keys.has(keyed[1]!)) return keyed[1];
+		const byLabel = keyOfLabel.get(trimmed.toLowerCase());
+		if (byLabel) return byLabel;
+		// Last resort: the part after the separator is exactly one of the labels.
+		if (keyed) return keyOfLabel.get(keyed[2]!.trim().toLowerCase());
+		return undefined;
+	};
 	return v.propositions.map((proposition, index) => {
 		const o = proposition as { concept?: unknown; link?: unknown; to?: unknown; evidence?: unknown };
 		const concept = resolve(typeof o.concept === "string" ? o.concept.trim() : "");
@@ -212,6 +274,35 @@ async function postWithCapacityRetry(
 
 /** Set once a high-effort call exhausts its budget on reasoning. */
 let reasoningDowngraded = false;
+/** Set once even `low` exhausted its budget: the model reasons its way through these JSON prompts. */
+let reasoningOff = false;
+
+/**
+ * How much room reasoning gets inside one drafting call.
+ *
+ * The allowance was a flat 14 000, sized for high-effort chat. A 4 820-word relation prompt at
+ * `low` spent all of it plus the 5 200 content tokens on reasoning and returned nothing, which the
+ * repair loop paid for as a failed attempt. Reasoning is capped per effort instead: the content
+ * budget is the part a JSON reply actually needs.
+ */
+export function reasoningAllowance(effort: LlmConfig["reasoningEffort"] | undefined): number {
+	if (effort === undefined || effort === "none") return 0;
+	return effort === "low" ? 4_000 : 14_000;
+}
+
+/**
+ * The rungs to try, in order: the configured effort, less of it, then none at all.
+ *
+ * The last rung is the one that matters: a model that reasons its way through the whole budget
+ * cannot be talked out of it by lowering the effort, so the only answer left is to stop offering
+ * reasoning. Without it the attempt produced no text at all and the retry started from the same
+ * configured effort.
+ */
+export function effortLadder(configured: LlmConfig["reasoningEffort"] | undefined): (LlmConfig["reasoningEffort"] | undefined)[] {
+	if (configured === undefined || configured === "none") return [configured];
+	const lower: (LlmConfig["reasoningEffort"] | undefined)[] = configured === "low" ? [] : ["low"];
+	return [configured, ...lower, undefined];
+}
 
 /**
  * One OpenAI-compatible chat call, returning the assistant text.
@@ -221,14 +312,28 @@ let reasoningDowngraded = false;
  * happens the downgrade sticks for the process, so later calls do not pay the
  * wasted attempt again.
  */
+/** One attempt's signal: its own timeout, combined with the whole build's deadline. */
+function attemptSignal(opts: { timeoutMs?: number; deadline?: AbortSignal }): AbortSignal | undefined {
+	const parts: AbortSignal[] = [];
+	if (opts.timeoutMs !== undefined) parts.push(AbortSignal.timeout(opts.timeoutMs));
+	if (opts.deadline !== undefined) parts.push(opts.deadline);
+	if (parts.length === 0) return undefined;
+	return parts.length === 1 ? parts[0] : AbortSignal.any(parts);
+}
+
 async function chatJson(
 	cfg: LlmConfig,
 	prompt: string,
 	opts: {
 		maxTokens?: number;
 		temperature?: number;
-		signal?: AbortSignal;
+		/** One HTTP attempt: rebuilt per rung, so a slow first rung does not starve the fallback. */
+		timeoutMs?: number;
+		/** The whole build. Bounds every rung together. */
+		deadline?: AbortSignal;
 		effort?: LlmConfig["reasoningEffort"];
+		/** Called once per attempt that produced text: a reply cut at the limit must be explainable. */
+		onMeta?: (meta: { finishReason: string | null; budget: number }) => void;
 	} = {},
 ): Promise<string> {
 	// Reasoning tokens come out of the completion budget. At max effort the model
@@ -237,17 +342,15 @@ async function chatJson(
 	// once and then degrades to low instead of failing the build.
 	// JSON drafting calls override the effort (LLM_JSON_EFFORT) precisely because
 	// max effort never reaches the JSON.
-	const configured = reasoningDowngraded ? "low" : (opts.effort ?? cfg.reasoningEffort);
-	const efforts: (LlmConfig["reasoningEffort"] | undefined)[] = configured
-		? configured === "low"
-			? ["low"]
-			: [configured, "low"]
-		: [undefined];
+	const configured = reasoningOff ? undefined : reasoningDowngraded ? "low" : (opts.effort ?? cfg.reasoningEffort);
+	const efforts = effortLadder(configured);
 
 	let lastError = "model returned empty content";
 
 	for (const effort of efforts) {
-		const reasoningBudget = effort ? 14000 : 0;
+		// Reaching the no-reasoning rung means every effort above it failed: stop paying for them.
+		if (effort === undefined && configured !== undefined) reasoningOff = true;
+		const reasoningBudget = reasoningAllowance(effort);
 
 		const body: Record<string, unknown> = {
 			model: cfg.model,
@@ -257,7 +360,10 @@ async function chatJson(
 		};
 		if (effort) body.reasoning_effort = effort;
 
-		const res = await postWithCapacityRetry(cfg, body, opts.signal);
+		// A rung gets its own 90 s, still inside the build's deadline. One shared signal made the
+		// no-reasoning fallback useless: the rung above had already spent the time it needed.
+		const signal = attemptSignal(opts);
+		const res = await postWithCapacityRetry(cfg, body, signal);
 		const json: unknown = await res.json().catch(() => null);
 		if (!res.ok) {
 			// Which endpoint refused the credential, never the credential itself: an operator with two
@@ -274,17 +380,36 @@ async function chatJson(
 		}
 
 		const raw = completionText(json);
-		if (raw) return raw;
+		if (raw) {
+			opts.onMeta?.({ finishReason: finishReason(json), budget: (opts.maxTokens ?? 2000) + reasoningBudget });
+			return raw;
+		}
 
 		const truncated = finishReason(json) === "length";
-		if (truncated && effort && effort !== "low") reasoningDowngraded = true;
+		if (truncated && effort !== undefined && effort !== "low") reasoningDowngraded = true;
+		if (truncated && effort === "low") reasoningOff = true;
 
-		lastError = truncated
+		lastError = truncated && reasoningBudget > 0
 			? `model spent the whole ${opts.maxTokens ?? 2000}+${reasoningBudget} token budget on reasoning (effort ${effort})`
-			: `model returned empty content (effort ${effort ?? "default"})`;
+			: truncated
+				? `model returned no text within ${opts.maxTokens ?? 2000} tokens, with reasoning off`
+				: `model returned empty content (effort ${effort ?? "no reasoning"})`;
 	}
 
 	throw new EmptyReplyError(lastError);
+}
+
+/**
+ * How much room a relation reply needs.
+ *
+ * A 4820-word lecture asks for 12-20 propositions, each with a verbatim evidence span: at 3000
+ * tokens the reply was cut mid-array on attempt 2 of the Big O build, which the loop reported as a
+ * JSON parse error and paid for with a whole retry. The budget scales with the target the prompt
+ * asked for; the trace now records a cut reply as `reply.truncated`.
+ */
+function relationTokenBudget(sizing: string): number {
+	const target = sizeTargets(sizing).propositions[1];
+	return Math.min(5_200, 1_200 + target * 220);
 }
 
 /**
@@ -295,28 +420,36 @@ async function chatJson(
  */
 export function llmDrafter(transcript: string, cfg: LlmConfig, budget: LlmBudget, focus?: BuildFocus): Drafter {
 	let stage: ConceptStage | null = null;
+	/**
+	 * Terminology is decided once per build.
+	 *
+	 * The repair loop re-drafts concepts on a second attempt, and running the evidence stage again
+	 * there re-litigated labels that were already settled: with the loop's budget spent, attempt 3
+	 * got a "finish now" call that translated every Indonesian term into English. The decision is
+	 * made once and re-applied by label; a label the new draft does not contain is left alone.
+	 */
+	let decided = false;
+	let remembered: { from: string; to: string }[] = [];
 	return async (feedback) => {
 		if (!stage || feedback.concepts.length > 0) {
+			const conceptPrompt = buildConceptPrompt(transcript, feedback.concepts, transcript, focus);
 			const conceptRaw = await askStage("concepts", () =>
-				chatJson(cfg, buildConceptPrompt(transcript, feedback.concepts, focus), {
-					maxTokens: 1200,
-					temperature: 0,
-					signal: callSignal(budget),
-					effort: cfg.jsonEffort,
-				}),
+				traced(budget, cfg, "concepts", conceptPrompt, 1200),
 			);
-			stage = parseStage("concepts", () => parseConceptStage(coerceJson(conceptRaw)));
-			stage = await reconcileTerminology(stage, transcript, cfg, budget);
+			const parsed = parseStage("concepts", () => parseConceptStage(coerceJson(conceptRaw)));
+			if (decided) {
+				stage = { ...parsed, concepts: applyRemembered(parsed.concepts, remembered) };
+			} else {
+				stage = await reconcileTerminology(parsed, transcript, cfg, budget);
+				remembered = changedLabels(parsed.concepts, stage.concepts);
+				decided = true;
+			}
 		}
 		const current = stage;
 
+		const relationPrompt = buildRelationPrompt(transcript, current, feedback.relations, transcript, focus);
 		const relationRaw = await askStage("relations", () =>
-			chatJson(cfg, buildRelationPrompt(transcript, current, feedback.relations, focus), {
-				maxTokens: 3000,
-				temperature: 0,
-				signal: callSignal(budget),
-				effort: cfg.jsonEffort,
-			}),
+			traced(budget, cfg, "relations", relationPrompt, relationTokenBudget(transcript)),
 		);
 
 		return {
@@ -340,26 +473,109 @@ async function reconcileTerminology(
 	cfg: LlmConfig,
 	budget: LlmBudget,
 ): Promise<ConceptStage> {
+	// The loop is the prototype's default: the model decides what to look up, the build owns the caps.
+	// `RECONCILE_LOOP=off` restores the single call, which is also the A/B baseline.
+	if (budget.research && researchEnabled()) {
+		const outcome = await researchTerms(
+			{
+				terms: stage.concepts.map((concept) => ({ key: concept.key, label: concept.label })),
+				material: transcript,
+				budget: budget.research,
+				tracer: budget.tracer,
+				signal: callSignal(budget),
+			},
+			{
+				chat: (prompt, maxTokens, name) =>
+					traced(budget, cfg, name, prompt, maxTokens),
+				search: async (query) =>
+					(await searchChain({ query, limit: 5, signal: callSignal(budget), tracer: budget.tracer })).hits,
+				read: (url, options) => fetchPage(url, { signal: callSignal(budget), tracer: budget.tracer, ...options }),
+			},
+		);
+		// "finish" with no rewrites is an answer ("all terms are correct"), not a failure.
+		if (outcome.stop === "finish" || outcome.stop === "budget") {
+			try {
+				const result = applyRewrites(stage.concepts, parseRewrites({ terms: outcome.terms }), outcome.unresolved);
+				budget.tracer?.event({
+					kind: "rewrite",
+					applied: result.applied,
+					rejected: result.rejected.map((entry) => `${entry.canonical} — ${entry.why}`),
+					unresolved: outcome.unresolved,
+				});
+				return { ...stage, concepts: result.concepts };
+			} catch {
+				// A finish reply the parser cannot read is a bad turn, not a failed build.
+			}
+		}
+	}
+	return reconcileOnce(stage, transcript, cfg, budget);
+}
+
+/** The single call: one search, one page per hit, one reply. Fallback and A/B baseline. */
+async function reconcileOnce(
+	stage: ConceptStage,
+	transcript: string,
+	cfg: LlmConfig,
+	budget: LlmBudget,
+): Promise<ConceptStage> {
 	try {
 		const query = `${stage.concepts.slice(0, 8).map((concept) => concept.label).join(" ")} terminology`;
-		const outcome = await searchChain({ query, limit: 5, signal: callSignal(budget) });
-		const web = outcome.hits.length > 0 ? formatHits(outcome.hits) : null;
-		const raw = await chatJson(cfg, buildReconcilePromptFor({ material: transcript }, stage.concepts, web), {
-			maxTokens: 1200,
-			temperature: 0,
-			signal: callSignal(budget),
-			effort: cfg.jsonEffort,
-		});
+		const outcome = await searchChain({ query, limit: 5, signal: callSignal(budget), tracer: budget.tracer });
+		// A snippet names the source; only the page says what it claims. Reading the top hits is what
+		// turns "some site mentions this term" into evidence the model can actually check, and the
+		// snippets stand in when a page cannot be read.
+		const evidence =
+			outcome.hits.length > 0
+				? await fetchEvidence(outcome.hits, { signal: callSignal(budget), tracer: budget.tracer })
+				: null;
+		const web = evidence ? formatEvidence(evidence) : null;
+		const prompt = buildReconcilePromptFor({ material: transcript }, stage.concepts, web);
+		const raw = await traced(budget, cfg, "reconcile", prompt, 1200);
 		const reply = coerceJson(raw);
 		const unresolvedValue = (reply as { unresolved?: unknown }).unresolved;
 		const unresolved = Array.isArray(unresolvedValue)
 			? unresolvedValue.filter((value): value is string => typeof value === "string")
 			: [];
 		const result = applyRewrites(stage.concepts, parseRewrites(reply), unresolved);
+		budget.tracer?.event({
+			kind: "rewrite",
+			applied: result.applied,
+			rejected: result.rejected.map((entry) => `${entry.canonical} — ${entry.why}`),
+			unresolved,
+		});
 		return { ...stage, concepts: result.concepts };
 	} catch {
 		return stage;
 	}
+}
+
+/** The canonical forms decided earlier in this build, applied to a freshly drafted label set. */
+function applyRemembered(
+	concepts: DraftConcept[],
+	rewrites: { from: string; to: string }[],
+): DraftConcept[] {
+	if (rewrites.length === 0) return concepts;
+	const canonical = new Map(rewrites.map((rewrite) => [rewrite.from.toLowerCase(), rewrite.to]));
+	return concepts.map((concept) => {
+		const to = canonical.get(concept.label.toLowerCase());
+		if (to === undefined) return concept;
+		return {
+			...concept,
+			label: to,
+			provenance: "corrected" as const,
+			asWritten: concept.label,
+			note: "canonical form decided earlier in this build",
+		};
+	});
+}
+
+/** What the evidence stage changed, so a later draft can be brought in line without asking again. */
+function changedLabels(before: DraftConcept[], after: DraftConcept[]): { from: string; to: string }[] {
+	const label = new Map(after.map((concept) => [concept.key, concept.label]));
+	return before.flatMap((concept) => {
+		const to = label.get(concept.key);
+		return to !== undefined && to !== concept.label ? [{ from: concept.label, to }] : [];
+	});
 }
 
 /** A reply that does not parse is the model's fault, not the network's: the repair loop gets it. */
@@ -426,11 +642,8 @@ export async function extractItems(
 
 		for (let attempt = 0; attempt < 2 && !batch; attempt += 1) {
 			try {
-				const raw = await chatJson(
-					cfg,
-					buildItemPrompt(transcript, menu.length >= count ? menu : concepts, from, count, attempt > 0, covered),
-					{ maxTokens: 2400, temperature: 0.2, signal: callSignal(budget), effort: cfg.jsonEffort },
-				);
+				const prompt = buildItemPrompt(transcript, menu.length >= count ? menu : concepts, from, count, attempt > 0, covered);
+				const raw = await traced(budget, cfg, `items ${from + 1}-${from + count}`, prompt, 2400);
 				batch = parseItems(coerceJson(raw), from).items;
 			} catch (error) {
 				lastError = error;

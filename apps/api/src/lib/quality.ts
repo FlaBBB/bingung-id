@@ -1,3 +1,5 @@
+import { sizeTargets } from "@/lib/prompt.ts";
+import { isQuoted } from "@/lib/reconcile.ts";
 import type { DraftMap } from "@/lib/types.ts";
 
 /**
@@ -43,6 +45,48 @@ const TIER_A: Record<string, true> = {
 	and: true,
 	with: true,
 };
+
+/**
+ * B6: the label is a literal translation of the English verb, so it names a relation nobody
+ * would say out loud in Indonesian (notes: catatan-perbaikan-concept-map.md §3). The value is
+ * the label that says the same thing, quoted back to the model so the fix is exact.
+ */
+const LITERAL: Record<string, string> = {
+	mengilustrasikan: "adalah contoh",
+	menggambarkan: "adalah contoh",
+	mendemonstrasikan: "adalah contoh",
+	menggantikan: "dapat diganti dengan",
+};
+
+/** B7: the label only says two things move together, which is not a relation between them. */
+const VAGUE: Record<string, true> = {
+	"bertambah seiring": true,
+	"seiring dengan": true,
+};
+
+/**
+ * A full sentence, not a linking phrase: it starts with a subject pronoun, or joins two clauses
+ * with a conjunction, or carries a finite subject-verb pair. "menjaga" and "membuat jumlah tahapan
+ * tetap sama" both pass; "big O menunjukkan bahwa jumlah tahapan tetap" does not.
+ */
+const SENTENCE = /^\s*(?:ini|itu|yang|dia|ia|mereka|kita|kalian|saya)\b|\b(?:sehingga|karena|sedangkan|apabila|meskipun|bahwa)\b/;
+
+/** Labels that state the same relation in different words (B8): pick one, use it everywhere. */
+const SYNONYM_GROUPS: string[][] = [
+	["jenis dari", "bagian dari", "termasuk kategori", "merupakan jenis"],
+	["adalah contoh", "contohnya", "dicontohkan oleh", "adalah ilustrasi"],
+	["membutuhkan", "memerlukan", "mensyaratkan"],
+	["berjalan dalam", "memiliki kompleksitas", "kompleksitasnya"],
+];
+
+/** "O(1) tidak bertambah seiring jumlah data" is a real claim about invariance, so negation is exempt. */
+const NEGATED = /(?:^|\s)(?:tidak|bukan|tak)\s/;
+
+/** A link that names membership: the one relation a family of kinds is joined by. */
+const KIND_LINK = /(?:jenis|bagian|termasuk|merupakan|macam|kategori)/i;
+
+/** "ada empat", "jenisnya", "terdiri dari", "contohnya": the lecture is naming a family. */
+const ENUMERATION = /(?:ada\s+(?:dua|tiga|empat|lima|enam)|jenisnya|macamnya|terdiri\s+dari|kategorinya)/i;
 
 /** Tier B: legitimate for class membership, uninformative as a default (B2, by share). */
 const TIER_B: Record<string, true> = {
@@ -100,42 +144,7 @@ const TIER_C: Record<string, true> = {
 	runs: true,
 };
 
-/**
- * B6: the label is a literal translation of the English verb, or a vague catch-all, instead
- * of what the lecturer would say (notes: catatan-perbaikan-concept-map.md §3). The value is
- * the label that says the same thing; it is quoted back to the model so the fix is exact.
- */
-const LITERAL: Record<string, string> = {
-	mengilustrasikan: "adalah contoh",
-	menggambarkan: "adalah contoh",
-	mendemonstrasikan: "adalah contoh",
-	menggantikan: "dapat diganti dengan",
-};
-
-/** B7: a link that names no relation at all, only that two things co-vary or co-occur. */
-const VAGUE: Record<string, true> = {
-	"bertambah seiring": true,
-	"seiring dengan": true,
-};
-
-/** "O(1) tidak bertambah seiring jumlah data" is a real claim about invariance, so negation is exempt. */
-const NEGATED = /(?:^|\s)(?:tidak|bukan|tak)\s/;
-
-const has = (table: Record<string, true>, link: string) => Object.hasOwn(table, norm(link));
-
-/**
- * B8: labels that state the same relation in different words. "Stack adalah jenis dari struktur
- * data" and "queue adalah bagian dari struktur data" name one relation twice; a learner rebuilding
- * the map cannot tell whether the two links mean the same thing or not.
- */
-const SYNONYM_GROUPS: string[][] = [
-	["jenis dari", "bagian dari", "termasuk kategori", "merupakan jenis"],
-	["adalah contoh", "contohnya", "dicontohkan oleh", "adalah ilustrasi"],
-	["membutuhkan", "memerlukan", "mensyaratkan"],
-	["berjalan dalam", "memiliki kompleksitas", "kompleksitasnya"],
-];
-/** Word-boundary containment, so "mengilustrasikan hubungan" is caught too. */
-const banned = (link: string) => ` ${norm(link)} `;
+const has = (table: Record<string, unknown>, link: string) => Object.hasOwn(table, norm(link));
 
 export type QualityReport = {
 	hard: string[];
@@ -158,17 +167,24 @@ export type QualityReport = {
 
 export const LIMITS = {
 	maxDegree: 4,
+	/**
+	 * Out-edges are allowed one more than in-edges: a category that enumerates four kinds and also
+	 * states what it measures legitimately opens five or six, and the user's reference Big O map does
+	 * exactly that (mengukur + four "jenis dari"). Measured: the spine fix tripped the old limit of 4
+	 * on a map a lecturer would call correct.
+	 */
+	maxOutDegree: 6,
 	maxHubRatio: 0.35,
 	minLevels: 3,
 	minConcepts: 6,
 	maxConcepts: 25,
+	/** Below this the map is a tree by definition, so a cross-link would be an invented edge. */
+	crossLinkMinConcepts: 9,
 	softMinConcepts: 8,
 	softMaxConcepts: 20,
 	maxTierBShare: 0.4,
 	softTierBShare: 0.25,
 	maxSoftWarnings: 2,
-	/** A link is a verb phrase, not a second proposition: "menghindari perhitungan ulang" is too long. */
-	maxLinkWords: 3,
 };
 
 /**
@@ -177,11 +193,15 @@ export const LIMITS = {
  */
 export type SizeBounds = { minConcepts: number; maxConcepts: number };
 
-export function checkQuality(
-	draft: DraftMap,
-	transcript: string | null,
-	bounds?: SizeBounds,
-): QualityReport {
+/**
+ * @param bounds concept count limits. Defaults to `sizeTargets(transcript)`, which is what the prompt
+ *   was told: a rubric that asks for a different number than the prompt is a build that can never pass.
+ *   A focused build passes the smaller range the learner's topic justifies.
+ */
+export function checkQuality(draft: DraftMap, transcript: string | null, bounds?: SizeBounds): QualityReport {
+	const size = transcript ? sizeTargets(transcript) : null;
+	const minConcepts = bounds?.minConcepts ?? size?.minConcepts ?? LIMITS.minConcepts;
+	const maxConcepts = bounds?.maxConcepts ?? size?.maxConcepts ?? LIMITS.maxConcepts;
 	const hard: string[] = [];
 	const soft: string[] = [];
 	const C = draft.concepts.length;
@@ -196,22 +216,18 @@ export function checkQuality(
 		else if (words === 4) soft.push(`concept label is 4 words: "${concept.label}" (aim for 1-3)`);
 	}
 	const conceptLabels = draft.concepts.map((concept) => squash(concept.label)).filter((text) => text.length >= 3);
-	draft.propositions.forEach((proposition, index) => {
+	for (const proposition of draft.propositions) {
 		const link = proposition.link;
-		const at = `proposition ${index + 1}`;
-		const words = wordCount(link);
-		if (words > LIMITS.maxLinkWords) {
-			hard.push(`${at}: the link "${link}" is ${words} words; keep it to ${LIMITS.maxLinkWords}`);
+		// A link may be as long as clarity needs ("membuat jumlah tahapan tetap sama"), but it must
+		// stay a phrase: a full sentence puts a second proposition on the line and hides an idea
+		// that belongs in a concept.
+		if (SENTENCE.test(link)) {
+			hard.push(`proposition link "${link}" is a full sentence; keep it a phrase and move the claim into concepts`);
 		}
-		const padded = banned(link);
-		const literal = Object.entries(LITERAL).find(([phrase]) => padded.includes(` ${phrase} `));
-		if (literal) hard.push(`${at}: "${link}" is a literal translation; use "${literal[1]}"`);
-		const vague = NEGATED.test(norm(link)) ? undefined : Object.keys(VAGUE).find((phrase) => padded.includes(` ${phrase} `));
-		if (vague) hard.push(`${at}: "${link}" names no relation; state the verb that does`);
 		const squashed = squash(link);
 		const inside = conceptLabels.find((text) => squashed.includes(text));
-		if (inside) hard.push(`${at}: the link "${link}" repeats a node label; the link must only name the relation`);
-	});
+		if (inside) hard.push(`proposition link "${link}" repeats a node label; the link must only name the relation`);
+	}
 
 	// B. Linking-phrase specificity
 	const tierA = draft.propositions.filter((p) => has(TIER_A, p.link)).map((p) => p.link);
@@ -221,8 +237,40 @@ export function checkQuality(
 	const tierC = draft.propositions.filter((p) => has(TIER_C, p.link));
 	for (const p of tierC) {
 		hard.push(
-			`proposition "${nameOf(p.concept)} ${p.link} ${nameOf(p.to)}" is not a sentence: "${p.link}" needs a complement such as "terhadap", "secara", "sebanding"`,
+			`proposition "${nameOf(p.concept)} ${p.link} ${nameOf(p.to)}" is not a sentence: "${p.link}" needs a complement such as "terhadap", "secara", "seiring"`,
 		);
+	}
+	const literal = draft.propositions.filter((p) => has(LITERAL, p.link));
+	for (const p of literal) {
+		hard.push(
+			`proposition "${nameOf(p.concept)} ${p.link} ${nameOf(p.to)}" translates the English verb; write "${LITERAL[norm(p.link)]}" instead`,
+		);
+	}
+	const vague = draft.propositions.filter((p) => has(VAGUE, p.link) && !NEGATED.test(norm(p.link)));
+	for (const p of vague) {
+		hard.push(
+			`proposition "${nameOf(p.concept)} ${p.link} ${nameOf(p.to)}" names no relation; say what actually changes, e.g. "menambah" or "tumbuh sebanding dengan"`,
+		);
+	}
+	// One relation, one label. Different kinds of a category may relate differently
+	// ("O(1) tidak bergantung pada n" vs "O(n) tumbuh linear terhadap n"), but two labels that are
+	// synonyms for the SAME relation are not. In the reported Big O map two kinds were "jenis dari"
+	// and two "bagian dari" the same parent, so the kit showed two relations where the lecture has one.
+	//
+	// Judged per parent, because that is where the confusion appears: children of one concept must
+	// not split a relation between synonyms.
+	const childrenOf = new Map<string, Set<string>>();
+	for (const p of draft.propositions) {
+		childrenOf.set(p.to, new Set([...(childrenOf.get(p.to) ?? []), norm(p.link)]));
+	}
+	for (const group of SYNONYM_GROUPS) {
+		for (const [parent, links] of childrenOf) {
+			const used = group.filter((label) => links.has(label));
+			if (used.length < 2) continue;
+			hard.push(
+				`proposition children of "${nameOf(parent)}" use ${used.map((l) => `"${l}"`).join(" and ")} for the same relation; pick one label and use it for every kind of the category`,
+			);
+		}
 	}
 	const tierB = draft.propositions.filter((p) => has(TIER_B, p.link));
 	const tierBShare = P > 0 ? tierB.length / P : 0;
@@ -263,8 +311,8 @@ export function checkQuality(
 	} else if (P > 0 && maxIn / P > LIMITS.maxHubRatio && P >= 6) {
 		hard.push(`proposition hub: "${nameOf(hubKey!)}" receives ${maxIn} of ${P} propositions; spread the relations out`);
 	}
-	if (maxOut > LIMITS.maxDegree) {
-		hard.push(`proposition fan-out: "${nameOf(fanKey!)}" starts ${maxOut} propositions (max ${LIMITS.maxDegree}); group them under an intermediate concept`);
+	if (maxOut > LIMITS.maxOutDegree) {
+		hard.push(`proposition fan-out: "${nameOf(fanKey!)}" starts ${maxOut} propositions (max ${LIMITS.maxOutDegree}); group them under an intermediate concept`);
 	}
 
 	const component = new Map<string, number>();
@@ -314,39 +362,18 @@ export function checkQuality(
 	if (C >= 8 && levels < LIMITS.minLevels) {
 		hard.push(`proposition hierarchy is flat (${levels} levels from the root, need ${LIMITS.minLevels}): add intermediate concepts between the root and the details`);
 	}
-	const crossLinks = P - C + components;
-	if (C >= 8 && crossLinks < 1) {
+	// A connected map already holds the minimum C-1 edges, all of them tree edges. In Kit-Build
+	// the cross-link has one specific job: keep O(log N) from being a child of a single node when
+	// the lecturer compares the complexity classes. Forcing an extra edge on a lecture this short
+	// only makes the map denser than the transcript justifies, so it starts one concept higher.
+	if (C >= LIMITS.crossLinkMinConcepts && P <= C - 1) {
 		hard.push("proposition cross-link missing: add one relation the lecturer states between two different branches");
 	}
 	if (C > 0 && (P < C - 1 || P > 2.2 * C)) {
 		soft.push(`proposition density ${P}/${C} outside ${C - 1}–${Math.floor(2.2 * C)}`);
 	}
 
-	// B8: one relation, one label. The children of one concept must not describe the same
-	// relation with two members of one group.
-	const linksByParent = new Map<string, Set<string>>();
-	for (const proposition of draft.propositions) {
-		// Grouped by the parent end: "stack --jenis dari--> struktur data" and
-		// "queue --bagian dari--> struktur data" are two labels for one parent's relation.
-		const links = linksByParent.get(proposition.to) ?? new Set<string>();
-		links.add(norm(proposition.link));
-		linksByParent.set(proposition.to, links);
-	}
-	for (const group of SYNONYM_GROUPS) {
-		for (const [parent, links] of linksByParent) {
-			const used = group.filter((link) => links.has(link));
-			if (used.length < 2) continue;
-			hard.push(
-				`proposition children of "${nameOf(parent)}" use ${used.map((link) => `"${link}"`).join(" and ")} for the same relation; pick one label and use it for every kind of the category`,
-			);
-		}
-	}
-
 	// D. Size
-	// A focused build maps one topic, so it is judged against that smaller size: the default
-	// floor would reject a map that is correctly narrow.
-	const minConcepts = bounds?.minConcepts ?? LIMITS.minConcepts;
-	const maxConcepts = bounds?.maxConcepts ?? LIMITS.maxConcepts;
 	if (C < minConcepts || C > maxConcepts) {
 		hard.push(`concept count ${C} outside ${minConcepts}–${maxConcepts}`);
 	} else if (C < LIMITS.softMinConcepts || C > LIMITS.softMaxConcepts) {
@@ -360,6 +387,7 @@ export function checkQuality(
 	if (transcript) {
 		const source = squash(transcript);
 		const missing = draft.concepts.filter((concept) =>
+			isQuoted(concept.provenance) &&
 			concept.label
 				.toLowerCase()
 				.split(/[^\p{L}\p{N}]+/u)
@@ -367,6 +395,74 @@ export function checkQuality(
 		);
 		if (missing.length > 0) {
 			hard.push(`concept label(s) not found in the transcript: ${missing.map((m) => `"${m.label}"`).join(", ")}; use the lecturer's own words`);
+		}
+	}
+
+	// E2. Evidence that exists but supports nothing. `pruneUngrounded` proves the cited span is in the
+	// material; a real lecture can say both words in unrelated sentences ("semangat belajarnya" under a
+	// claim about inheritance). This used to be a silent prune, which cut a supported-looking edge out
+	// of a connected map and left the rubric rejecting the map for being disconnected. Reported instead:
+	// the repair loop can quote the sentence that does state it, and a map is never damaged by the check.
+	const normaliseText = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+	/** The words a sentence would have to say for it to be about this label at all. */
+	const wordsOf = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 3);
+	draft.propositions.forEach((proposition, index) => {
+		const evidence = normaliseText(proposition.evidence ?? "");
+		if (evidence === "") return;
+		const from = nameOf(proposition.concept);
+		const to = nameOf(proposition.to);
+		// A notation is spelled out in the lecture ("O N kuadrat") and written differently in the
+		// label ("O(N^2)"), so a literal check cannot judge whether the sentence names it. Judging
+		// anyway flagged every membership proposition of the Big O map on every attempt.
+		const notation = (label: string) => /[^\p{L}\s]/u.test(label);
+		if (notation(from) || notation(to)) return;
+		const fromSquashed = normaliseText(from);
+		const toSquashed = normaliseText(to);
+		// Whole label first, then its words: a lecture says "Big O", the concept is "Big O notation",
+		// and demanding the full phrase flagged evidence that named the concept perfectly well.
+		const names = (label: string, squashed: string) =>
+			(squashed !== "" && evidence.includes(squashed)) || wordsOf(label).some((word) => evidence.includes(normaliseText(word)));
+		if (names(from, fromSquashed) || names(to, toSquashed)) return;
+		hard.push(
+			`proposition ${index + 1} ("${nameOf(proposition.concept)} ${proposition.link} ${nameOf(proposition.to)}") cites a sentence that names neither concept; quote the sentence that states it`,
+		);
+	});
+
+	// C7. The lecture enumerated a family, and the map left it unparented.
+	//
+	// "Ada empat yang paling sering: O(1), O(N), O(N^2), O(log N)" is the spine of that map: each kind
+	// hangs from the category. Measured on the 4 820-word Big O lecture, every attempt instead joined
+	// each kind to its effect ("O(1) membuat jumlah tahapan") and none to "Big O notation" — a map
+	// that is connected and still cannot show that the four are kinds of one idea. Only judged when
+	// the material says so: the transcript carries an enumeration cue, and a family is at least three
+	// labels sharing a two-character prefix (O(1), O(N), O(N^2), O(log N) share "O(").
+	if (transcript && ENUMERATION.test(transcript)) {
+		const families = new Map<string, { key: string; label: string }[]>();
+		for (const concept of draft.concepts) {
+			const prefix = concept.label.trim().slice(0, 2).toLowerCase();
+			if (prefix.length < 2 || !/[\p{L}\p{N}]/u.test(prefix)) continue;
+			families.set(prefix, [...(families.get(prefix) ?? []), concept]);
+		}
+		for (const family of families.values()) {
+			if (family.length < 3) continue;
+			const keys = new Set(family.map((concept) => concept.key));
+			// A spine is one category joined to at least two of them by a kind link, in either
+			// direction: "O(1) --jenis dari--> Big O notation" and "Big O notation --jenis dari-->
+			// O(1)" say the same thing, and the user's own good map writes the first.
+			const anchors = new Map<string, number>();
+			for (const proposition of draft.propositions) {
+				if (!KIND_LINK.test(proposition.link)) continue;
+				const anchor = keys.has(proposition.concept) && !keys.has(proposition.to)
+					? proposition.to
+					: keys.has(proposition.to) && !keys.has(proposition.concept)
+						? proposition.concept
+						: null;
+				if (anchor !== null) anchors.set(anchor, (anchors.get(anchor) ?? 0) + 1);
+			}
+			if ([...anchors.values()].some((count) => count >= 2)) continue;
+			hard.push(
+				`the lecture enumerates kinds of one idea (${family.map((concept) => `"${concept.label}"`).join(", ")}), but no category is joined to them by a kind link; add the "jenis dari" propositions the lecture states (one shared link for all of them)`,
+			);
 		}
 	}
 
@@ -382,7 +478,7 @@ export function checkQuality(
 			hub: hubKey ? nameOf(hubKey) : null,
 			components,
 			levels,
-			crossLinks,
+			crossLinks: Math.max(0, P - C + components),
 			root: root ? nameOf(root) : null,
 		},
 	};

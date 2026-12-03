@@ -1,119 +1,121 @@
-import { For, Match, Show, Switch, createSignal, onCleanup, onMount } from "solid-js";
-import ResultScreen from "@/components/ResultScreen";
-import SourceScreen from "@/components/SourceScreen";
-import TestScreen from "@/components/TestScreen";
-import WorkspaceScreen from "@/components/WorkspaceScreen";
-import { store } from "@/lib/store";
+import { Match, Switch, createSignal, onMount } from "solid-js";
+import Trajectory from "@/components/Trajectory";
+import NewRun from "@/components/workbench/NewRun";
+import RunDetail from "@/components/workbench/RunDetail";
+import RunList from "@/components/workbench/RunList";
+import { listRuns, RunsError, type RunDetail as RunDetailData, type RunSummary } from "@/components/workbench/api";
 
-const steps = [
-	{ n: "01", label: "Source" },
-	{ n: "02", label: "Pre-test" },
-	{ n: "03", label: "Board" },
-	{ n: "04", label: "Post-test" },
-	{ n: "05", label: "Result" },
-] as const;
+/**
+ * The prototype shell: a workbench, not a learner walkthrough.
+ *
+ * A learner's five screens live on the account side; this bundle exists to look at what the harness
+ * produces. So there are three views and no steps: the list of stored runs, one run's outputs and
+ * process, and the material input that makes a new run.
+ */
 
-/** A step opens only when its input exists; the guard is the flow, not a hint. */
-function canOpen(index: number): boolean {
-	if (index === 0) return true;
-	if (!store.extraction()) return false;
-	if (index === 1) return true;
-	if (index === 2) return store.preTest() !== null;
-	if (index === 3) return store.attempts().length > 0;
-	if (index === 4) return store.postTest() !== null;
-	return false;
-}
+type View = { name: "list" } | { name: "new" } | { name: "run"; id: string };
 
 export default function App() {
-	const [now, setNow] = createSignal(Date.now());
+	const [view, setView] = createSignal<View>({ name: "list" });
+	const [runs, setRuns] = createSignal<RunSummary[] | null>(null);
+	const [error, setError] = createSignal<string | null>(null);
+	const [signedOut, setSignedOut] = createSignal(false);
+	/** The run whose screen is open. The trajectory panel exists only while this is set. */
+	const [openedRun, setOpenedRun] = createSignal<RunDetailData | null>(null);
+
+	async function load() {
+		setRuns(null);
+		setError(null);
+		setSignedOut(false);
+		try {
+			setRuns(await listRuns());
+		} catch (e) {
+			const message = e instanceof Error ? e.message : "the run list could not be loaded";
+			setSignedOut(e instanceof RunsError && e.status === 401);
+			setError(message);
+			setRuns([]);
+		}
+	}
 
 	onMount(() => {
-		const timer = setInterval(() => setNow(Date.now()), 1000);
-		onCleanup(() => clearInterval(timer));
+		void load();
 	});
 
-	const elapsed = () => {
-		const started = store.startedAt();
-		if (!started) return null;
-		const seconds = Math.max(0, Math.floor((now() - started) / 1000));
-		const mm = String(Math.floor(seconds / 60)).padStart(2, "0");
-		const ss = String(seconds % 60).padStart(2, "0");
-		return `${mm}:${ss}`;
-	};
+	function openRun(id: string) {
+		setOpenedRun(null);
+		setView({ name: "run", id });
+	}
+
+	function created(run: RunDetailData) {
+		// The reply is the whole run, so the list gains its summary without a second request.
+		setRuns((previous) => (previous === null ? [run] : [run, ...previous]));
+		setOpenedRun(run);
+		setView({ name: "run", id: run.id });
+	}
 
 	return (
 		<div class="min-h-screen bg-background text-foreground">
-			<nav class="flex flex-wrap items-center gap-1 border-b border-border bg-card px-4">
-				<span class="mr-4 flex items-center gap-2 py-3">
+			<nav class="flex flex-wrap items-center gap-3 border-b border-border bg-card px-4 py-3">
+				<a href="/" class="flex items-center gap-2">
 					<span class="size-2 bg-primary" />
 					<span class="font-heading text-sm font-semibold tracking-tight">bingung.id</span>
-					<span class="text-[10px] uppercase tracking-widest text-muted-foreground">prototype</span>
-				</span>
-
-				<For each={steps}>
-					{(step, index) => (
-						<button
-							type="button"
-							onClick={() => store.setStep(index())}
-							disabled={!canOpen(index())}
-							aria-current={store.step() === index() ? "step" : undefined}
-							title={canOpen(index()) ? undefined : "Finish the previous step first"}
-							class="flex items-baseline gap-2 border-b-2 px-3 py-3 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-40"
-							classList={{
-								"border-primary text-foreground": store.step() === index(),
-								"border-transparent text-muted-foreground hover:text-foreground":
-									store.step() !== index() && canOpen(index()),
-							}}
-						>
-							<span class="font-mono text-[10px] opacity-60">{step.n}</span>
-							{step.label}
-						</button>
-					)}
-				</For>
-
-				<div class="ml-auto flex items-center gap-3 py-2">
-					<Show when={elapsed()}>
-						{(value) => (
-							<span
-								class="border border-border px-2 py-1 font-mono text-[10px] tabular-nums text-muted-foreground"
-								title="Session time — starts when material is added"
-							>
-								{value()}
-							</span>
-						)}
-					</Show>
-					<Show when={store.extraction()}>
-						<button
-							type="button"
-							onClick={() => {
-								if (confirm("Clear this session and start over with new material?")) store.reset();
-							}}
-							class="border border-border px-2 py-1 text-[10px] text-muted-foreground hover:border-destructive hover:text-destructive"
-						>
-							Start over
-						</button>
-					</Show>
-					<span class="font-mono text-[10px] text-muted-foreground">bun · elysia · solid</span>
-				</div>
+				</a>
+				<span class="text-[10px] uppercase tracking-widest text-muted-foreground">prototype · workbench</span>
+				<button
+					type="button"
+					onClick={() => {
+						setView({ name: "list" });
+						void load();
+					}}
+					class="border-b-2 border-transparent px-1 py-0.5 text-xs text-muted-foreground hover:text-foreground"
+					classList={{ "!border-primary !text-foreground": view().name !== "new" }}
+				>
+					Runs
+				</button>
+				<button
+					type="button"
+					onClick={() => setView({ name: "new" })}
+					class="border-b-2 border-transparent px-1 py-0.5 text-xs text-muted-foreground hover:text-foreground"
+					classList={{ "!border-primary !text-foreground": view().name === "new" }}
+				>
+					New run
+				</button>
+				<span class="ml-auto font-mono text-[10px] text-muted-foreground">bun · elysia · solid</span>
 			</nav>
 
 			<Switch>
-				<Match when={store.step() === 0}>
-					<SourceScreen />
+				<Match when={view().name === "list"}>
+					<RunList
+						runs={runs()}
+						error={error()}
+						signedOut={signedOut()}
+						onOpen={openRun}
+						onNew={() => setView({ name: "new" })}
+						onRefresh={() => void load()}
+					/>
 				</Match>
-				<Match when={store.step() === 1}>
-					<TestScreen form="pre" />
+				<Match when={view().name === "new"}>
+					<NewRun onCreated={created} />
 				</Match>
-				<Match when={store.step() === 2}>
-					<WorkspaceScreen />
-				</Match>
-				<Match when={store.step() === 3}>
-					<TestScreen form="post" />
-				</Match>
-				<Match when={store.step() === 4}>
-					<ResultScreen />
+				<Match when={view().name === "run"}>
+					<RunDetail
+						id={(view() as { name: "run"; id: string }).id}
+						onLoaded={setOpenedRun}
+						onBack={() => {
+							setOpenedRun(null);
+							setView({ name: "list" });
+							void load();
+						}}
+						onNew={() => {
+							setOpenedRun(null);
+							setView({ name: "new" });
+						}}
+					/>
 				</Match>
 			</Switch>
+
+			{/* The process belongs to an opened run: no run, no panel. */}
+			<Trajectory run={view().name === "run" ? openedRun() : null} />
 		</div>
 	);
 }

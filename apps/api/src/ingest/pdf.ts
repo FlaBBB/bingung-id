@@ -43,7 +43,19 @@ export type PdfOutcome = {
 	scannedPages: number;
 	/** Pages with no text at all, by any route. */
 	emptyPages: number;
+	/** Pages left unread because the vision budget ran out, rather than because they were blank. */
+	skippedVision: number;
+	/** Pages in the whole document. */
 	pageCount: number;
+	/** Pages actually read in this call. */
+	pagesRead: number;
+	/** First and last page of the window that was read (1-based, inclusive). */
+	from: number;
+	to: number;
+	/** True when the window did not cover the whole document. */
+	truncated: boolean;
+	/** The document's own title, when the file declares one. */
+	title?: string;
 };
 
 /** A rendering cap: one page is sent at a time, at a resolution that keeps 9pt body text legible. */
@@ -75,10 +87,20 @@ function standardFontsUrl(): string {
 const VISION_CONCURRENCY = 3;
 
 export type PdfReadOptions = {
-	reader: PageReader;
+	/** The vision capability. Omitted for a source read for evidence: text layer only, no model. */
+	reader?: PageReader;
 	limits: IngestLimits;
 	/** A page whose text layer has fewer characters than this is treated as having none. */
 	textLayerMinChars?: number;
+	/** How many pages without a text layer may be sent to vision. Default: no limit. */
+	maxVisionPages?: number;
+	/** A window of pages to read (1-based, inclusive). Absent reads from the start. */
+	pages?: { from: number; to: number };
+	/**
+	 * Read as much as the page limit allows instead of refusing the document. The web reader
+	 * uses this: a 36-page deck is evidence, and taking the first 20 is better than an error.
+	 */
+	truncate?: boolean;
 	signal?: AbortSignal;
 	onPage?: (page: PdfPage, total: number) => void;
 	tracer?: Tracer;
@@ -113,6 +135,7 @@ export async function readPdf(bytes: Uint8Array, options: PdfReadOptions): Promi
 		useSystemFonts: false,
 	});
 	let pdf: Awaited<typeof task.promise>;
+	let title: string | undefined;
 	try {
 		pdf = await task.promise;
 	} catch (error) {
@@ -125,14 +148,53 @@ export async function readPdf(bytes: Uint8Array, options: PdfReadOptions): Promi
 	}
 
 	try {
-		if (pdf.numPages > options.limits.maxPdfPages) {
+		const total = pdf.numPages;
+		const maxPerRead = Math.floor(options.limits.maxPdfPages);
+		if (!Number.isFinite(maxPerRead) || maxPerRead < 1) {
+			throw new PdfReadError("This server cannot read a PDF right now.", `MAX_PDF_PAGES=${options.limits.maxPdfPages}`);
+		}
+		// An upload is refused when it is too long (the person can split it); a source found on the
+		// web is read up to the limit instead, because losing a 36-page deck over 16 pages is worse
+		// than quoting 20 of them.
+		if (options.pages === undefined && options.truncate !== true && total > maxPerRead) {
 			throw new PdfReadError(
-				`This PDF has ${pdf.numPages} pages; this server reads up to ${options.limits.maxPdfPages}.`,
-				`MAX_PDF_PAGES=${options.limits.maxPdfPages}`,
+				`This PDF has ${total} pages; this server reads up to ${maxPerRead}.`,
+				`MAX_PDF_PAGES=${maxPerRead}`,
 			);
 		}
 
-		const numbers = Array.from({ length: pdf.numPages }, (_, index) => index + 1);
+		const from = options.pages?.from ?? 1;
+		let to = options.pages?.to ?? (options.truncate === true ? Math.min(total, from + maxPerRead - 1) : total);
+		if (options.pages !== undefined) {
+			if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to < from) {
+				throw new PdfReadError(`The page range ${from}-${to} is not valid.`, "PAGE_RANGE");
+			}
+			if (from > total) {
+				throw new PdfReadError(`This PDF has ${total} pages; page ${from} does not exist.`, "PAGE_RANGE");
+			}
+			to = Math.min(to, total);
+			// One call cannot be longer than the per-call limit; the next call can ask for more.
+			if (to - from + 1 > maxPerRead) to = from + maxPerRead - 1;
+		}
+		to = Math.min(to, total);
+		if (from > to) {
+			throw new PdfReadError(`This PDF has ${total} pages; page ${from} does not exist.`, "PAGE_RANGE");
+		}
+
+		// Some files carry a title; when they do, a web page has a name that is not its URL.
+		title = await pdf
+			.getMetadata()
+			.then((meta) => {
+				const raw = (meta.info as { Title?: unknown } | undefined)?.Title;
+				return typeof raw === "string" && raw.trim() !== "" ? raw.trim().slice(0, 200) : undefined;
+			})
+			.catch(() => undefined);
+
+		const numbers = Array.from({ length: to - from + 1 }, (_, index) => from + index);
+		const visionBudget = options.maxVisionPages ?? Number.POSITIVE_INFINITY;
+		let usedVision = 0;
+		let skippedVision = 0;
+
 		const pages = await mapPool(numbers, VISION_CONCURRENCY, async (number) => {
 			options.signal?.throwIfAborted();
 			const page = await pdf.getPage(number);
@@ -142,14 +204,20 @@ export async function readPdf(bytes: Uint8Array, options: PdfReadOptions): Promi
 					? { number, source: "text-layer", markdown: textLayer }
 					: { number, source: "empty", markdown: "" };
 
-			if (result.source === "empty") {
-				const image = await renderPage(page, number);
-				const markdown = image ? (await options.reader.readPage(image, options.reader.config, {
-					signal: options.signal,
-					label: `page:${number}`,
-				})).trim() : "";
-				result.source = markdown === "" ? "empty" : "vision";
-				result.markdown = markdown;
+			if (result.source === "empty" && options.reader) {
+				if (usedVision < visionBudget) {
+					usedVision += 1;
+					const image = await renderPage(page, number);
+					const markdown = image ? (await options.reader.readPage(image, options.reader.config, {
+						signal: options.signal,
+						label: `page:${number}`,
+					})).trim() : "";
+					result.source = markdown === "" ? "empty" : "vision";
+					result.markdown = markdown;
+				} else {
+					// The budget ran out, not the page: say so instead of calling it blank.
+					skippedVision += 1;
+				}
 			}
 			page.cleanup();
 			options.onPage?.(result, numbers.length);
@@ -160,7 +228,13 @@ export async function readPdf(bytes: Uint8Array, options: PdfReadOptions): Promi
 			pages,
 			scannedPages: pages.filter((page) => page.source === "vision").length,
 			emptyPages: pages.filter((page) => page.source === "empty").length,
-			pageCount: pages.length,
+			skippedVision,
+			pageCount: total,
+			pagesRead: pages.length,
+			from,
+			to,
+			truncated: pages.length < total,
+			...(title ? { title } : {}),
 		};
 	} finally {
 		// destroy() lives on the loading task: it releases the pdf.js worker and its parsed objects,

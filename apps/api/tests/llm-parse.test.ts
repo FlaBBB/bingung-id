@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { coerceJson, contentToText, parseConcepts, parsePropositions } from "@/lib/llm.ts";
+import { coerceJson, contentToText, effortLadder, parseConcepts, parsePropositions, reasoningAllowance } from "@/lib/llm.ts";
 
 /**
  * The model envelope is the most brittle part of the pipeline: content can be a
@@ -56,6 +56,25 @@ describe("concept stage", () => {
 	});
 });
 
+describe("the reasoning ladder", () => {
+	test("a JSON call never offers more than a capped share of reasoning", () => {
+		expect(reasoningAllowance(undefined)).toBe(0);
+		expect(reasoningAllowance("none")).toBe(0);
+		expect(reasoningAllowance("low")).toBe(4_000);
+		expect(reasoningAllowance("medium")).toBe(14_000);
+		expect(reasoningAllowance("max")).toBe(14_000);
+	});
+
+	test("the ladder ends without reasoning, because lowering the effort is not enough", () => {
+		// Measured: a low-effort relation prompt spent its whole budget reasoning and returned no text.
+		expect(effortLadder("low")).toEqual(["low", undefined]);
+		expect(effortLadder("medium")).toEqual(["medium", "low", undefined]);
+		expect(effortLadder("max")).toEqual(["max", "low", undefined]);
+		expect(effortLadder(undefined)).toEqual([undefined]);
+		expect(effortLadder("none")).toEqual(["none"]);
+	});
+});
+
 describe("relation stage", () => {
 	const concepts = [
 		{ key: "c1", label: "inheritance" },
@@ -86,6 +105,23 @@ describe("relation stage", () => {
 			concepts,
 		);
 		expect(propositions[0]!.concept).toBe("c1");
+	});
+
+	test("the key and the label in one string (\"c1: inheritance\") is resolved to the key", () => {
+		// The shape the model actually writes, and the one that cost a whole relation stage per attempt.
+		const propositions = parsePropositions(
+			{
+				propositions: [
+					{ concept: "c1: inheritance", link: "bertujuan untuk", to: "c2 - reuse" },
+					{ concept: "c1 (inheritance)", link: "membuat", to: "reuse" },
+				],
+			},
+			concepts,
+		);
+		expect(propositions.map((p) => [p.concept, p.to])).toEqual([
+			["c1", "c2"],
+			["c1", "c2"],
+		]);
 	});
 
 	test("a proposition without a link is rejected", () => {

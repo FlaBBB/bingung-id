@@ -1,6 +1,6 @@
 # PRD — Drafting harness (read this before touching extraction)
 
-Status: active · Owner: L1 pipeline · Last updated 2026-11-27
+Status: active · Owner: L1 pipeline · Last updated 2026-12-02
 
 This is the contract for how the product turns a transcript into a concept map. It exists because the
 first version surfaced model failures to the user ("Draft rejected: near-duplicate concept label(s)…")
@@ -22,7 +22,10 @@ or hiding that a map is machine-made.
 2. **Deterministic repair before model repair.** The order is: `normaliseDraft` → `pruneUngrounded` →
    `validateDraft` (buildable) → `qualityProblems` (the map-quality rubric in `lib/quality.ts`, from
    `docs/research/concept-map-quality.md` §4.1). Anything a script can fix (merged labels, duplicate
-   triples, self-links, orphan concepts) must never cost a model call.
+   triples, self-links, orphan concepts) must never cost a model call. What a script cannot decide is
+   *reported*, not silently removed: evidence that exists but names neither end of its relation (E2) goes
+   back as feedback, because pruning it once cut a supported edge out of a connected map and the rubric then
+   rejected the map for being disconnected.
 3. **Feedback is stage-targeted.** Concept problems go back to the concept prompt; relation problems go to
    the relation prompt. Both prompts accept a `REPAIR:` block listing the exact failures.
 4. **Bounded loop, then the best draft, then an honest failure.** At most `MAX_DRAFT_ATTEMPTS = 3` model
@@ -38,10 +41,22 @@ or hiding that a map is machine-made.
    the same verb recurs, and the board refuses to reuse a card for a second edge.
 7. **The LLM never scores.** Scoring is deterministic (`diagnose`, `scoreTest`). No model call may produce
    a number a learner sees.
-8. **Two stages, not one.** Concepts first, then relations restricted to those concept keys. Evidence from
-   the literature: decomposed prompting beats a single end-to-end prompt for concept-map extraction
-   (Galletti, Blin & Ilkou, LDK 2025).
-9. **Honesty labels travel with the data.** `basis: "ai_reference"` and the unverified-map disclaimer are
+8. **Three stages, not one.** Concepts first, then terminology (an evidence loop over the open web), then
+   relations restricted to those concept keys. Evidence from the literature: decomposed prompting beats a
+   single end-to-end prompt for concept-map extraction (Galletti, Blin & Ilkou, LDK 2025) — and a transcript
+   from ASR is not authority on how its own terms are spelled, so the middle stage checks them against
+   outside sources before anything is drafted from them.
+9. **The evidence loop is free in what it asks, bounded in what it spends.** The model chooses per turn
+   between `search`, `read` and `finish`; the harness owns the caps (10 turns, 8 tool calls, 90 s per
+   **build**, shared by every repair attempt), refuses a URL that did not appear in a result, and reads the
+   final answer through the same deterministic rewrite rules (`applyRewrites`: confidence floor, 1–4 words,
+   no collisions, keep the lecturer's language). A spent budget never fails the build: terminology is
+   decided once per build, and a loop that cannot answer falls back to a single call.
+10. **The harness records what it did.** Every build writes a process trace (stages, tools, guards, rubric
+    failures, rewrites) and stores it with the run, along with a failure report for every tool call that
+    failed and every model stage that threw. A page that could not be read is a result of the build, not a
+    line in a log nobody opens.
+11. **Honesty labels travel with the data.** `basis: "ai_reference"` and the unverified-map disclaimer are
    returned by the API; the UI renders the returned string.
 
 ## 3. Pipeline
@@ -50,7 +65,12 @@ or hiding that a map is machine-made.
 flowchart TD
     A[transcript / pdf / audio] --> B[concept pass]
     B --> C[normaliseDraft]
-    C --> D[relation pass]
+    C --> M{terminology loop}
+    M -->|search| S[web search]
+    M -->|read| R[page fetch]
+    S --> M
+    R --> M
+    M -->|finish + applyRewrites| D[relation pass]
     D --> E[pruneUngrounded]
     E --> F{validateDraft + qualityProblems}
     F -- problems --> G[feedback to the failing stage]
@@ -60,8 +80,13 @@ flowchart TD
     K --> H
     F -- 3 attempts, none buildable --> I[draft: null, problems listed]
     I --> L[UI: labelled failure, build again]
-    H --> J[UI: reference map, labelled]
+    H --> J[UI: reference map + pre/post questions]
 ```
+
+The loop in the middle is `lib/research.ts`: the model picks one action per turn (`search`, `read`,
+`finish`), the harness executes it and appends a bounded observation to the next prompt. The caps live on the
+build (`RECONCILE_TURNS` 10, `RECONCILE_TOOLS` 8, `RECONCILE_MS` 90 000), so a repair attempt cannot multiply
+them, and `RECONCILE_LOOP=off` restores the single search-then-read call that remains the A/B baseline.
 
 ## 4. Failure taxonomy
 
@@ -74,8 +99,13 @@ flowchart TD
 | Sentence-length label, too few concepts, no prose | `validateDraft` → repair prompt | attempt 2, 3 | nothing |
 | Weak map: vacuous/generic links, hub concept, disconnected parts, no root, flat hierarchy, no cross-link, label not in the transcript | `qualityProblems` → repair prompt | attempt 2, 3, then best draft | nothing |
 | Model returns invalid JSON | parse error → repair prompt | attempt 2, 3 | nothing |
+| Model reply cut at the token limit | `finishReason` recorded as `reply.truncated`; the relation budget scales with the proposition target (1200 + 220 × max, cap 5 200) | the same call retries at a lower effort, then with no reasoning at all | nothing |
+| Reasoning eats the whole drafting budget | reasoning allowance capped per effort (4k at `low`) and the ladder ends with `reasoning_effort` omitted; once reached, the process stays there | next call starts without reasoning | nothing |
+| A page or a search cannot be read | public-address guard, 8 s/page, "not a readable page"; the failure is recorded | the snippet stands in for the page; the run's failure report names it | nothing in the map; the run screen lists it |
+| A PDF is longer than one read | the page window: 20 pages per read, 40 per build, 2 documents per build; the window is read and the rest is named | the next window (`"pages": "21-36"`), another result, or finish | nothing — a partial read is a result, not a failure |
 | Model returns nothing buildable in three passes | — | `draft: null` | "No usable map after 3 attempts — the model failed, not your transcript. Press Build again." |
-| Model unreachable / timeout | route returns 502/504 | — | error with the request id; retry is an infrastructure action |
+| Model unreachable / timeout | route returns 502/504; each ladder rung gets its own 90 s inside the build's 300 s | — | error with the request id; retry is an infrastructure action |
+| Terminology loop runs out of turns/tools/time | `research.budget` guard in the trace; forced finish without tools | the forced answer, or the single call | nothing |
 | Transcript too short/long | `transcriptProblem` | — | actionable limit message |
 
 ## 5. Tooling contract (ingest)
@@ -85,50 +115,66 @@ The same invariants apply to every input type. A tool may not invent text.
 | Input | Status | Contract |
 |---|---|---|
 | Pasted text / `.txt` / `.md` | built | sent as-is, `MAX_TRANSCRIPT_CHARS` applies |
-| PDF | planned | text layer only; a scanned PDF must be rejected with "no text layer", never OCR-guessed silently. Same limit after extraction |
-| Audio | planned | transcription endpoint returns text + duration; if the transcript fails the length/quality gate, the user gets the speech error, not a fake map |
-| Web page / video URL | considered | only as a source of a transcript; no browsing during extraction, nothing used that the shown transcript does not contain |
+| PDF | built (`POST /api/ingest/pdf`) | text layer first; a page without one is read by vision when configured, and labelled "vision"; no page is ever OCR-guessed silently. The same limit applies after extraction |
+| Audio | built (`POST /api/ingest/transcribe`) | Mistral Voxtral; returns text, language, duration and the notation it kept. A transcript that fails the length/quality gate is the speech error, not a fake map |
+| Web page | built, **terminology only** | the evidence loop searches and reads pages to settle how a term is spelled (`lib/web.ts`, `lib/research.ts`). A page may never become material: every relation still needs a verbatim span from the uploaded lecture |
+| Web PDF | built, **terminology only** | the same rule as an uploaded PDF: the text layer is read for free, and a page without one goes to vision (`documentBinding`). Caps: 10 MB, 20 pages per read, 4 vision pages per document, 20 s per document; per build, two documents, 40 pages and six vision pages. A long document is **read in windows** — the first 20 pages come back with the rest named, and the model may ask for `"pages": "21-36"` instead of losing the source. A PDF that cannot yield any text is a reported failure, and the loop picks another result |
 
-Every new ingest path must end at the same `/api/extract` pipeline; none may bypass grounding or the repair
-loop.
+Every new ingest path must end at the same build pipeline (`/api/runs` for the workbench, `/api/build` for the
+account flow); none may bypass grounding or the repair loop.
 
 ## 6. Prompt rules (do not delete)
 
-Current version: `extract-6` (`lib/prompt.ts`). The checks behind every rule are in `lib/quality.ts`; the
-evidence and thresholds are in `docs/research/concept-map-quality.md`.
+Current version: `extract-17` (`lib/prompt.ts`). The checks behind every rule are in `lib/quality.ts`; the
+evidence and thresholds are in `docs/research/concept-map-quality.md`. Every prompt edit bumps the version —
+past and future maps are only comparable when the rules that produced them are named.
 
 - Concept stage returns `focusQuestion`, `root` (the most general concept) and the concepts. Size scales with
-  the transcript (`sizeTargets`): under 400 words 7–9 concepts, under 1500 words 8–12, longer 10–15.
+  the material (`sizeTargets`), with both a soft target and hard bounds the rubric reads: under 400 words
+  **6–8 concepts** (hard 5–9), under 1500 **8–12** (hard 6–14), longer **10–15** (hard 8–20).
 - Concepts: 1–4 words in the lecturer's own words, unique, no sentences, technical notation preserved
-  (`O(1)`, `O(N²)`); include the intermediate concepts that stop one concept becoming a hub.
-- Relations: only extracted keys; every concept used; one connected map; at most 4 propositions into or out of
-  one concept; at least 3 levels below the root and at least one cross-link between branches once there
-  are 8+ concepts; at most one proposition per concept pair.
-- Links: a specific verb phrase of 1–3 words that reads as a sentence. Never a literal translation of the
-  English verb (`mengilustrasikan`, `menggambarkan`, `mendemonstrasikan` → `adalah contoh`; `menggantikan` →
-  `dapat diganti dengan`); never a co-variation label (`bertambah seiring`, `seiring dengan`). Never Tier A
-  ("terkait", "melibatkan", "berhubungan dengan"); at most a quarter Tier B ("adalah", "memiliki",
-  "menggunakan", "termasuk"…); Tier C verbs ("meningkat", "tumbuh") need their complement ("tumbuh sebanding
-  dengan"); the same link at most twice. Prefer dynamic propositions (cause, condition, consequence) and the
-  relations a confused student would get wrong.
-- Evidence: verbatim 8–25 word span from the transcript; never meta-talk ("di video ini…").
+  (`O(1)`, `O(N²)`); include the intermediate concepts that stop one concept becoming a hub. When the lecture
+  enumerates kinds of one idea, keep the category and every kind — the enumeration is the map's spine.
+- Relations: only extracted keys; one connected map; at most **4** propositions into one concept and at most
+  **6** out of it (a category with four kinds plus what it measures legitimately opens five or six); at least
+  3 levels below the root; at least one cross-link once the map has 9+ concepts (below that it is a tree by
+  definition and a forced cross-link is an invented edge); at most one proposition per concept pair.
+- **Spine first**: when the lecture says "ada empat…", "jenisnya…", "contohnya…", every kind hangs from the
+  category with the same link. A kind connected only to its effect is a broken map, and rubric C7 flags an
+  unparented family when the transcript carries an enumeration cue.
+- Links: a specific phrase that reads as a sentence, not a full sentence (the `SENTENCE` check, not a word
+  count). Never a literal translation of the English verb (`mengilustrasikan`, `menggambarkan`,
+  `mendemonstrasikan` → `adalah contoh`; `menggantikan` → `dapat diganti dengan`); never a co-variation label
+  (`bertambah seiring`, `seiring dengan`); never a link that repeats a node label. Tier A ("terkait",
+  "melibatkan") is banned, Tier B ("adalah", "memiliki") is capped at a quarter, Tier C verbs ("meningkat",
+  "tumbuh") need their complement; the same link at most twice.
+- **Terminology** (the loop): one action per reply — `search`, `read` or `finish` — with a one-line `thought`. A `read` may name a page window (`"pages": "1-20"`); a partial read says which pages it covered and what is left.
+  A rewrite carries `canonical`, `confidence`, `reason` and `basis`; only what the evidence supports is
+  rewritten, the lecturer's language is kept, and terms that are already correct are left alone. A URL must
+  have appeared in a result this build.
+- Evidence: verbatim 8–25 word span from the transcript; never meta-talk ("di video ini…"). A proposition
+  whose evidence names neither end of the relation (E2) is reported, not pruned; a label that is notation
+  (`O(N²)`) is exempt from that wording check, because the lecture spells it out in words.
 - Repair block: list the exact problems from the previous attempt; never restate generic advice.
 - Temperature 0 for extraction and relations.
-- Reasoning effort is configurable, but JSON drafting uses `LLM_JSON_EFFORT` (default `low`): at `max` the
-  model can spend the entire completion budget thinking and emit no JSON at all. A truncated call degrades
-  once more inside `chatJson`, so effort never becomes a user-visible failure.
+- Reasoning: JSON drafting uses `LLM_JSON_EFFORT` (default `low`) with a **capped allowance** (0 / 4 000 /
+  14 000 by effort) and an effort ladder that ends with `reasoning_effort` omitted. A relation reply that is
+  cut at the limit is recorded as `reply.truncated`, and the term budget scales with the proposition target.
 
 ## 7. Acceptance criteria
 
 - Unit: `draft.test.ts` (loop, best-draft rule, routing, null-draft failure), `kit.test.ts` (normalise,
-  prune, gate), `quality.test.ts` (rubric on the weak and the good Big O map from the research note),
-  `llm-parse.test.ts` (two-stage parsers, envelope).
+  prune, gate), `quality.test.ts` (rubric on the weak and the good Big O map, the enumeration spine, the
+  category fan-out, notation labels), `llm-parse.test.ts` (parsers, envelope, the reasoning ladder),
+  `research.test.ts` (the evidence loop against a scripted model), `web.test.ts` (page text, the SSRF guard,
+  evidence formatting), `trace.test.ts` (the trace sink and redaction), `prototype-runs.test.ts` (stored runs
+  and their failure report).
 - Live: `bun run eval:maps` drafts every lecture in `test-transcripts/` with the production pipeline and
   scores it with the rubric plus an LLM judge from another model family (§4.2–4.3 of the research note).
   Target: no HARD failure, verdict GOOD or ACCEPTABLE on every transcript. The judge is uncalibrated; use
   it as a regression signal.
-- UI: a model failure renders the labelled retry message from `SourceScreen`, never a sketch map and never a
-  raw error code.
+- UI: a model failure renders the labelled retry message the build surface returns (the workbench's New run
+  screen shows it verbatim), never a sketch map and never a raw error code.
 - No regression: `bun run test`, `bun run typecheck`, Docker image healthy.
 
 ## 8. Metrics to watch
@@ -138,7 +184,9 @@ evidence and thresholds are in `docs/research/concept-map-quality.md`.
 | `attempts` distribution | prompt/guard health | ≥90% of builds at attempt 1 |
 | `dropped` per build | grounding pressure | report, do not target 0 blindly |
 | no-map rate (`draft: null`) | harness quality | <5% of builds |
-| extraction latency | demo reliability | <15 s for a 30-minute lecture |
+| extraction latency | demo reliability | 88 s measured for the 4 820-word Big O lecture (3 attempts); keep a build under ~3 minutes |
+| loop turns / tools per build | how much research the stage needs | report; most builds should finish in 1–3 turns and 0–2 tool calls |
+| run failure count | tool/provider health | 0 model failures; a failed page is reported and is not a build failure |
 
 ## 9. How to change this safely
 
@@ -146,4 +194,8 @@ evidence and thresholds are in `docs/research/concept-map-quality.md`.
 2. Add a guard → add a unit test for the failure it catches, and decide whether it is repair (script) or
    feedback (model).
 3. Add an ingest tool → route it through the same pipeline; never let it bypass grounding.
-4. Never reintroduce a user-facing "please retry" for model output; fix the harness instead.
+4. Change the evidence loop → keep the caps on the **build** (not the attempt), keep the final answer going
+   through `applyRewrites`, and add a case to `tests/research.test.ts` for the new exit.
+5. Add a tool or a stage that can fail → make it part of the run's failure report (`failuresFromTrace`), not
+   only a trace line. `tests/prototype-runs.test.ts` is where that is checked.
+6. Never reintroduce a user-facing "please retry" for model output; fix the harness instead.

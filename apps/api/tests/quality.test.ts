@@ -91,32 +91,36 @@ describe("link wording (concept-map notes §3)", () => {
 			),
 			null,
 		);
-	const problems = (text: string) => withLink(text).hard.filter((problem) => problem.startsWith("proposition 1:"));
+	/** Only the problems this link caused; the fixture's own structure problems are noise here. */
+	const problems = (text: string) => withLink(text).hard.filter((problem) => problem.includes(text));
 
 	test("a literal translation is rejected with the label that says it in Indonesian", () => {
 		expect(problems("mengilustrasikan")).toEqual([
-			'proposition 1: "mengilustrasikan" is a literal translation; use "adalah contoh"',
+			'proposition "rekursi mengilustrasikan base case" translates the English verb; write "adalah contoh" instead',
 		]);
 		expect(problems("menggantikan")).toEqual([
-			'proposition 1: "menggantikan" is a literal translation; use "dapat diganti dengan"',
+			'proposition "rekursi menggantikan base case" translates the English verb; write "dapat diganti dengan" instead',
 		]);
 	});
 
-	test("a link longer than three words is rejected", () => {
-		expect(problems("menghindari perhitungan ulang total")).toEqual([
-			'proposition 1: the link "menghindari perhitungan ulang total" is 4 words; keep it to 3',
+	test("a phrase may be longer than three words, a full sentence may not", () => {
+		// extract-12 follows the prototype branch here: "membuat jumlah tahapan tetap sama" is a phrase
+		// a lecturer says, while cutting every link to three words forced vaguer claims.
+		expect(problems("menghindari perhitungan ulang total")).toEqual([]);
+		expect(problems("ini membuat jumlah tahapan tetap sama")).toEqual([
+			'proposition link "ini membuat jumlah tahapan tetap sama" is a full sentence; keep it a phrase and move the claim into concepts',
 		]);
 	});
 
 	test("a link that repeats a node label is rejected", () => {
 		expect(problems("membutuhkan base case")).toEqual([
-			'proposition 1: the link "membutuhkan base case" repeats a node label; the link must only name the relation',
+			'proposition link "membutuhkan base case" repeats a node label; the link must only name the relation',
 		]);
 	});
 
 	test("a vague co-variation link is rejected", () => {
 		expect(problems("bertambah seiring")).toEqual([
-			'proposition 1: "bertambah seiring" names no relation; state the verb that does',
+			'proposition "rekursi bertambah seiring base case" names no relation; say what actually changes, e.g. "menambah" or "tumbuh sebanding dengan"',
 		]);
 	});
 
@@ -134,6 +138,117 @@ describe("link wording (concept-map notes §3)", () => {
 		const feedback = classifyProblems(problems("mengilustrasikan"));
 		expect(feedback.relations).toHaveLength(1);
 		expect(feedback.concepts).toEqual([]);
+	});
+});
+
+describe("evidence wording (E2)", () => {
+	/** Only the evidence complaint matters here; the fixture is too small to pass the size checks. */
+	const flags = (evidence: string, labels: [string, string]) => {
+		const report = checkQuality(
+			{
+				concepts: [
+					{ key: "c1", label: labels[0] },
+					{ key: "c2", label: labels[1] },
+				],
+				propositions: [{ concept: "c1", link: "mengukur", to: "c2", evidence }],
+			},
+			null,
+		);
+		return report.hard.some((problem) => problem.includes("names neither concept"));
+	};
+
+	test("a sentence naming one word of a multi-word concept does name it", () => {
+		// A lecturer says "Big O", the concept is "Big O notation": demanding the full phrase flagged
+		// evidence that named the concept perfectly well.
+		expect(flags("Big O itu mengukur seberapa banyak tahapan yang dilakukan algoritma", ["Big O notation", "jumlah tahapan"])).toBe(false);
+	});
+
+	test("a notation label is not judged by its spelling", () => {
+		// The lecture says "O N kuadrat", the label says "O(N^2)": no sentence can match both, so the
+		// check stays out of it instead of flagging every membership proposition.
+		expect(flags("Ada empat yang paling sering: O(1), O(N), O(N kuadrat), dan O(log N).", ["O(N^2)", "Big O notation"])).toBe(false);
+	});
+
+	test("a sentence about something else is still flagged", () => {
+		expect(flags("Jadi teman-teman harus semangat belajarnya ya", ["inheritance", "reuse kode"])).toBe(true);
+	});
+});
+
+describe("fan-out for a category (C3)", () => {
+	/** A root that starts `out` propositions, each pointing at its own concept. */
+	const fanOut = (out: number) => {
+		const targets = Array.from({ length: out }, (_, index) => ({ key: `t${index + 1}`, label: `tujuan ${index + 1}` }));
+		const report = checkQuality(
+			{
+				concepts: [{ key: "c1", label: "Big O notation" }, ...targets],
+				propositions: targets.map((target) => ({ concept: "c1", link: "menjelaskan", to: target.key })),
+			},
+			null,
+		);
+		return report.hard.some((problem) => problem.includes("fan-out"));
+	};
+
+	test("a category opening one line per kind is not a fan-out", () => {
+		// The reference Big O map: mengukur + four "jenis dari" is five, and a lecturer calls it right.
+		expect(fanOut(5)).toBe(false);
+		expect(fanOut(6)).toBe(false);
+	});
+
+	test("past six it is still a fan-out", () => {
+		expect(fanOut(7)).toBe(true);
+	});
+});
+
+describe("the lecture's enumeration (C7)", () => {
+	const lecture = "Jadi ada empat yang paling sering: O(1), O(N), O(N kuadrat), dan O(log N).";
+	const concepts = [
+		{ key: "c1", label: "Big O notation" },
+		{ key: "c2", label: "O(1)" },
+		{ key: "c3", label: "O(N)" },
+		{ key: "c4", label: "O(N^2)" },
+		{ key: "c5", label: "jumlah tahapan" },
+	];
+
+	test("kinds that hang only from their effects are flagged", () => {
+		// The measured shape of the bad Big O map: each class points at the consequence, never at the
+		// category the lecture enumerated.
+		const report = checkQuality(
+			{
+				concepts,
+				propositions: [
+					{ concept: "c1", link: "mengukur", to: "c5" },
+					{ concept: "c2", link: "membuat", to: "c5", evidence: "jumlah tahapan tetap sama" },
+					{ concept: "c3", link: "mengikuti", to: "c5", evidence: "jumlah tahapan mengikuti data" },
+					{ concept: "c4", link: "meningkat terhadap", to: "c5", evidence: "jumlah tahapan meningkat" },
+				],
+			},
+			lecture,
+		);
+		expect(report.hard.some((problem) => problem.includes("enumerates kinds of one idea"))).toBe(true);
+	});
+
+	test("the same family under its category is accepted", () => {
+		const report = checkQuality(
+			{
+				concepts,
+				propositions: [
+					{ concept: "c2", link: "jenis dari", to: "c1" },
+					{ concept: "c3", link: "jenis dari", to: "c1" },
+					{ concept: "c4", link: "jenis dari", to: "c1" },
+					{ concept: "c1", link: "mengukur", to: "c5" },
+				],
+			},
+			lecture,
+		);
+		expect(report.hard.some((problem) => problem.includes("enumerates kinds of one idea"))).toBe(false);
+	});
+
+	test("without an enumeration cue the rubric claims nothing", () => {
+		const report = checkQuality(
+			{ concepts, propositions: [{ concept: "c2", link: "membuat", to: "c5" }] },
+			"Big O notation mengukur jumlah tahapan.",
+		);
+		expect(report.hard.some((problem) => problem.includes("enumerates kinds of one idea"))).toBe(false);
 	});
 });
 

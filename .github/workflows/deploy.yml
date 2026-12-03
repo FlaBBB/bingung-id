@@ -2,35 +2,74 @@ name: CI/CD
 
 on:
   push:
-    branches: [main]
+    # `dev` is the integration branch both developers push to; `main` is what is deployed.
+    # Pull requests into either run the same checks, so the merge into `main` never surprises.
+    branches: [main, dev]
   pull_request:
-    branches: [main]
+    branches: [main, dev]
 
 concurrency:
   group: deploy-${{ github.ref }}
-  cancel-in-progress: false
+  # A superseded PR run is worth cancelling; a deploy never is — two rollouts of the same VPS at
+  # once is how a half-loaded image gets started. deploy.sh also takes its own lock, but the
+  # cheaper fix is to not start the second job at all.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The tests and the app read these from the process environment. `bun run dev` fills them
+  # through Bun's own .env discovery; nothing does that in CI, so a test that needs a key would
+  # be written against an empty variable and pass for the wrong reason. Every value here is a
+  # fake, for the gate only: the tests that run a model stub their own HTTP client, and Docker's
+  # secret scanner flags a token-looking literal in a repository file before any test runs. The
+  # real keys live in ~/bingung-id/.env on the VPS, never here.
+  LLM_API_KEY: ci-not-a-real-key
+  BETTER_AUTH_SECRET: ci-not-a-real-secret-0123456789abcdef
+  NODE_ENV: test
 
 jobs:
   check:
     runs-on: ubuntu-latest
+    # Well past the worst local run (gate + 280 tests + build ~4 min); only trips on a hang.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json   # "packageManager": "bun@x.y.z"
+
+      # Bun's install cache only. `restore-keys` lets a lockfile hash miss fall back to the last
+      # entry, and `bun install` still reconciles against bun.lock, so a stale entry cannot sneak
+      # a different tree in.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: ${{ runner.os }}-bun-
+
       - run: bun install --frozen-lockfile
-      - run: bun run lint
-      - run: bun run typecheck
-      - run: bun run test
-      - run: bun run build
+
+      # Each is its own step so the failing gate names itself in the PR checks list. They share
+      # one job on purpose: a second job would pay for a second install to save nothing.
+      - name: Lint
+        run: bun run lint
+      - name: Typecheck
+        run: bun run typecheck
+      - name: Test
+        run: bun run test
+      - name: Build
+        run: bun run build
 
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: check
     runs-on: ubuntu-latest
+    # A push is not done once the image is on the VPS: the rollout verifies it there.
+    timeout-minutes: 20
+    environment: production
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
+
       - name: Build image
         uses: docker/build-push-action@v6
         with:
@@ -39,6 +78,19 @@ jobs:
           tags: bingung-id:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Refuse to ship an image that cannot boot. A real rollout needs a real BETTER_AUTH_SECRET
+      # (the image throws without one in production); this is the CI fake, and the port is
+      # distinct from the VPS's so the two can never collide on a self-hosted runner.
+      - name: Smoke-test the image
+        run: |
+          docker run -d --name smoke -p 3110:3000 \
+            -e BETTER_AUTH_SECRET="$BETTER_AUTH_SECRET" \
+            -e DATABASE_PATH=/tmp/smoke.db \
+            bingung-id:${{ github.sha }}
+          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors http://127.0.0.1:3110/api/health | tee health.json
+          docker rm -f smoke || true
+          grep -q '"ok":true' health.json
 
       - name: Prepare SSH
         env:
@@ -62,3 +114,17 @@ jobs:
         env:
           TARGET: ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}
         run: ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$TARGET" "up ${{ github.sha }}"
+
+      # deploy.sh already rolled back if the container was not healthy, and it only reports the
+      # tag it deployed. Without a check here, a rolled-back deploy still shows a green run and
+      # the site quietly serves an older commit.
+      - name: Verify the rollout stuck
+        run: |
+          echo "https://bingung-id.noopal.my.id" >> "$GITHUB_STEP_SUMMARY"
+          live="$(curl -fsS --retry 5 --retry-delay 3 https://bingung-id.noopal.my.id/api/health | grep -o '"commit":"[^"]*"' | cut -d'"' -f4 || true)"
+          echo "live commit: ${live:-<not reported>} (expected ${{ github.sha }})" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$live" ] && [ "$live" != "${{ github.sha }}" ]; then
+            echo "::error::the VPS is still serving $live; the rollout of ${{ github.sha }} did not stick"
+            exit 1
+          fi
+
