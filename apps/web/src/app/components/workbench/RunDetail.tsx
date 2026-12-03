@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
 import ReferenceMap from "@/components/ReferenceMap";
 import { getRun, type RunDetail as RunDetailData } from "@/components/workbench/api";
 import type { TestForm } from "@/lib/types";
@@ -55,6 +55,19 @@ export default function RunDetail(props: {
 }) {
 	const [run, setRun] = createSignal<RunDetailData | null>(null);
 	const [error, setError] = createSignal<string | null>(null);
+	/** The map rendered small on this page opens full-screen; dense maps need the room. */
+	const [expanded, setExpanded] = createSignal(false);
+	let dialogEl: HTMLDivElement | undefined;
+
+	createEffect(() => {
+		if (!expanded()) return;
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key === "Escape") setExpanded(false);
+		};
+		document.addEventListener("keydown", onKey);
+		queueMicrotask(() => dialogEl?.focus());
+		onCleanup(() => document.removeEventListener("keydown", onKey));
+	});
 
 	createEffect(() => {
 		const id = props.id;
@@ -188,8 +201,25 @@ export default function RunDetail(props: {
 						<Show when={value().outputs?.map}>
 							{(map) => (
 								<section>
-									<h2 class="mb-2 font-mono text-[9px] uppercase tracking-[0.14em] text-muted-foreground">reference map</h2>
-									<ReferenceMap map={map()} />
+									<div class="mb-2 flex items-baseline justify-between gap-3">
+										<h2 class="font-mono text-[9px] uppercase tracking-[0.14em] text-muted-foreground">reference map</h2>
+										<button
+											type="button"
+											onClick={() => setExpanded(true)}
+											class="font-mono text-[9px] uppercase tracking-[0.12em] text-muted-foreground hover:text-foreground"
+										>
+											expand
+										</button>
+									</div>
+									<button
+										type="button"
+										onClick={() => setExpanded(true)}
+										class="block w-full cursor-zoom-in text-left"
+										aria-label="Expand the reference map"
+										title="Click to expand"
+									>
+										<ReferenceMap map={map()} />
+									</button>
 									<Show when={value().outputs?.kit}>
 										{(kit) => (
 											<p class="mt-1 font-mono text-[10px] text-muted-foreground">
@@ -238,6 +268,43 @@ export default function RunDetail(props: {
 										{JSON.stringify(draft(), null, 2)}
 									</pre>
 								</details>
+							)}
+						</Show>
+
+						<Show when={expanded() && value().outputs?.map}>
+							{(map) => (
+								<div
+									class="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-3 backdrop-blur-sm"
+									onClick={() => setExpanded(false)}
+								>
+									<div
+										ref={dialogEl}
+										role="dialog"
+										aria-modal="true"
+										aria-label="Reference map, expanded"
+										tabindex="-1"
+										class="flex max-h-[94vh] w-[min(96vw,120rem)] flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl outline-none"
+										onClick={(event) => event.stopPropagation()}
+									>
+										<header class="flex items-center justify-between gap-3 border-b border-border px-4 py-2">
+											<div>
+												<h2 class="text-sm font-semibold leading-tight">Reference map</h2>
+												<p class="font-mono text-[10px] text-muted-foreground">click outside or press Esc to close</p>
+											</div>
+											<button
+												type="button"
+												onClick={() => setExpanded(false)}
+												class="rounded border border-border px-2 py-1 text-[11px] hover:bg-accent"
+												aria-label="Close the expanded map"
+											>
+												Close
+											</button>
+										</header>
+										<div class="flex-1 overflow-auto bg-background p-2">
+											<ReferenceMap map={map()} />
+										</div>
+									</div>
+								</div>
 							)}
 						</Show>
 					</div>
