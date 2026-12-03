@@ -84,8 +84,14 @@ export type TranscribeProvider = {
 	transcribe: (request: TranscribeRequest, config: ProviderCredentials) => Promise<Transcript>;
 };
 
-/** One page as the PDF reader hands it over: pixels plus its number in the document. */
-export type PageImage = { png: Uint8Array; width: number; height: number; number: number };
+/**
+ * One picture as its reader hands it over: the bytes, its place in the document, and its type.
+ *
+ * A PDF page is rendered to PNG by the PDF reader. An uploaded photo keeps its own format (`png`,
+ * `jpeg`, `webp`, `gif`), because re-encoding a phone photo to PNG would multiply its size; the
+ * adapter sends it under the declared type.
+ */
+export type PageImage = { png: Uint8Array; width: number; height: number; number: number; mimeType?: string };
 
 /**
  * Reads the text of one rendered page. This is the vision capability: the PDF reader owns the

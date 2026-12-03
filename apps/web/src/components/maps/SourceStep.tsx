@@ -29,7 +29,7 @@ import type { Flow } from "~/lib/flow";
 
 type Source = {
 	id: string;
-	kind: "audio" | "pdf" | "text";
+	kind: "audio" | "pdf" | "text" | "image" | "docx" | "pptx";
 	label: string;
 	text: string;
 	/** What read it, so no page or recording is passed off as something it is not. */
@@ -39,7 +39,34 @@ type Source = {
 let seq = 0;
 const nextId = () => `s${++seq}`;
 
-const ACCEPT = ".pdf,audio/*,.txt,.md,text/plain,text/markdown";
+const ACCEPT = [
+	".pdf",
+	".docx",
+	".pptx",
+	".png",
+	".jpg",
+	".jpeg",
+	".webp",
+	".gif",
+	"audio/*",
+	".amr",
+	".3gp",
+	".m4a",
+	".aac",
+	".opus",
+	".wav",
+	".mp3",
+	".ogg",
+	".webm",
+	".flac",
+	".txt",
+	".md",
+	"text/plain",
+	"text/markdown",
+].join(",");
+
+/** A phone recorder often reports no type at all for `.amr`/`.3gp`, so the name decides too. */
+const AUDIO_NAME = /\.(wav|mp3|m4a|mp4|aac|amr|3gp|3ga|webm|ogg|oga|opus|flac)$/i;
 
 export default function SourceStep(props: { flow: Flow }) {
 	const [sources, setSources] = createSignal<Source[]>([]);
@@ -86,19 +113,26 @@ export default function SourceStep(props: { flow: Flow }) {
 			if (!isRecord(body) || typeof body.text !== "string") throw new Error(`${name} produced no text`);
 			const pages = typeof body.pageCount === "number" ? body.pageCount : 0;
 			const scanned = typeof body.scannedPages === "number" ? body.scannedPages : 0;
-			return {
-				id: nextId(),
-				kind: "pdf",
-				label: name,
-				text: body.text,
-				note:
-					scanned > 0
-						? `${pages} pages · ${scanned} read by a model`
-						: `${pages} pages · text layer, no model call`,
-			};
+			const pictures = typeof body.imagesRead === "number" ? body.imagesRead : 0;
+			const blank = typeof body.emptyPages === "number" ? body.emptyPages : 0;
+			const skipped =
+				(typeof body.skippedVision === "number" ? body.skippedVision : 0) +
+				(typeof body.imagesSkipped === "number" ? body.imagesSkipped : 0);
+			// Every way a page can lose its text is named: a slide that is a picture must not pass as
+			// a slide we read.
+			const note = [
+				`${pages} page${pages === 1 ? "" : "s"}`,
+				scanned > 0 ? `${scanned} read by a model` : "text layer, no model call",
+				pictures > 0 ? `${pictures} picture${pictures === 1 ? "" : "s"} read` : null,
+				blank > 0 ? `${blank} blank` : null,
+				skipped > 0 ? `${skipped} not read (limit)` : null,
+			]
+				.filter(Boolean)
+				.join(" · ");
+			return { id: nextId(), kind: "pdf", label: name, text: body.text, note };
 		}
 
-		if (file.type.startsWith("audio/") || /\.(wav|mp3|m4a|webm|ogg|flac)$/.test(lower)) {
+		if (file.type.startsWith("audio/") || AUDIO_NAME.test(lower)) {
 			// The server owns the accepted formats; this branch only decides what to send as audio.
 			const form = new FormData();
 			form.append("file", file);
@@ -126,11 +160,54 @@ export default function SourceStep(props: { flow: Flow }) {
 			};
 		}
 
-		if (/\.(txt|md)$/.test(lower)) {
+		if (lower.endsWith(".docx") || lower.endsWith(".pptx")) {
+			// Text out of the package, no model call: the note says which format read it.
+			const format = lower.endsWith(".docx") ? "docx" : "pptx";
+			const form = new FormData();
+			form.append("file", file);
+			const response = await fetch("/api/ingest/office", { method: "POST", body: form });
+			const body: unknown = await response.json().catch(() => null);
+			if (!response.ok) {
+				throw new Error(isRecord(body) && typeof body.error === "string" ? body.error : `could not read ${name}`);
+			}
+			if (!isRecord(body) || typeof body.text !== "string") throw new Error(`${name} produced no text`);
+			const pages = typeof body.pageCount === "number" ? body.pageCount : 0;
+			const pictures = typeof body.pictures === "number" ? body.pictures : 0;
+			return {
+				id: nextId(),
+				kind: format,
+				label: name,
+				text: body.text,
+				note:
+					format === "pptx"
+						? `${pages} slide${pages === 1 ? "" : "s"} · text from the file, no model call${pictures > 0 ? ` · ${pictures} picture${pictures === 1 ? "" : "s"} not read` : ""}`
+						: `Word document · text from the file, no model call${pictures > 0 ? ` · ${pictures} picture${pictures === 1 ? "" : "s"} not read` : ""}`,
+			};
+		}
+
+		if (file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|heic|avif)$/i.test(lower)) {
+			// A whiteboard photo or a screenshot of a slide: one vision call.
+			const form = new FormData();
+			form.append("file", file);
+			const response = await fetch("/api/ingest/image", { method: "POST", body: form });
+			const body: unknown = await response.json().catch(() => null);
+			if (!response.ok) {
+				const hint = isRecord(body) && typeof body.hint === "string" ? ` ${body.hint}` : "";
+				throw new Error(
+					`${isRecord(body) && typeof body.error === "string" ? body.error : `could not read ${name}`}${hint}`,
+				);
+			}
+			if (!isRecord(body) || typeof body.text !== "string") throw new Error(`${name} produced no text`);
+			return { id: nextId(), kind: "image", label: name, text: body.text, note: "picture · read by a model" };
+		}
+
+		if (/\.(txt|md|markdown|text|csv)$/i.test(lower) || file.type.startsWith("text/")) {
 			return { id: nextId(), kind: "text", label: name, text: await file.text(), note: "read as text" };
 		}
 
-		throw new Error(`"${name}" is not a recording, a PDF, or a .txt/.md file.`);
+		throw new Error(
+			`"${name}" is not a recording, a PDF, a .docx/.pptx, a picture (.png/.jpg/.webp/.gif), or a .txt/.md file.`,
+		);
 	}
 
 	async function addFiles(files: File[]) {
@@ -338,7 +415,7 @@ export default function SourceStep(props: { flow: Flow }) {
 							<div>
 								<p class="text-sm font-medium text-ink">Drop a recording or a PDF here</p>
 								<p class="mt-1 text-xs text-muted">
-									WAV, MP3, M4A, WebM, Ogg, FLAC · PDF · .txt, .md
+									A recording (M4A, AMR, 3GP, MP3, WAV…) · PDF · Word, PowerPoint · a photo · .txt, .md
 								</p>
 							</div>
 							<div class="flex flex-wrap justify-center gap-2">

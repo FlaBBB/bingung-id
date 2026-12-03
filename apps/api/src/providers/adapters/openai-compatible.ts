@@ -273,7 +273,7 @@ export function visionReader(provider: string, options: { effort?: ReasoningEffo
 							role: "user",
 							content: [
 								{ type: "text", text: PAGE_PROMPT },
-								{ type: "image", data: page.png, mimeType: "image/png" },
+								{ type: "image", data: page.png, mimeType: page.mimeType ?? "image/png" },
 							],
 						},
 					],
