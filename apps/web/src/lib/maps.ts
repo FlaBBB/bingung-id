@@ -97,7 +97,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 /** One attached source, as the server stores it. */
 export type MaterialSource = {
-	kind: "audio" | "pdf" | "text";
+	kind: "audio" | "pdf" | "text" | "image" | "docx" | "pptx";
 	label: string;
 	text: string;
 	note?: string;

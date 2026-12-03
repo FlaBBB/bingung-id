@@ -4,6 +4,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db/index.ts";
 import { material } from "@/lib/db/schema.ts";
 import { authPlugin } from "@/routes/auth-plugin.ts";
+import { SOURCE_KINDS, type SourceKind } from "@/lib/sources.ts";
 
 /**
  * Material a learner attached: the sources and the text the server read out of them.
@@ -21,8 +22,12 @@ import { authPlugin } from "@/routes/auth-plugin.ts";
 // and what a single build maps is a separate decision.
 const MAX_MATERIAL_CHARS = Number(process.env.MAX_MATERIAL_CHARS ?? 400_000);
 
+// One list, from `lib/sources.ts`: a kind the material table accepts but the drafting route refuses
+// would be stored and then unbuildable.
+type SourceKindLiteral = { [K in SourceKind]: ReturnType<typeof t.Literal<K>> }[SourceKind];
+
 const sourceBody = t.Object({
-	kind: t.Union([t.Literal("audio"), t.Literal("pdf"), t.Literal("text")]),
+	kind: t.Union(SOURCE_KINDS.map((kind) => t.Literal(kind)) as [SourceKindLiteral, ...SourceKindLiteral[]]),
 	label: t.String({ minLength: 1, maxLength: 300 }),
 	text: t.String({ maxLength: MAX_MATERIAL_CHARS }),
 	/** What read it: pages, model-read pages, audio length and language, or "edited". */

@@ -11,7 +11,17 @@
  * labelled blocks, and grounding is checked against the block an evidence span claims to come from.
  */
 
-export const SOURCE_KINDS = ["audio", "pdf", "text"] as const;
+/**
+ * What a source was read from.
+ *
+ * The first three are the original ingest paths; `image`, `docx` and `pptx` were added when the
+ * source screen grew a photo and an Office drop. They are separate kinds rather than "pdf" or "text"
+ * because the provenance a learner sees has to be true: a slide read out of a .pptx costs no model
+ * call, and a photo costs one, so the two cannot share a label. The kind is stored inside the
+ * material JSON, so adding one is not a table migration; a stored row from before this list still
+ * parses, and an unknown kind is refused with the list spelled out.
+ */
+export const SOURCE_KINDS = ["audio", "pdf", "text", "image", "docx", "pptx"] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];
 
 /** One piece of material a learner attached to the request. */
@@ -46,6 +56,9 @@ const KIND_LABEL: Record<SourceKind, string> = {
 	audio: "audio",
 	pdf: "pdf",
 	text: "text",
+	image: "image",
+	docx: "docx",
+	pptx: "pptx",
 };
 
 /** A sentence a learner can act on, or null when the sources are usable. */
@@ -79,7 +92,7 @@ export function parseSources(input: unknown, limits: SourceLimits): ParsedSource
 		return { status: 400, error: "The request is missing its source list.", hint: 'Send { "sources": [{ kind, label, text }] }.' };
 	}
 	if (record.sources.length === 0) {
-		return { status: 400, error: "No material was attached.", hint: "Add a recording, a PDF, or some text first." };
+		return { status: 400, error: "No material was attached.", hint: "Add a recording, slides, a photo or some text first." };
 	}
 	if (record.sources.length > limits.maxSources) {
 		return { status: 400, error: `At most ${limits.maxSources} sources can be attached to one request.` };
@@ -110,7 +123,7 @@ export function parseSources(input: unknown, limits: SourceLimits): ParsedSource
 			return;
 		}
 		if (!isSourceKind(item.kind)) {
-			problems.push(`source ${index + 1} has kind "${String(item.kind)}"; use audio, pdf or text`);
+			problems.push(`source ${index + 1} has kind "${String(item.kind)}"; use one of: ${SOURCE_KINDS.join(", ")}`);
 			return;
 		}
 		if (text.length > limits.maxSourceChars) {

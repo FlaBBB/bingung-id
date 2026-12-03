@@ -35,6 +35,8 @@ export type PdfPage = {
 	/** How the text was obtained, so the UI can say it. */
 	source: "text-layer" | "vision" | "empty";
 	markdown: string;
+	/** Pictures embedded in a slide whose text layer was already read, seen as text (a diagram). */
+	imagePages: number;
 };
 
 export type PdfOutcome = {
@@ -45,6 +47,10 @@ export type PdfOutcome = {
 	emptyPages: number;
 	/** Pages left unread because the vision budget ran out, rather than because they were blank. */
 	skippedVision: number;
+	/** Pictures embedded in a text page that were read as text (`imagePages` summed). */
+	imagesRead: number;
+	/** Embedded pictures found but left unread because the image budget ran out. */
+	imagesSkipped: number;
 	/** Pages in the whole document. */
 	pageCount: number;
 	/** Pages actually read in this call. */
@@ -57,6 +63,9 @@ export type PdfOutcome = {
 	/** The document's own title, when the file declares one. */
 	title?: string;
 };
+
+/** Below this either side, an embedded picture is a logo, an icon or a rule, not something to read. */
+const DEFAULT_MIN_IMAGE_PX = 96;
 
 /** A rendering cap: one page is sent at a time, at a resolution that keeps 9pt body text legible. */
 const LONGEST_EDGE_PX = 1600;
@@ -94,6 +103,16 @@ export type PdfReadOptions = {
 	textLayerMinChars?: number;
 	/** How many pages without a text layer may be sent to vision. Default: no limit. */
 	maxVisionPages?: number;
+	/**
+	 * How many pictures embedded in a *text* page may be read as well. Default: none.
+	 *
+	 * A slide usually has a text layer for its bullets and a picture for its diagram or mind map.
+	 * Reading the page as pixels then would re-read the bullets and bill a second call for text
+	 * that is already there, so only the picture itself is sent — and only when a caller asked for it.
+	 */
+	maxImageReads?: number;
+	/** A picture smaller than this (in pixels, either side) is decoration: the logo or the divider. */
+	minImagePx?: number;
 	/** A window of pages to read (1-based, inclusive). Absent reads from the start. */
 	pages?: { from: number; to: number };
 	/**
@@ -194,6 +213,10 @@ export async function readPdf(bytes: Uint8Array, options: PdfReadOptions): Promi
 		const visionBudget = options.maxVisionPages ?? Number.POSITIVE_INFINITY;
 		let usedVision = 0;
 		let skippedVision = 0;
+		const imageBudget = options.maxImageReads ?? 0;
+		const minImagePx = options.minImagePx ?? DEFAULT_MIN_IMAGE_PX;
+		let usedImages = 0;
+		let skippedImages = 0;
 
 		const pages = await mapPool(numbers, VISION_CONCURRENCY, async (number) => {
 			options.signal?.throwIfAborted();
@@ -201,8 +224,37 @@ export async function readPdf(bytes: Uint8Array, options: PdfReadOptions): Promi
 			const textLayer = await readTextLayer(page);
 			const result: PdfPage =
 				textLayer.length >= minChars
-					? { number, source: "text-layer", markdown: textLayer }
-					: { number, source: "empty", markdown: "" };
+					? { number, source: "text-layer", markdown: textLayer, imagePages: 0 }
+					: { number, source: "empty", markdown: "", imagePages: 0 };
+
+			// A page with text can still carry the diagram: read only its pictures, never the page.
+			if (result.source === "text-layer" && options.reader && imageBudget > 0) {
+				const list = await page.getOperatorList().catch(() => null);
+				const refs = list ? await embeddedImageRefs(list.fnArray, list.argsArray) : [];
+				for (const ref of refs) {
+					if (usedImages >= imageBudget) {
+						skippedImages += 1;
+						continue;
+					}
+					usedImages += 1;
+					try {
+						const picture = await renderXObject(page, ref.ref);
+						if (!picture || Math.max(picture.width, picture.height) < minImagePx) continue;
+						const markdown = (
+							await options.reader.readPage(
+								{ png: picture.png, width: picture.width, height: picture.height, number },
+								options.reader.config,
+								{ signal: options.signal, label: `image:${number}.${result.imagePages + 1}` },
+							)
+						).trim();
+						if (markdown === "") continue;
+						result.markdown += `\n\n[picture ${result.imagePages + 1} on page ${number}]\n${markdown}`;
+						result.imagePages += 1;
+					} catch {
+						// One unreadable picture does not lose the page's text; the count stays honest.
+					}
+				}
+			}
 
 			if (result.source === "empty" && options.reader) {
 				if (usedVision < visionBudget) {
@@ -229,6 +281,8 @@ export async function readPdf(bytes: Uint8Array, options: PdfReadOptions): Promi
 			scannedPages: pages.filter((page) => page.source === "vision").length,
 			emptyPages: pages.filter((page) => page.source === "empty").length,
 			skippedVision,
+			imagesRead: pages.reduce((sum, page) => sum + page.imagePages, 0),
+			imagesSkipped: skippedImages,
 			pageCount: total,
 			pagesRead: pages.length,
 			from,
@@ -292,6 +346,95 @@ async function renderPage(page: PdfPageProxy, number: number): Promise<PageImage
 	} catch {
 		return null;
 	}
+}
+
+/** The name an image XObject is painted under, plus where in the operator list it was painted. */
+type EmbeddedImage = { ref: string; index: number };
+
+/**
+ * The names of the images a page draws, in page order.
+ *
+ * pdf.js deliberately has no public "list the images on this page": `paintImageXObject` names the
+ * object and `page.objs` holds it, only once the operator list has been built. Mask and inline-image
+ * operators are left out on purpose — a mask is a stencil, and an inline image is usually a tiny
+ * rule or bullet drawn inside the text.
+ */
+async function embeddedImageRefs(fnArray: number[], argsArray: unknown[][]): Promise<EmbeddedImage[]> {
+	const { OPS } = await loadPdfJs();
+	const seen = new Set<string>();
+	const found: EmbeddedImage[] = [];
+	fnArray.forEach((fn, index) => {
+		if (fn !== OPS.paintImageXObject) return;
+		const ref = typeof argsArray[index]?.[0] === "string" ? (argsArray[index]![0] as string) : "";
+		if (ref === "" || seen.has(ref)) return;
+		seen.add(ref);
+		found.push({ ref, index });
+	});
+	return found;
+}
+
+/** An image object resolved from `page.objs`, narrowed to the fields a renderer needs. */
+type RawImage = { width?: unknown; height?: unknown; kind?: unknown; data?: Uint8Array };
+
+function asRawImage(value: unknown): RawImage | null {
+	if (!value || typeof value !== "object") return null;
+	const image = value as RawImage;
+	return typeof image.width === "number" && typeof image.height === "number" ? image : null;
+}
+
+/**
+ * Draws one image XObject to PNG.
+ *
+ * A `kind: 3` image is what pdf.js decodes from raw pixel data (already RGBA/RGB); anything else,
+ * such as a JPEG the file stored as-is, is handed to the canvas decoder instead. Both routes end in
+ * a PNG the vision capability accepts.
+ */
+async function renderXObject(page: PdfPageProxy, ref: string): Promise<{ png: Uint8Array; width: number; height: number } | null> {
+	// pdf.js delivers the decoded object asynchronously after the operator list; `objs.get(ref)`
+	// throws until then, so the callback form is the only safe read.
+	const image = asRawImage(
+		await new Promise<unknown>((resolve) => {
+			try {
+				page.objs.get(ref, resolve);
+			} catch {
+				resolve(null);
+			}
+		}),
+	);
+	if (!image) return null;
+	const width = Math.round(Number(image.width));
+	const height = Math.round(Number(image.height));
+	if (width < 1 || height < 1) return null;
+	const { createCanvas, Image } = await loadCanvas();
+	if (image.kind === 3 && image.data instanceof Uint8Array) {
+		const pixels = image.data;
+		const channels = Math.round(pixels.byteLength / (width * height));
+		if (channels !== 3 && channels !== 4) return null;
+		const canvas = createCanvas(width, height);
+		const context = canvas.getContext("2d");
+		const rgba = new Uint8ClampedArray(width * height * 4);
+		if (channels === 4) rgba.set(pixels.subarray(0, rgba.byteLength));
+		else {
+			for (let i = 0, j = 0; i < width * height; i += 1, j += 3) {
+				rgba[i * 4] = pixels[j]!;
+				rgba[i * 4 + 1] = pixels[j + 1]!;
+				rgba[i * 4 + 2] = pixels[j + 2]!;
+				rgba[i * 4 + 3] = 255;
+			}
+		}
+		const imageData = context.createImageData(width, height);
+		imageData.data.set(rgba);
+		context.putImageData(imageData, 0, 0);
+		return { png: new Uint8Array(canvas.toBuffer("image/png")), width, height };
+	}
+	if (image.data instanceof Uint8Array) {
+		const decoded = new Image();
+		decoded.src = Buffer.from(image.data);
+		const canvas = createCanvas(width, height);
+		canvas.getContext("2d").drawImage(decoded, 0, 0);
+		return { png: new Uint8Array(canvas.toBuffer("image/png")), width, height };
+	}
+	return null;
 }
 
 /** A PDF this server cannot turn into text, in a sentence a learner can act on. */
