@@ -351,7 +351,11 @@ export const ingestRoutes = new Elysia({ name: "ingest" })
 		} catch (error) {
 			if (error instanceof VisionUnavailable) {
 				set.status = 503;
-				return { error: error.message, hint: "Paste the text instead, or configure a vision provider." };
+				// The stand-in's sentence is about a PDF page ("no text layer"); a photo needs its own.
+				return {
+					error: "Pictures cannot be read on this server right now.",
+					hint: "Paste the text instead, or configure a vision provider.",
+				};
 			}
 			const failure = userMessage(error, limits);
 			console.error(`[image] ${failure.status}:`, error instanceof ProviderError ? `${error.provider}/${error.kind} ${error.detail ?? ""}` : error);

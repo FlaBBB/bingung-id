@@ -2,13 +2,13 @@ import { apiUrl } from "@/lib/api-base";
 import { isRecord } from "@/lib/guards";
 
 /**
- * Client half of the ingest paths (audio → transcript, PDF → transcript).
+ * Client half of the ingest paths (audio → transcript, PDF / picture / Office → text).
  *
  * Everything here ends at the same value the pasted-text path already used: a transcript string with
  * a note saying where it came from, so the drafting flow downstream never learns which one it got.
  */
 
-export type IngestSource = "pasted" | "text-file" | "pdf" | "audio";
+export type IngestSource = "pasted" | "text-file" | "pdf" | "audio" | "image" | "docx" | "pptx";
 
 export type IngestNote = {
 	source: IngestSource;
@@ -18,6 +18,14 @@ export type IngestNote = {
 	pages?: { number: number; source: "text-layer" | "vision" | "empty"; chars: number }[];
 	scannedPages?: number;
 	emptyPages?: number;
+	/** Pages left unread because the vision budget ran out, and pictures read/skipped beside them. */
+	skippedPages?: number;
+	imagePages?: number;
+	imagesRead?: number;
+	imagesSkipped?: number;
+	/** For an Office package: slides in a deck, and pictures it carries (counted, not read). */
+	slides?: number;
+	pictures?: number;
 	/** Audio length and the model's own confidence signals. */
 	durationSec?: number | null;
 	language?: string | null;
@@ -34,6 +42,10 @@ export type IngestLimits = {
 	maxAudioSeconds: number;
 	maxPdfBytes: number;
 	maxPdfPages: number;
+	/** Pictures read out of one PDF beyond its text layers. */
+	maxPdfImages: number;
+	maxImageBytes: number;
+	maxOfficeBytes: number;
 };
 
 export const FALLBACK_LIMITS: IngestLimits = {
@@ -41,6 +53,9 @@ export const FALLBACK_LIMITS: IngestLimits = {
 	maxAudioSeconds: 1800,
 	maxPdfBytes: 20 * 1024 * 1024,
 	maxPdfPages: 60,
+	maxPdfImages: 8,
+	maxImageBytes: 10 * 1024 * 1024,
+	maxOfficeBytes: 20 * 1024 * 1024,
 };
 
 /** A server answer that could not be used, carrying the sentence to show the learner. */
@@ -104,6 +119,54 @@ export async function uploadPdf(file: File): Promise<{ text: string; note: Inges
 			pages,
 			scannedPages: typeof body.scannedPages === "number" ? body.scannedPages : undefined,
 			emptyPages: typeof body.emptyPages === "number" ? body.emptyPages : undefined,
+			skippedPages: typeof body.skippedVision === "number" ? body.skippedVision : undefined,
+			imagesRead: typeof body.imagesRead === "number" ? body.imagesRead : undefined,
+			imagesSkipped: typeof body.imagesSkipped === "number" ? body.imagesSkipped : undefined,
+		},
+	};
+}
+
+/**
+ * Uploads one picture (a whiteboard photo, a screenshot of a slide) and returns the text the vision
+ * model read. One image is one model call, so the file's size is refused before the call.
+ */
+export async function uploadImage(file: File): Promise<{ text: string; note: IngestNote }> {
+	const form = new FormData();
+	form.set("file", file);
+	const res = await fetch(apiUrl("/ingest/image"), { method: "POST", body: form });
+	if (!res.ok) throw await readError(res);
+	const body: unknown = await res.json().catch(() => null);
+	if (!isRecord(body) || typeof body.text !== "string") throw new IngestError("the image reply was malformed", res.status);
+	return {
+		text: body.text,
+		note: {
+			source: "image",
+			detail: file.name,
+			model: typeof body.provider === "string" ? body.provider : undefined,
+		},
+	};
+}
+
+/**
+ * Uploads a Word or PowerPoint file. The server reads the package's own XML, so this costs no model
+ * call; a deck that only holds pictures comes back as a 422 telling the learner to export a PDF.
+ */
+export async function uploadOffice(file: File): Promise<{ text: string; note: IngestNote }> {
+	const lower = file.name.toLowerCase();
+	const format = lower.endsWith(".pptx") ? "pptx" : "docx";
+	const form = new FormData();
+	form.set("file", file);
+	const res = await fetch(apiUrl("/ingest/office"), { method: "POST", body: form });
+	if (!res.ok) throw await readError(res);
+	const body: unknown = await res.json().catch(() => null);
+	if (!isRecord(body) || typeof body.text !== "string") throw new IngestError("the Office reply was malformed", res.status);
+	return {
+		text: body.text,
+		note: {
+			source: format,
+			detail: file.name,
+			slides: typeof body.pageCount === "number" ? body.pageCount : undefined,
+			pictures: typeof body.pictures === "number" ? body.pictures : undefined,
 		},
 	};
 }
@@ -133,26 +196,40 @@ export async function uploadAudio(blob: Blob, filename: string, language: string
 	};
 }
 
-/** Reads `limits` and `providers` from the health route so the UI can refuse early. */
+/**
+ * Reads what this deployment accepts, so the UI refuses early with the server's own numbers.
+ *
+ * `/api/ingest/limits` is the source of truth for the upload caps (it echoes `ingest-limits.ts`),
+ * and `/api/health` carries the transcript cap. Both are cheap GETs and either may fail without
+ * blocking the screen: the server still validates, and the fallbacks match the defaults.
+ */
 export async function fetchIngestLimits(): Promise<{ limits: IngestLimits; transcriptCap: number }> {
-	try {
-		const res = await fetch(apiUrl("/health"));
-		const body: unknown = await res.json();
-		if (!isRecord(body) || !isRecord(body.limits)) return { limits: FALLBACK_LIMITS, transcriptCap: 60_000 };
-		const l = body.limits;
-		const number = (value: unknown, fallback: number) => (typeof value === "number" && value > 0 ? value : fallback);
-		return {
-			limits: {
-				maxAudioBytes: number(l.maxAudioBytes, FALLBACK_LIMITS.maxAudioBytes),
-				maxAudioSeconds: number(l.maxAudioSeconds, FALLBACK_LIMITS.maxAudioSeconds),
-				maxPdfBytes: number(l.maxPdfBytes, FALLBACK_LIMITS.maxPdfBytes),
-				maxPdfPages: number(l.maxPdfPages, FALLBACK_LIMITS.maxPdfPages),
-			},
-			transcriptCap: number(l.maxTranscriptChars, 60_000),
-		};
-	} catch {
-		return { limits: FALLBACK_LIMITS, transcriptCap: 60_000 };
-	}
+	const number = (value: unknown, fallback: number) => (typeof value === "number" && value > 0 ? value : fallback);
+	const [limitsBody, healthBody] = await Promise.all([
+		fetch(apiUrl("/ingest/limits"))
+			.then((res) => (res.ok ? res.json() : null))
+			.catch(() => null),
+		fetch(apiUrl("/health"))
+			.then((res) => (res.ok ? res.json() : null))
+			.catch(() => null),
+	]);
+	const audio = isRecord(limitsBody) && isRecord(limitsBody.audio) ? limitsBody.audio : {};
+	const pdf = isRecord(limitsBody) && isRecord(limitsBody.pdf) ? limitsBody.pdf : {};
+	const image = isRecord(limitsBody) && isRecord(limitsBody.image) ? limitsBody.image : {};
+	const office = isRecord(limitsBody) && isRecord(limitsBody.office) ? limitsBody.office : {};
+	const health = isRecord(healthBody) && isRecord(healthBody.limits) ? healthBody.limits : {};
+	return {
+		limits: {
+			maxAudioBytes: number(audio.maxBytes, FALLBACK_LIMITS.maxAudioBytes),
+			maxAudioSeconds: number(audio.maxSeconds, FALLBACK_LIMITS.maxAudioSeconds),
+			maxPdfBytes: number(pdf.maxBytes, FALLBACK_LIMITS.maxPdfBytes),
+			maxPdfPages: number(pdf.maxPages, FALLBACK_LIMITS.maxPdfPages),
+			maxPdfImages: FALLBACK_LIMITS.maxPdfImages,
+			maxImageBytes: number(image.maxBytes, FALLBACK_LIMITS.maxImageBytes),
+			maxOfficeBytes: number(office.maxBytes, FALLBACK_LIMITS.maxOfficeBytes),
+		},
+		transcriptCap: number(health.maxTranscriptChars, 60_000),
+	};
 }
 
 /**
@@ -235,8 +312,8 @@ export async function startRecording(): Promise<Recorder> {
  * lets a PDF read by the model stay labelled as such.
  * -------------------------------------------------------------------------------------------*/
 
-/** What the server accepts as a source kind. */
-export type MaterialKind = "audio" | "pdf" | "text";
+/** What the server accepts as a source kind (`apps/api/src/lib/sources.ts`). */
+export type MaterialKind = "audio" | "pdf" | "text" | "image" | "docx" | "pptx";
 
 /** One attachment in the request builder. */
 export type MaterialEntry = {
