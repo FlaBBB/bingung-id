@@ -17,6 +17,7 @@
  * is the same vendor, so one Mistral key drives chat, vision and transcription.
  */
 
+import type { LlmConfig } from "@/lib/llm.ts";
 import { mistralTranscribe } from "@/providers/adapters/mistral-transcribe.ts";
 import { openAiChat, visionReader } from "@/providers/adapters/openai-compatible.ts";
 import {
@@ -28,6 +29,7 @@ import {
 	type ReasoningEffort,
 	type TranscribeProvider,
 } from "@/providers/contract.ts";
+import { mistralBillingFields } from "@/providers/mistral-billing.ts";
 
 /** One adapter id, its capabilities, and the defaults it needs. */
 export type AdapterDefinition = {
@@ -155,6 +157,9 @@ export function chatBinding(env: NodeJS.ProcessEnv = process.env): ChatBinding |
 		baseUrl: creds.baseUrl,
 		apiKey: creds.apiKey,
 		model: env[ENV_NAMES.chat.model]?.trim() || adapter.models.chat!,
+		// Vendor policy belongs here, at the composition root: the adapter and the drafting client
+		// only merge whatever this resolved.
+		bodyExtras: mistralBillingFields(creds.baseUrl, env),
 	};
 	return { provider: adapter.id, config, chat: openAiChat(adapter.id) };
 }
@@ -186,6 +191,7 @@ export function documentBinding(env: NodeJS.ProcessEnv = process.env): DocumentB
 		baseUrl: chat.config.baseUrl,
 		apiKey: chat.config.apiKey,
 		model: env[ENV_NAMES.document.model]?.trim() || adapter.models.document!,
+		bodyExtras: chat.config.bodyExtras,
 	};
 	return { provider: adapter.id, config, document: visionReader(adapter.id, { effort: effortFromEnv(env, "DOC_EFFORT", "low") }) };
 }
@@ -203,5 +209,39 @@ export function providerStatus(env: NodeJS.ProcessEnv = process.env) {
 		chat: describe(chatBinding(env)),
 		transcribe: describe(transcribeBinding(env)),
 		document: describe(documentBinding(env)),
+	};
+}
+
+/**
+ * The composition root for the extraction pipeline's chat client.
+ *
+ * It used to live in `lib/llm.ts`, which left the drafting client reading credentials and later
+ * knowing about a specific vendor's billing field. Resolving it here keeps the vendor knowledge in
+ * one layer: the client receives credentials and generic `bodyExtras`, nothing Mistral-specific.
+ *
+ * Defaults are unchanged (InferHub) so existing deployments behave the same; the registry's own
+ * adapter defaults (Mistral) apply to the capabilities resolved through `chatBinding`.
+ */
+export function draftingConfigFromEnv(env: NodeJS.ProcessEnv = process.env): LlmConfig | null {
+	const names = ENV_NAMES.chat;
+	// `MISTRAL_API_KEY` is the conventional alias every other capability already accepts. Drafting
+	// read only LLM_API_KEY once, so one Mistral key configured transcription and left the build
+	// answering 503 — the same deployment, two answers.
+	const apiKey = env[names.key]?.trim() || env[CHAT_KEY_ALIAS]?.trim();
+	if (!apiKey) return null;
+
+	const baseUrl = env[names.base]?.trim() || "https://api.inferhub.dev/v1";
+	const effort = env.LLM_REASONING_EFFORT?.trim().toLowerCase();
+	const jsonEffort = (env.LLM_JSON_EFFORT ?? "low").trim().toLowerCase();
+
+	return {
+		baseUrl,
+		apiKey,
+		// Reasoning models spend the completion budget on thinking, so chatJson reserves an
+		// allowance per effort; the effort itself comes from the env.
+		model: env[names.model]?.trim() || "cb/deepseek-v4.1-flash",
+		reasoningEffort: effort && isEffort(effort) ? effort : undefined,
+		jsonEffort: isEffort(jsonEffort) ? jsonEffort : "low",
+		bodyExtras: mistralBillingFields(baseUrl, env),
 	};
 }

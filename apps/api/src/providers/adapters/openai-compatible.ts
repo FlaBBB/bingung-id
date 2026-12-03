@@ -136,6 +136,29 @@ function effortLadder(requested: ReasoningEffort | undefined, config: ProviderCr
 }
 
 /**
+ * The body for one chat-completions attempt.
+ *
+ * Exported so the request shape can be asserted without a network call. The generic adapter stays
+ * vendor-neutral: anything a specific vendor requires in the body is already on
+ * `config.bodyExtras`, decided by the registry.
+ */
+export function chatBody(
+	request: ChatRequest,
+	config: ProviderCredentials,
+	effort: ReasoningEffort | undefined,
+): Record<string, unknown> {
+	const body: Record<string, unknown> = {
+		model: config.model,
+		messages: request.messages.map(toWireMessage),
+		max_tokens: request.maxTokens + (effort ? REASONING_BUDGET : 0),
+		temperature: request.temperature ?? 0.2,
+		...config.bodyExtras,
+	};
+	if (effort) body.reasoning_effort = effort;
+	return body;
+}
+
+/**
  * One chat completion, with the reasoning-effort ladder.
  *
  * Reasoning tokens come out of the completion budget. At `max`, a model can spend the whole budget
@@ -151,13 +174,7 @@ export async function chatComplete(request: ChatRequest, config: ProviderCredent
 
 	for (const effort of attempts) {
 		label = `${request.label ?? "chat"}${effort ? `@${effort}` : ""}`;
-		const body: Record<string, unknown> = {
-			model: config.model,
-			messages: request.messages.map(toWireMessage),
-			max_tokens: request.maxTokens + (effort ? REASONING_BUDGET : 0),
-			temperature: request.temperature ?? 0.2,
-		};
-		if (effort) body.reasoning_effort = effort;
+		const body = chatBody(request, config, effort);
 
 		const prompt = request.messages
 			.flatMap((message) =>

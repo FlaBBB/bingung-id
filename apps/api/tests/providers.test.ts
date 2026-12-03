@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { httpStatusFor, type ProviderError, ProviderError as ProviderFailure } from "@/providers/contract.ts";
-import { chatBinding, documentBinding, providerStatus, transcribeBinding } from "@/providers/registry.ts";
-import { nearestEffort, supportedEfforts } from "@/providers/adapters/openai-compatible.ts";
+import { httpStatusFor, type ProviderError, ProviderError as ProviderFailure, retryableStatus } from "@/providers/contract.ts";
+import { chatBinding, documentBinding, draftingConfigFromEnv, providerStatus, transcribeBinding } from "@/providers/registry.ts";
+import { chatBody, nearestEffort, supportedEfforts } from "@/providers/adapters/openai-compatible.ts";
+import { mistralBillingFields } from "@/providers/mistral-billing.ts";
 
 const fail = (e: unknown): ProviderError => e as ProviderError;
 
@@ -112,5 +113,106 @@ describe("reasoning effort is negotiated with the provider", () => {
 		expect(nearestEffort("low", ["high", "none"])).toBe("none");
 		expect(nearestEffort("max", ["low", "high"])).toBe("high");
 		expect(nearestEffort("none", ["medium", "high"])).toBe("medium");
+	});
+});
+
+describe("Mistral bills by the request body, not by the key", () => {
+	test("a chat call to api.mistral.ai carries the Vibe allowance field", () => {
+		expect(mistralBillingFields("https://api.mistral.ai/v1", {})).toEqual({
+			metadata: { call_source: "vibe_code" },
+		});
+	});
+
+	test("another OpenAI-compatible gateway is left alone", () => {
+		expect(mistralBillingFields("https://api.inferhub.dev/v1", {})).toEqual({});
+		expect(mistralBillingFields("https://api.deepseek.com/v1", {})).toEqual({});
+	});
+
+	test("an explicit opt-out keeps pay-as-you-go API-budget billing", () => {
+		expect(mistralBillingFields("https://api.mistral.ai/v1", { MISTRAL_VIBE_BILLING: "off" })).toEqual({});
+		expect(mistralBillingFields("https://api.mistral.ai/v1", { MISTRAL_VIBE_BILLING: " OFF " })).toEqual({});
+	});
+
+	test("an unparseable or plain-HTTP base URL is not treated as Mistral", () => {
+		expect(mistralBillingFields("not a url", {})).toEqual({});
+		expect(mistralBillingFields("http://api.mistral.ai/v1", {})).toEqual({});
+	});
+
+	test("the registry resolves the field, and the generic body builder only merges it", () => {
+		const binding = chatBinding({ ...MISTRAL_ENV });
+		if (binding instanceof ProviderFailure) throw binding;
+		expect(binding.config.bodyExtras).toEqual({ metadata: { call_source: "vibe_code" } });
+
+		const gateway = chatBinding({ ...MISTRAL_ENV, LLM_BASE_URL: "https://api.inferhub.dev/v1" });
+		if (gateway instanceof ProviderFailure) throw gateway;
+		expect(gateway.config.bodyExtras).toEqual({});
+
+		const body = chatBody(
+			{ messages: [{ role: "user", content: "hi" }], maxTokens: 10 },
+			binding.config,
+			undefined,
+		);
+		expect(body.metadata).toEqual({ call_source: "vibe_code" });
+		expect(body.reasoning_effort).toBeUndefined();
+		expect(body.max_tokens).toBe(10);
+
+		const bare = chatBody(
+			{ messages: [{ role: "user", content: "hi" }], maxTokens: 10 },
+			{ ...binding.config, baseUrl: "https://api.inferhub.dev/v1", bodyExtras: {} },
+			"low",
+		);
+		expect(bare.metadata).toBeUndefined();
+		expect(bare.reasoning_effort).toBe("low");
+	});
+
+	test("document reading inherits the chat binding's body extras", () => {
+		const binding = documentBinding({ ...MISTRAL_ENV });
+		if (binding instanceof ProviderFailure) throw binding;
+		expect(binding.config.bodyExtras).toEqual({ metadata: { call_source: "vibe_code" } });
+	});
+});
+
+describe("the registry is the composition root for the drafting client", () => {
+	test("a Mistral deployment gets credentials, defaults and body extras in one place", () => {
+		const cfg = draftingConfigFromEnv({ ...MISTRAL_ENV });
+		if (!cfg) throw new Error("config was null");
+		expect(cfg.model).toBe("deepseek-v4-1-flash-1017");
+		expect(cfg.baseUrl).toBe("https://api.mistral.ai/v1");
+		expect(cfg.jsonEffort).toBe("low");
+		expect(cfg.bodyExtras).toEqual({ metadata: { call_source: "vibe_code" } });
+	});
+
+	test("MISTRAL_API_KEY is accepted as the drafting key alias", () => {
+		const cfg = draftingConfigFromEnv({
+			MISTRAL_API_KEY: "alias-key",
+			LLM_BASE_URL: "https://api.mistral.ai/v1",
+		});
+		if (!cfg) throw new Error("config was null");
+		expect(cfg.apiKey).toBe("alias-key");
+	});
+
+	test("a gateway gets no vendor field, and no key is not configured", () => {
+		const cfg = draftingConfigFromEnv({ ...MISTRAL_ENV, LLM_BASE_URL: "https://api.inferhub.dev/v1" });
+		if (!cfg) throw new Error("config was null");
+		expect(cfg.bodyExtras).toEqual({});
+
+		expect(draftingConfigFromEnv({})).toBeNull();
+	});
+});
+
+describe("retry policy", () => {
+	test("capacity and upstream faults are retried", () => {
+		expect(retryableStatus(429)).toBe(true);
+		expect(retryableStatus(500)).toBe(true);
+		expect(retryableStatus(502)).toBe(true);
+		expect(retryableStatus(503)).toBe(true);
+	});
+
+	test("auth, billing and request errors are final", () => {
+		expect(retryableStatus(400)).toBe(false);
+		expect(retryableStatus(401)).toBe(false);
+		expect(retryableStatus(402)).toBe(false);
+		expect(retryableStatus(403)).toBe(false);
+		expect(retryableStatus(404)).toBe(false);
 	});
 });

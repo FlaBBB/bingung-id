@@ -2,10 +2,11 @@
  * Outbound HTTP for provider adapters: one place that classifies failures.
  *
  * A vendor answer becomes a `ProviderError` with a kind the route layer can act on. Retries are
- * limited to capacity errors (429/503), honour Retry-After, and never exceed the caller's signal.
+ * limited to capacity errors (429) and upstream faults (5xx), honour Retry-After, and never exceed
+ * the caller's signal. A 4xx is final: the request or the credential is wrong.
  */
 
-import { ProviderError, type Capability, type ProviderErrorKind } from "@/providers/contract.ts";
+import { ProviderError, retryableStatus, type Capability, type ProviderErrorKind } from "@/providers/contract.ts";
 
 export const CAPACITY_BACKOFF_MS = [3_000, 8_000, 15_000];
 
@@ -96,7 +97,7 @@ export async function postJson(options: PostOptions): Promise<unknown> {
 			});
 		}
 
-		const busy = res.status === 429 || res.status === 503;
+		const busy = retryableStatus(res.status);
 		if (busy && attempt < CAPACITY_BACKOFF_MS.length) {
 			await res.body?.cancel();
 			const retryAfter = Number(res.headers.get("retry-after")) * 1000;

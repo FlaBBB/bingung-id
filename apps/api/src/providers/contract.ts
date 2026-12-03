@@ -111,6 +111,14 @@ export type ProviderCredentials = {
 	baseUrl: string;
 	apiKey: string;
 	model: string;
+	/**
+	 * Vendor-required top-level body fields, resolved by the registry's composition root.
+	 *
+	 * Kept generic on purpose: an adapter for "any OpenAI-compatible vendor" must not know which
+	 * vendor it is talking to. The registry decides (for example, Mistral's billing metadata) and
+	 * the adapter only merges the fields into the request body.
+	 */
+	bodyExtras?: Record<string, unknown>;
 };
 
 /**
@@ -177,6 +185,14 @@ export const isProviderError = (value: unknown): value is ProviderError => value
 export function isTimeoutLike(error: unknown): boolean {
 	if (!(error instanceof Error)) return false;
 	return error.name === "TimeoutError" || error.name === "AbortError" || error.name === "AbortSignalTimeoutError";
+}
+
+/**
+ * A status worth retrying: capacity (429) and upstream faults (5xx). A 4xx says the request or
+ * the credential is wrong, and sending it again only spends the deadline.
+ */
+export function retryableStatus(status: number): boolean {
+	return status === 429 || status >= 500;
 }
 
 /** The status this failure maps to on our own API. Everything unexpected is a 502. */

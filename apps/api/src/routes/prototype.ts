@@ -18,9 +18,9 @@ import { getRun, listRuns, runDetail, runSummary, saveRun } from "@/lib/prototyp
 import { createTracer, type TraceEvent } from "@/lib/trace.ts";
 import { type GroundingMaterial, type Kit, buildKit, draftToMap, normaliseForGrounding } from "@/lib/kit.ts";
 import { MIN_TRANSCRIPT } from "@/lib/limits.ts";
-import { type LlmConfig, extractItems, llmConfigFromEnv, llmDrafter } from "@/lib/llm.ts";
+import { type LlmConfig, extractItems, llmDrafter } from "@/lib/llm.ts";
 import { PROMPT_VERSION, TOPIC_PROMPT_VERSION } from "@/lib/prompt.ts";
-import { chatBinding } from "@/providers/registry.ts";
+import { chatBinding, draftingConfigFromEnv } from "@/providers/registry.ts";
 import { ProviderError } from "@/providers/contract.ts";
 import { consumeLlmQuota, quotaMessage } from "@/lib/quota.ts";
 import {
@@ -374,7 +374,7 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 				set.status = material.status;
 				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
 			}
-			const cfg = llmConfigFromEnv();
+			const cfg = draftingConfigFromEnv();
 			if (!cfg) {
 				set.status = 503;
 				return { error: AI_UNAVAILABLE };
@@ -476,7 +476,7 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 				set.status = material.status;
 				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
 			}
-			const cfg = llmConfigFromEnv();
+			const cfg = draftingConfigFromEnv();
 			if (!cfg) {
 				set.status = 503;
 				return { error: AI_UNAVAILABLE };
@@ -560,7 +560,7 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 				set.status = material.status;
 				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
 			}
-			const cfg = llmConfigFromEnv();
+			const cfg = draftingConfigFromEnv();
 			if (!cfg) {
 				set.status = 503;
 				return { error: AI_UNAVAILABLE };
@@ -649,7 +649,7 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 			}
 			const text = joinedText(material.working.sources);
 
-			const cfg = llmConfigFromEnv();
+			const cfg = draftingConfigFromEnv();
 			if (!cfg) {
 				set.status = 503;
 				return { error: AI_UNAVAILABLE };
