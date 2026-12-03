@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs before `git commit` records anything; see check-identity.
+set -u
+exec "$(dirname "$0")/check-identity"

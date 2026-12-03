@@ -129,6 +129,7 @@ file on a Docker volume. Postgres arrives with L2 (`docs/data-model.md`).
 
 ```bash
 bun install
+bun run hooks        # once per clone: refuse a commit with a placeholder identity (see WORKFLOW.md §2)
 cp .env.example .env.local   # fill LLM_API_KEY to draft live; without it a build answers with a sentence
 bun run dev          # Elysia on :3000 (watch) + Vite on :5173, which proxies /api to Elysia
 bun run lint && bun run typecheck && bun run test && bun run build   # what CI runs (+ tests)

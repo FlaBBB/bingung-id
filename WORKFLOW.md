@@ -41,6 +41,11 @@ Rules:
   whole team should ignore it.
 - `git status` must be the first thing your agent runs and the thing you read before believing
   anything else it says.
+- **Run `bun run hooks` once per clone.** It points `core.hooksPath` at the tracked `.githooks/`,
+  which refuses a commit whose author or committer email is a placeholder (`@localhost`, `@*.local`,
+  `@example.com`). `git clone` does not copy that setting, so it is one command per checkout. The bug
+  it catches is real: this repository committed as `flab@localhost` for a week, and 89 commits — 45
+  already on `main` — cannot be linked to a GitHub account now without rewriting a shared branch.
 
 ---
 

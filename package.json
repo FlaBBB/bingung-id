@@ -11,6 +11,7 @@
     "dev": "bun run --filter '@bingung/*' dev",
     "build": "bun run --filter @bingung/web build && bun run --filter @bingung/api build",
     "start": "bun apps/api/dist/server.js",
+    "hooks": "git config core.hooksPath .githooks",
     "lint": "eslint .",
     "typecheck": "bun run --filter '@bingung/*' typecheck",
     "test": "bun run --filter '@bingung/*' test",

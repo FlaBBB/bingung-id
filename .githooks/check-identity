@@ -1,0 +1,47 @@
+#!/bin/sh
+# Refuse a commit whose identity cannot be linked to a GitHub account.
+#
+# Why this exists: this repository was committed to as
+# "Fikri Muhammad Abdillah <flab@localhost>" from 2026-11-26 to 2026-12-03, because
+# this checkout had a local `user.email`. A localhost address can never be verified
+# on GitHub, so 89 commits (45 of them already on `main`) stayed unattributed, and
+# fixing them now means rewriting a branch two people share.
+#
+# A placeholder domain is the shape of that mistake, and it is cheaper to catch it
+# before the commit exists than to rewrite history after it. This cannot catch a
+# real-looking address that is simply not verified on the account: GitHub links a
+# commit by finding the author email among the account's verified addresses, and
+# only a person can check that list.
+set -u
+
+refuse() {
+	cat >&2 <<EOF
+commit refused: "$1"
+uses a placeholder email that GitHub cannot link to an account, so the commit
+would never appear on a profile or in the contributor graph.
+
+Set the address verified in GitHub -> Settings -> Emails:
+  git config user.name  "Your Name"
+  git config user.email "you@your-domain"
+  git config --global user.email "you@your-domain"   # every new clone
+
+The check is .githooks/check-identity; --no-verify skips it, so do not use it
+to get past this message.
+EOF
+	exit 1
+}
+
+identity_email() {
+	printf '%s\n' "$1" | sed -n 's/.*<\([^>]*\)>.*/\1/p'
+}
+
+# Author and committer both end up in the history; either one can be wrong.
+for kind in GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT; do
+	ident=$(git var "$kind" 2>/dev/null) || refuse "(no identity: $kind is unset)"
+	email=$(identity_email "$ident")
+	case "$email" in
+		"" | *@localhost | *@*.local | *@*.localdomain | *@*.invalid | *@*.test | *@example.com | *@example.org | *@example.net)
+			refuse "$ident"
+			;;
+	esac
+done
