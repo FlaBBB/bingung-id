@@ -1,10 +1,11 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { draftWithRepair } from "../apps/api/src/lib/draft.ts";
-import { llmConfigFromEnv, llmDrafter, type LlmConfig } from "../apps/api/src/lib/llm.ts";
+import { llmDrafter, type LlmConfig } from "../apps/api/src/lib/llm.ts";
 import { PROMPT_VERSION } from "../apps/api/src/lib/prompt.ts";
 import { checkQuality, LIMITS, type QualityReport } from "../apps/api/src/lib/quality.ts";
 import type { DraftMap } from "../apps/api/src/lib/types.ts";
+import { draftingConfigFromEnv } from "../apps/api/src/providers/registry.ts";
 
 /**
  * Live map-quality eval: drafts a concept map for every lecture in test-transcripts/
@@ -354,7 +355,7 @@ async function pool<T>(tasks: (() => Promise<T>)[], limit: number): Promise<T[]>
 	return results;
 }
 
-const cfg = llmConfigFromEnv();
+const cfg = draftingConfigFromEnv();
 if (!cfg) {
 	console.error("LLM_API_KEY is not set (see .env.example).");
 	process.exit(1);

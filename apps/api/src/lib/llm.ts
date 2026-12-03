@@ -13,9 +13,14 @@ import { type ResearchBudget, researchEnabled, researchTerms } from "@/lib/resea
 import { type Tracer, tracePrompt, traceReply } from "@/lib/trace.ts";
 import { fetchEvidence, fetchPage, formatEvidence, searchChain } from "@/lib/web.ts";
 import type { DraftConcept, DraftItems, DraftProposition, TestItem } from "@/lib/types.ts";
+import { retryableStatus } from "@/providers/contract.ts";
 
 /**
- * OpenAI-compatible Chat Completions client (Mistral by default).
+ * OpenAI-compatible Chat Completions client for the drafting pipeline.
+ *
+ * It speaks only the generic wire format: credentials, the model, the reasoning-effort knobs and
+ * any vendor-required body fields are resolved by `providers/registry.ts` and handed in as
+ * `LlmConfig`. Nothing here knows which vendor is on the other end.
  *
  * Mistral normalisation handled here:
  *  - `message.content` may be a string, a parts array, or null
@@ -30,6 +35,14 @@ export type LlmConfig = {
 	reasoningEffort?: "none" | "low" | "medium" | "high" | "xhigh" | "max";
 	/** Effort for JSON drafting calls; max effort can spend the whole budget thinking. */
 	jsonEffort?: "none" | "low" | "medium" | "high" | "xhigh" | "max";
+	/**
+	 * Vendor-required top-level body fields, resolved by the registry.
+	 *
+	 * This client speaks plain OpenAI-compatible Chat Completions and stays vendor-neutral; the
+	 * composition root decides what a specific endpoint needs (for example, Mistral's billing
+	 * metadata). Absent for a gateway that needs nothing extra.
+	 */
+	bodyExtras?: Record<string, unknown>;
 };
 
 /**
@@ -229,7 +242,7 @@ function finishReason(value: unknown): string | null {
 	return typeof first.finish_reason === "string" ? first.finish_reason : null;
 }
 
-/** Waits before each retry when every upstream is busy (InferHub 429/503 "retry shortly"). */
+/** Waits before each retry when every upstream is busy or the edge is failing (429/5xx). */
 const CAPACITY_BACKOFF_MS = [3_000, 8_000, 15_000];
 
 /** Sleeps `ms`, rejecting early with the signal's reason if it aborts. */
@@ -248,7 +261,7 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /**
- * POST one chat completion, retrying only capacity errors (429 and 503) a bounded number of
+ * POST one chat completion, retrying only retryable statuses (429 and 5xx) a bounded number of
  * times and honouring Retry-After. Auth and request errors come back as-is, and the caller's
  * signal still caps the total time.
  */
@@ -264,7 +277,7 @@ async function postWithCapacityRetry(
 			body: JSON.stringify(body),
 			signal,
 		});
-		const busy = res.status === 429 || res.status === 503;
+		const busy = retryableStatus(res.status);
 		if (!busy || attempt >= CAPACITY_BACKOFF_MS.length) return res;
 		await res.body?.cancel();
 		const retryAfter = Number(res.headers.get("retry-after")) * 1000;
@@ -357,6 +370,8 @@ async function chatJson(
 			messages: [{ role: "user", content: prompt }],
 			max_tokens: (opts.maxTokens ?? 2000) + reasoningBudget,
 			temperature: opts.temperature ?? 0.2,
+			// Wire fields the registry resolved for this deployment (e.g. billing metadata).
+			...cfg.bodyExtras,
 		};
 		if (effort) body.reasoning_effort = effort;
 
@@ -662,33 +677,5 @@ export async function extractItems(
 		model: cfg.model,
 		promptVersion: ITEMS_PROMPT_VERSION,
 		durationMs: Date.now() - started,
-	};
-}
-
-/**
- * Read LLM config from env. Returns null when not configured.
- * Default provider is InferHub (OpenAI-compatible, many upstreams); the `cb/` route of
- * DeepSeek V4.1 Flash is the one the team standardised on.
- */
-export function llmConfigFromEnv(): LlmConfig | null {
-	// `MISTRAL_API_KEY` is the conventional alias `providers/registry.ts` already accepts for every
-	// capability. Drafting read only LLM_API_KEY, so one Mistral key configured the transcription
-	// route and left the build answering 503 — the same deployment, two answers.
-	const apiKey = process.env.LLM_API_KEY || process.env.MISTRAL_API_KEY;
-	if (!apiKey) return null;
-
-	const effort = process.env.LLM_REASONING_EFFORT?.trim().toLowerCase();
-	const jsonEffort = (process.env.LLM_JSON_EFFORT ?? "low").trim().toLowerCase();
-	const isEffort = (value: string): value is NonNullable<LlmConfig["reasoningEffort"]> =>
-		["none", "low", "medium", "high", "xhigh", "max"].includes(value);
-
-	return {
-		baseUrl: process.env.LLM_BASE_URL || "https://api.inferhub.dev/v1",
-		apiKey,
-		// Reasoning models spend the completion budget on thinking, so chatJson
-		// reserves a reasoning allowance; effort itself comes from the env.
-		model: process.env.LLM_MODEL || "cb/deepseek-v4.1-flash",
-		reasoningEffort: effort && isEffort(effort) ? effort : undefined,
-		jsonEffort: isEffort(jsonEffort) ? jsonEffort : "low",
 	};
 }
