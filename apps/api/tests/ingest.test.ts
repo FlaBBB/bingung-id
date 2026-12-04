@@ -388,8 +388,47 @@ describe("a picture pdf.js actually handed over", () => {
 		expect(picture?.png.byteLength).toBeGreaterThan(0);
 	});
 
+	test("an RGB picture is drawn as pixels, not decoded as if it were a file", async () => {
+		// pdf.js hands RGB pictures over as `kind: 2` with three bytes per pixel. Treating those bytes
+		// as an encoded JPEG produced a blank white PNG, and the vision model then answered "no text"
+		// for every diagram in the deck.
+		const { createCanvas, loadImage } = await import("@napi-rs/canvas");
+		const width = 2;
+		const height = 2;
+		const data = new Uint8Array([255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0]);
+		const page = { objs: { get: (_ref: string, callback: (data: unknown) => void) => callback({ width, height, kind: 2, data }) } };
+		const picture = await __test.renderXObject(page as never, "img_p0_1");
+		expect(picture).toMatchObject({ width, height });
+		const decoded = await loadImage(Buffer.from(picture!.png));
+		const canvas = createCanvas(decoded.width, decoded.height);
+		canvas.getContext("2d").drawImage(decoded, 0, 0);
+		expect([...canvas.getContext("2d").getImageData(0, 0, 1, 1).data]).toEqual([255, 0, 0, 255]);
+	});
+
 	test("an object with no pixels is refused rather than rendered as a blank", async () => {
 		const page = { objs: { get: (_ref: string, callback: (data: unknown) => void) => callback({ width: 40, height: 30, kind: 9 }) } };
 		expect(await __test.renderXObject(page as never, "img_p0_1")).toBeNull();
+	});
+});
+
+describe("a background is not a diagram", () => {
+	test("a solid fill is recognised, a detailed picture is not", async () => {
+		const { createCanvas } = await import("@napi-rs/canvas");
+		const solid = createCanvas(200, 200);
+		const ctx = solid.getContext("2d");
+		ctx.fillStyle = "#a0a0a0";
+		ctx.fillRect(0, 0, 200, 200);
+		expect(__test.isPictureFill({ png: new Uint8Array(solid.toBuffer("image/png")), width: 200, height: 200 })).toBe(true);
+
+		const busy = createCanvas(200, 200);
+		const bctx = busy.getContext("2d");
+		bctx.fillStyle = "#fff";
+		bctx.fillRect(0, 0, 200, 200);
+		for (let y = 0; y < 200; y += 4) {
+			bctx.fillStyle = y % 8 === 0 ? "#111" : "#c33";
+			bctx.fillRect(0, y, 200, 2);
+			bctx.fillText("id_pelanggan nama email", 4, y + 2);
+		}
+		expect(__test.isPictureFill({ png: new Uint8Array(busy.toBuffer("image/png")), width: 200, height: 200 })).toBe(false);
 	});
 });
