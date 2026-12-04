@@ -67,6 +67,19 @@ export type PdfOutcome = {
 /** Below this either side, an embedded picture is a logo, an icon or a rule, not something to read. */
 const DEFAULT_MIN_IMAGE_PX = 96;
 
+/**
+ * PNG bytes per pixel below which a picture is a fill, not content.
+ *
+ * A slide's background box is a solid colour: it compresses to about 0.01 bytes per pixel, while a
+ * table screenshot lands at 0.18 and a diagram at 0.6. Size alone misleads — on the measured SQL
+ * deck the largest pictures were grey rectangles, and the vision model answered "no text" for them
+ * after spending a call. Measured across that deck's 35 candidates: fills 0.01, content ≥ 0.14.
+ */
+const MIN_PICTURE_DENSITY = 0.03;
+
+/** How long the picture stage may spend decoding before it reads what it already has. */
+const IMAGE_STAGE_MS = 60_000;
+
 /** A rendering cap: one page is sent at a time, at a resolution that keeps 9pt body text legible. */
 const LONGEST_EDGE_PX = 1600;
 
@@ -215,7 +228,13 @@ export async function readPdf(bytes: Uint8Array, options: PdfReadOptions): Promi
 		let skippedVision = 0;
 		const imageBudget = options.maxImageReads ?? 0;
 		const minImagePx = options.minImagePx ?? DEFAULT_MIN_IMAGE_PX;
-		let usedImages = 0;
+		/** Pictures a text page draws, kept per page so the read can choose across the whole window. */
+		const candidates = new Map<number, EmbeddedImage[]>();
+		/**
+		 * Pages with pictures stay open until phase two reads them: `cleanup()` drops the page's
+		 * objects, and a re-fetched page never resolves an image the way its first read did.
+		 */
+		const livePages = new Map<number, PdfPageProxy>();
 		let skippedImages = 0;
 
 		const pages = await mapPool(numbers, VISION_CONCURRENCY, async (number) => {
@@ -227,41 +246,19 @@ export async function readPdf(bytes: Uint8Array, options: PdfReadOptions): Promi
 					? { number, source: "text-layer", markdown: textLayer, imagePages: 0 }
 					: { number, source: "empty", markdown: "", imagePages: 0 };
 
-			// A page with text can still carry the diagram: read only its pictures, never the page.
+			// Phase one only lists a text page's pictures. Reading them here would spend the budget in
+			// page order, which on a real deck paid for a header on page 1 while the 654x542 diagram
+			// on page 15 went unread.
+			let keepPage = false;
 			if (result.source === "text-layer" && options.reader && imageBudget > 0) {
 				const list = await page.getOperatorList().catch(() => null);
-				const refs = list ? await embeddedImageRefs(list.fnArray, list.argsArray) : [];
-				// Resolve every picture on the page at once: the waits share one deadline instead of
-				// costing one each, and an object that never arrives is skipped rather than awaited.
-				const pictures = await Promise.all(refs.map((ref) => renderXObject(page, ref.ref, options.signal).catch(() => null)));
-				for (let index = 0; index < pictures.length; index += 1) {
-					if (usedImages >= imageBudget) {
-						// The rest are unread because of the budget, not because they were blank.
-						skippedImages += pictures.length - index;
-						break;
-					}
-					const picture = pictures[index];
-					if (!picture) {
-						skippedImages += 1;
-						continue;
-					}
-					// A logo or a bullet rule is decoration; reading it would only spend a call.
-					if (Math.max(picture.width, picture.height) < minImagePx) continue;
-					usedImages += 1;
-					try {
-						const markdown = (
-							await options.reader.readPage(
-								{ png: picture.png, width: picture.width, height: picture.height, number },
-								options.reader.config,
-								{ signal: options.signal, label: `image:${number}.${result.imagePages + 1}` },
-							)
-						).trim();
-						if (markdown === "") continue;
-						result.markdown += `\n\n[picture ${result.imagePages + 1} on page ${number}]\n${markdown}`;
-						result.imagePages += 1;
-					} catch {
-						// One unreadable picture does not lose the page's text; the count stays honest.
-					}
+				const pictures = list ? await embeddedImages(list.fnArray, list.argsArray) : [];
+				// A logo or a bullet rule is decoration; reading it would only spend a call.
+				const readable = pictures.filter((picture) => Math.max(picture.width, picture.height) >= minImagePx);
+				if (readable.length > 0) {
+					candidates.set(number, readable);
+					keepPage = true;
+					livePages.set(number, page);
 				}
 			}
 
@@ -280,10 +277,59 @@ export async function readPdf(bytes: Uint8Array, options: PdfReadOptions): Promi
 					skippedVision += 1;
 				}
 			}
-			page.cleanup();
+			if (!keepPage) page.cleanup();
 			options.onPage?.(result, numbers.length);
 			return result;
 		});
+
+		// Phase two: the largest pictures in the whole window, then page order for the labels. Size is
+		// not a perfect proxy for importance, but it is the only signal the file gives for free, and
+		// it beats "whichever page came first" on every deck measured. A picture pdf.js never resolves
+		// does not consume the budget: the next-largest takes its place, within a bounded number of
+		// attempts so a deck of dead objects cannot spend the request's deadline.
+		if (options.reader && imageBudget > 0 && candidates.size > 0) {
+			const ordered = [...candidates.entries()]
+				.flatMap(([number, pictures]) => pictures.map((picture) => ({ number, picture })))
+				.sort((a, b) => b.picture.width * b.picture.height - a.picture.width * a.picture.height);
+			const maxAttempts = imageBudget * 5;
+			const stageStarted = Date.now();
+			let read = 0;
+			let attempts = 0;
+			const byPage = new Map(pages.map((page) => [page.number, page]));
+			for (const { number, picture: candidate } of ordered) {
+				if (read >= imageBudget || attempts >= maxAttempts || Date.now() - stageStarted > IMAGE_STAGE_MS) break;
+				attempts += 1;
+				const pageResult = byPage.get(number);
+				const page = livePages.get(number);
+				if (!pageResult || !page) continue;
+				try {
+					const picture = await renderXObject(page, candidate.ref, options.signal);
+					if (!picture) continue;
+					// A solid background or a divider decodes to a few hundred bytes; asking the model
+					// about it spends a call to be told there is no text. Skip it and keep looking.
+					if (isPictureFill(picture)) continue;
+					const markdown = (
+						await options.reader.readPage(
+							{ png: picture.png, width: picture.width, height: picture.height, number },
+							options.reader.config,
+							{ signal: options.signal, label: `image:${number}.${pageResult.imagePages + 1}` },
+						)
+					).trim();
+					if (markdown === "") continue;
+					pageResult.markdown += `\n\n[picture ${pageResult.imagePages + 1} on page ${number}]\n${markdown}`;
+					pageResult.imagePages += 1;
+					read += 1;
+				} catch {
+					// One unreadable picture does not lose the page's text; the count stays honest.
+				}
+			}
+			// Everything the read did not reach — over the budget, past the attempt cap, or an object
+			// pdf.js never resolved — is reported rather than silently missing.
+			skippedImages = [...candidates.values()].reduce((sum, pictures) => sum + pictures.length, 0) - read;
+			// Pages with pictures the budget did not reach are still open; close them here.
+			for (const page of livePages.values()) page.cleanup();
+			livePages.clear();
+		}
 
 		return {
 			pages,
@@ -357,27 +403,44 @@ async function renderPage(page: PdfPageProxy, number: number): Promise<PageImage
 	}
 }
 
-/** The name an image XObject is painted under, plus where in the operator list it was painted. */
-type EmbeddedImage = { ref: string; index: number };
+/**
+ * True when a decoded picture is a fill rather than content.
+ *
+ * The proxy is PNG bytes per pixel: a solid background compresses to almost nothing, while a table
+ * screenshot or a diagram keeps its detail. See `MIN_PICTURE_DENSITY` for the measurements.
+ */
+export function isPictureFill(picture: { png: Uint8Array; width: number; height: number }): boolean {
+	if (picture.width <= 0 || picture.height <= 0) return true;
+	return picture.png.byteLength / (picture.width * picture.height) < MIN_PICTURE_DENSITY;
+}
+
+/** One picture a page draws: its name, its size from the operator list, and where it sits. */
+type EmbeddedImage = { ref: string; width: number; height: number; index: number };
 
 /**
- * The names of the images a page draws, in page order.
+ * The pictures a page draws, in page order, with the size pdf.js already reports.
  *
- * pdf.js deliberately has no public "list the images on this page": `paintImageXObject` names the
- * object and `page.objs` holds it, only once the operator list has been built. Mask and inline-image
- * operators are left out on purpose — a mask is a stencil, and an inline image is usually a tiny
- * rule or bullet drawn inside the text.
+ * `paintImageXObject` carries `[name, width, height]` — measured on a real deck, all of them do —
+ * so ranking pictures by size costs nothing and never decodes one. Mask and inline-image operators
+ * are left out on purpose: a mask is a stencil, and an inline image is usually a rule or a bullet
+ * drawn inside the text.
  */
-async function embeddedImageRefs(fnArray: number[], argsArray: unknown[][]): Promise<EmbeddedImage[]> {
+async function embeddedImages(fnArray: number[], argsArray: unknown[][]): Promise<EmbeddedImage[]> {
 	const { OPS } = await loadPdfJs();
 	const seen = new Set<string>();
 	const found: EmbeddedImage[] = [];
 	fnArray.forEach((fn, index) => {
 		if (fn !== OPS.paintImageXObject) return;
-		const ref = typeof argsArray[index]?.[0] === "string" ? (argsArray[index]![0] as string) : "";
+		const args = argsArray[index] ?? [];
+		const ref = typeof args[0] === "string" ? args[0] : "";
 		if (ref === "" || seen.has(ref)) return;
 		seen.add(ref);
-		found.push({ ref, index });
+		found.push({
+			ref,
+			width: Number.isFinite(Number(args[1])) ? Number(args[1]) : 0,
+			height: Number.isFinite(Number(args[2])) ? Number(args[2]) : 0,
+			index,
+		});
 	});
 	return found;
 }
@@ -473,20 +536,23 @@ async function renderXObject(
 	if (width < 1 || height < 1) return null;
 	const { createCanvas, Image } = await loadCanvas();
 	const bytes = image.data;
-	const isPixels = bytes instanceof Uint8Array || bytes instanceof Uint8ClampedArray;
-	if (image.kind === 3 && isPixels && bytes) {
-		const pixels = bytes;
-		const channels = Math.round(pixels.byteLength / (width * height));
-		if (channels !== 3 && channels !== 4) return null;
+	if (!bytes || !(bytes instanceof Uint8Array || bytes instanceof Uint8ClampedArray)) return null;
+
+	// The layout comes from the byte count, not from `kind`: pdf.js hands over RGB pictures as
+	// `kind: 2` (three bytes per pixel) and RGBA as `kind: 3`, and treating an RGB buffer as an
+	// encoded JPEG produced a blank white PNG that the vision model then reported as "no text".
+	const channels = bytes.byteLength / (width * height);
+	if (channels === 3 || channels === 4) {
 		const canvas = createCanvas(width, height);
 		const context = canvas.getContext("2d");
 		const rgba = new Uint8ClampedArray(width * height * 4);
-		if (channels === 4) rgba.set(pixels.subarray(0, rgba.byteLength));
-		else {
+		if (channels === 4) {
+			rgba.set(bytes.subarray(0, rgba.byteLength));
+		} else {
 			for (let i = 0, j = 0; i < width * height; i += 1, j += 3) {
-				rgba[i * 4] = pixels[j]!;
-				rgba[i * 4 + 1] = pixels[j + 1]!;
-				rgba[i * 4 + 2] = pixels[j + 2]!;
+				rgba[i * 4] = bytes[j]!;
+				rgba[i * 4 + 1] = bytes[j + 1]!;
+				rgba[i * 4 + 2] = bytes[j + 2]!;
 				rgba[i * 4 + 3] = 255;
 			}
 		}
@@ -495,12 +561,16 @@ async function renderXObject(
 		context.putImageData(imageData, 0, 0);
 		return { png: new Uint8Array(canvas.toBuffer("image/png")), width, height };
 	}
-	if (isPixels && bytes) {
+
+	// Anything else is an encoded picture (a JPEG the file stored as-is); decode it and draw it.
+	if (bytes.byteLength > 8) {
 		const decoded = new Image();
 		decoded.src = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-		const canvas = createCanvas(width, height);
-		canvas.getContext("2d").drawImage(decoded, 0, 0);
-		return { png: new Uint8Array(canvas.toBuffer("image/png")), width, height };
+		if (decoded.width > 0 && decoded.height > 0) {
+			const canvas = createCanvas(decoded.width, decoded.height);
+			canvas.getContext("2d").drawImage(decoded, 0, 0);
+			return { png: new Uint8Array(canvas.toBuffer("image/png")), width: decoded.width, height: decoded.height };
+		}
 	}
 	return null;
 }
@@ -517,4 +587,4 @@ export class PdfReadError extends Error {
 }
 
 /** Exposed for tests: the two steps of one page. */
-export const __test = { readTextLayer, renderPage, renderXObject };
+export const __test = { readTextLayer, renderPage, renderXObject, isPictureFill };
