@@ -131,20 +131,39 @@ describe("kit generation", () => {
 		expect(validateDraft(bad).some((p) => p.includes("read like sentences"))).toBe(true);
 	});
 
-	test("a concept that is the same idea twice is rejected", () => {
+	test("a category and its kinds are not near-duplicates", () => {
+		// The lecture this comes from enumerates five kinds of JOIN. The concepts prompt requires the
+		// category and every kind, so a subset test on label words rejected the correct draft
+		// (run d8a16666): "JOIN" is a word of "INNER JOIN", but they are two taught ideas.
+		const taxonomy: DraftMap = {
+			concepts: [
+				{ key: "c1", label: "JOIN" },
+				{ key: "c2", label: "INNER JOIN" },
+				{ key: "c3", label: "LEFT JOIN" },
+				{ key: "c4", label: "kedua tabel" },
+			],
+			propositions: [
+				{ concept: "c1", link: "memiliki jenis", to: "c2" },
+				{ concept: "c1", link: "memiliki jenis", to: "c3" },
+				{ concept: "c2", link: "menampilkan baris yang cocok di", to: "c4" },
+			],
+		};
+		expect(validateDraft(taxonomy)).toEqual([]);
+	});
+
+	test("two labels that differ only in case are still a duplicate", () => {
 		const bad: DraftMap = {
 			concepts: [
 				{ key: "c1", label: "Big O" },
-				{ key: "c2", label: "Big O notation" },
+				{ key: "c2", label: "BIG O" },
 				{ key: "c3", label: "tahapan" },
-				{ key: "c4", label: "jumlah data" },
 			],
 			propositions: [
 				{ concept: "c1", link: "mengukur", to: "c3" },
-				{ concept: "c2", link: "mengukur", to: "c4" },
+				{ concept: "c2", link: "mengukur", to: "c3" },
 			],
 		};
-		expect(validateDraft(bad).some((p) => p.includes("near-duplicate"))).toBe(true);
+		expect(validateDraft(bad).some((p) => p.includes("duplicate concept label(s)"))).toBe(true);
 	});
 
 	test("a verb used twice ships two link cards, one per proposition", () => {

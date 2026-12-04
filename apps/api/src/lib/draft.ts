@@ -63,6 +63,11 @@ export function classifyProblems(problems: string[]): DraftFeedback {
  * When no pass meets the rubric, the best buildable model draft (fewest rubric failures)
  * is returned with its problems listed, because a slightly flawed lecture map is far more
  * useful than nothing. Null only when no pass produced a buildable map at all.
+ *
+ * A pass whose verdict is identical to the previous pass ends the loop: the next attempt would
+ * be told exactly what this one was told, so it is a stochastic retry rather than a repair. The
+ * observed case is a gate and a prompt that contradict each other (run d8a16666: 7 identical
+ * problems twice, then a third call that made the draft worse).
  */
 export async function draftWithRepair(
 	transcript: string,
@@ -75,8 +80,11 @@ export async function draftWithRepair(
 	let best: { draft: DraftMap; dropped: string[]; problems: string[] } | null = null;
 	let lastProblems: string[] = [];
 	let lastDropped: string[] = [];
+	let previousSignature = "";
+	let attemptsUsed = 0;
 
 	for (let attempt = 1; attempt <= MAX_DRAFT_ATTEMPTS; attempt += 1) {
+		attemptsUsed = attempt;
 		// What the model is told is wrong decides what the next attempt can fix, so it is recorded
 		// first: an attempt that was never told about the broken component cannot be blamed for it.
 		tracer?.event({ kind: "attempt.start", attempt, feedback: [...feedback.concepts, ...feedback.relations] });
@@ -112,9 +120,16 @@ export async function draftWithRepair(
 		}
 		lastProblems = problems;
 		lastDropped = dropped;
+
+		// Sorted, because the rubric's order is an implementation detail; the same set is the same
+		// instruction to the model, whether or not it arrives in the same order.
+		const signature = [...problems].sort().join("\n");
+		if (signature === previousSignature) break;
+		previousSignature = signature;
+
 		feedback = classifyProblems(problems);
 	}
 
-	if (best) return { ...best, attempts: MAX_DRAFT_ATTEMPTS };
-	return { draft: null, dropped: lastDropped, problems: lastProblems, attempts: MAX_DRAFT_ATTEMPTS };
+	if (best) return { ...best, attempts: attemptsUsed };
+	return { draft: null, dropped: lastDropped, problems: lastProblems, attempts: attemptsUsed };
 }
