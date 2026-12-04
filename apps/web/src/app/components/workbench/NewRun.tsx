@@ -6,6 +6,7 @@ import { apiUrl } from "@/lib/api-base";
 import { isRecord } from "@/lib/guards";
 import {
 	analyseTopics,
+	deleteUpload,
 	FALLBACK_LIMITS,
 	fetchIngestLimits,
 	type IngestLimits,
@@ -69,7 +70,9 @@ export default function NewRun(props: { onCreated: (run: RunDetail) => void }) {
 	});
 
 	const total = () => entries().reduce((sum, entry) => sum + entry.text.length, 0);
-	const ready = () => total() >= MIN_CHARS && total() <= maxInput() && !busy();
+	/** A stored file has no text yet, so it cannot be counted in characters — but it is material. */
+	const hasStoredFile = () => entries().some((entry) => entry.uploadId !== undefined);
+	const ready = () => (total() >= MIN_CHARS || hasStoredFile()) && total() <= maxInput() && !busy();
 	const editing = () => entries().find((entry) => entry.id === editingId()) ?? null;
 
 	function addEntry(entry: Omit<MaterialEntry, "id">): string {
@@ -81,6 +84,10 @@ export default function NewRun(props: { onCreated: (run: RunDetail) => void }) {
 	}
 
 	function removeEntry(id: string) {
+		// Best effort: the stored bytes are useless once the learner took the attachment back, and the
+		// server expires them anyway. A failed delete must not block removing it from the list.
+		const removed = entries().find((entry) => entry.id === id);
+		if (removed?.uploadId !== undefined) void deleteUpload(removed.uploadId);
 		setEntries((current) => current.filter((entry) => entry.id !== id));
 		if (editingId() === id) setEditingId(null);
 	}
@@ -123,6 +130,14 @@ export default function NewRun(props: { onCreated: (run: RunDetail) => void }) {
 			}
 			setGate(analysis);
 		} catch (e) {
+			// A gate that refused the material (an unreadable file, no quota, no model) would refuse the
+			// build for the same reason. Show the reader's sentence once instead of paying for a second
+			// read that cannot succeed; anything else falls back to the build, which decides on its own.
+			const status = typeof e === "object" && e !== null && "status" in e ? Number((e as { status: unknown }).status) : 0;
+			if ((status >= 400 && status < 500) || status === 503) {
+				setError(e instanceof Error ? e.message : "the material could not be read");
+				return;
+			}
 			console.warn("topic gate unavailable", e);
 			await build(null);
 		} finally {

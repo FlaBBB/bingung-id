@@ -92,108 +92,41 @@ export function formatDuration(seconds: number): string {
 	return `${mm}:${String(ss).padStart(2, "0")}`;
 }
 
-/** Uploads a PDF and returns the transcript-shaped text plus the per-page provenance. */
-export async function uploadPdf(file: File): Promise<{ text: string; note: IngestNote }> {
-	const form = new FormData();
-	form.set("file", file);
-	const res = await fetch(apiUrl("/ingest/pdf"), { method: "POST", body: form });
-	if (!res.ok) throw await readError(res);
-	const body: unknown = await res.json().catch(() => null);
-	if (!isRecord(body) || typeof body.text !== "string") throw new IngestError("the PDF reply was malformed", res.status);
+/** What `POST /api/uploads` answers: an id the run resolves, and nothing read yet. */
+export type UploadedFile = { uploadId: string; kind: Exclude<MaterialKind, "text">; label: string; bytes: number };
 
-	type PageSource = NonNullable<IngestNote["pages"]>[number]["source"];
-	const asSource = (value: unknown): PageSource => (value === "vision" || value === "empty" ? value : "text-layer");
-	const pages = Array.isArray(body.pages)
-		? body.pages.flatMap<NonNullable<IngestNote["pages"]>[number]>((page) =>
-				isRecord(page) && typeof page.number === "number"
-					? [{ number: page.number, source: asSource(page.source), chars: typeof page.chars === "number" ? page.chars : 0 }]
-					: [],
-			)
-		: [];
-
-	return {
-		text: body.text,
-		note: {
-			source: "pdf",
-			detail: file.name,
-			pages,
-			scannedPages: typeof body.scannedPages === "number" ? body.scannedPages : undefined,
-			emptyPages: typeof body.emptyPages === "number" ? body.emptyPages : undefined,
-			skippedPages: typeof body.skippedVision === "number" ? body.skippedVision : undefined,
-			imagesRead: typeof body.imagesRead === "number" ? body.imagesRead : undefined,
-			imagesSkipped: typeof body.imagesSkipped === "number" ? body.imagesSkipped : undefined,
-		},
-	};
-}
+const UPLOAD_KINDS = new Set<MaterialKind>(["audio", "pdf", "image", "docx", "pptx"]);
+const asKind = (value: unknown): Exclude<MaterialKind, "text"> | null =>
+	typeof value === "string" && UPLOAD_KINDS.has(value as MaterialKind) ? (value as Exclude<MaterialKind, "text">) : null;
 
 /**
- * Uploads one picture (a whiteboard photo, a screenshot of a slide) and returns the text the vision
- * model read. One image is one model call, so the file's size is refused before the call.
+ * Stores the file and returns its id.
+ *
+ * No text comes back: the server reads the file when the run needs it, so a drop answers in
+ * milliseconds even for a deck that takes a minute to read. The kind in the reply is the one the
+ * server detected from the bytes, so a misnamed export still lands in the right reader.
  */
-export async function uploadImage(file: File): Promise<{ text: string; note: IngestNote }> {
+export async function uploadFile(file: File, options: { language?: string } = {}): Promise<UploadedFile> {
 	const form = new FormData();
 	form.set("file", file);
-	const res = await fetch(apiUrl("/ingest/image"), { method: "POST", body: form });
+	if (options.language && options.language !== "auto") form.set("language", options.language);
+	const res = await fetch(apiUrl("/uploads"), { method: "POST", body: form });
 	if (!res.ok) throw await readError(res);
 	const body: unknown = await res.json().catch(() => null);
-	if (!isRecord(body) || typeof body.text !== "string") throw new IngestError("the image reply was malformed", res.status);
+	if (!isRecord(body) || typeof body.id !== "string") throw new IngestError("the upload reply was malformed", res.status);
+	const kind = asKind(body.kind);
+	if (kind === null) throw new IngestError("the server did not say what kind of file that was", res.status);
 	return {
-		text: body.text,
-		note: {
-			source: "image",
-			detail: file.name,
-			model: typeof body.provider === "string" ? body.provider : undefined,
-		},
+		uploadId: body.id,
+		kind,
+		label: typeof body.label === "string" && body.label !== "" ? body.label : file.name,
+		bytes: typeof body.bytes === "number" ? body.bytes : file.size,
 	};
 }
 
-/**
- * Uploads a Word or PowerPoint file. The server reads the package's own XML, so this costs no model
- * call; a deck that only holds pictures comes back as a 422 telling the learner to export a PDF.
- */
-export async function uploadOffice(file: File): Promise<{ text: string; note: IngestNote }> {
-	const lower = file.name.toLowerCase();
-	const format = lower.endsWith(".pptx") ? "pptx" : "docx";
-	const form = new FormData();
-	form.set("file", file);
-	const res = await fetch(apiUrl("/ingest/office"), { method: "POST", body: form });
-	if (!res.ok) throw await readError(res);
-	const body: unknown = await res.json().catch(() => null);
-	if (!isRecord(body) || typeof body.text !== "string") throw new IngestError("the Office reply was malformed", res.status);
-	return {
-		text: body.text,
-		note: {
-			source: format,
-			detail: file.name,
-			slides: typeof body.pageCount === "number" ? body.pageCount : undefined,
-			pictures: typeof body.pictures === "number" ? body.pictures : undefined,
-		},
-	};
-}
-
-/** Uploads an audio file or recording and returns the transcript plus what the provider reported. */
-export async function uploadAudio(blob: Blob, filename: string, language: string): Promise<{ text: string; note: IngestNote }> {
-	const form = new FormData();
-	form.set("file", new File([blob], filename, { type: blob.type || "application/octet-stream" }));
-	const query = language && language !== "auto" ? `?language=${encodeURIComponent(language)}` : "";
-	const res = await fetch(apiUrl(`/ingest/transcribe${query}`), { method: "POST", body: form });
-	if (!res.ok) throw await readError(res);
-	const body: unknown = await res.json().catch(() => null);
-	if (!isRecord(body) || typeof body.text !== "string") throw new IngestError("the transcription reply was malformed", res.status);
-
-
-	return {
-		text: body.text,
-		note: {
-			source: "audio",
-			detail: filename,
-			durationSec: typeof body.durationSec === "number" ? body.durationSec : null,
-			language: typeof body.language === "string" ? body.language : null,
-			charsPerSecond: typeof body.charsPerSecond === "number" ? body.charsPerSecond : null,
-			notation: Array.isArray(body.notation) ? body.notation.filter((term): term is string => typeof term === "string") : [],
-			model: typeof body.model === "string" ? body.model : undefined,
-		},
-	};
+/** Drops a stored file the learner removed before building. Best effort: it expires on its own. */
+export async function deleteUpload(uploadId: string): Promise<void> {
+	await fetch(apiUrl(`/uploads/${encodeURIComponent(uploadId)}`), { method: "DELETE" }).catch(() => undefined);
 }
 
 /**
@@ -322,18 +255,27 @@ export type MaterialEntry = {
 	kind: MaterialKind;
 	/** What the learner recognises: a file name, "Recording 14:03", "Pasted text". */
 	label: string;
+	/** The text, when it is already text (pasted, a note). Empty for a stored upload. */
 	text: string;
+	/** The server's handle on a stored file: the run reads it, not the drop handler. */
+	uploadId?: string;
+	/** Stored size, shown beside "read when you build". */
+	bytes?: number;
 	/** How the text was produced, for the honesty notes. */
 	note: IngestNote;
 };
 
 /** The wire shape the API takes. Ids are assigned by the server. */
-export type WireSource = { kind: MaterialKind; label: string; text: string };
+export type WireSource = { kind: MaterialKind; label: string; text?: string; uploadId?: string };
 
 export function toWireSources(entries: MaterialEntry[]): WireSource[] {
-	return entries
-		.filter((entry) => entry.text.trim() !== "")
-		.map((entry) => ({ kind: entry.kind, label: entry.label, text: entry.text }));
+	const sources: WireSource[] = [];
+	for (const entry of entries) {
+		// A stored upload travels as its id; the server reads it at the start of the run.
+		if (entry.uploadId !== undefined) sources.push({ kind: entry.kind, label: entry.label, uploadId: entry.uploadId });
+		else if (entry.text.trim() !== "") sources.push({ kind: entry.kind, label: entry.label, text: entry.text });
+	}
+	return sources;
 }
 
 export type TopicSummary = {

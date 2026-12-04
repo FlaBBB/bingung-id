@@ -23,6 +23,23 @@ describe("trace to steps", () => {
 		expect(steps[0]!.detail).toContain("1200 ms");
 	});
 
+	test("a stored file read at the start of the run gets its own row, with what it cost", () => {
+		const steps = traceToSteps(
+			[
+				{ kind: "material.read", label: "deck.pdf", sourceKind: "pdf", chars: 14_606, ms: 54_000, pages: 38, scannedPages: 2, imagesRead: 8 },
+				{ kind: "build.start", transcriptChars: 14_606, words: 2_384, sources: 1 },
+			],
+			"build",
+			1_000,
+		);
+		expect(steps[0]!.name).toBe("read deck.pdf");
+		expect(steps[0]!.detail).toContain("38 pages");
+		expect(steps[0]!.detail).toContain("8 picture(s) read");
+		expect(steps[0]!.detail).toContain("54 s");
+		// The read is real time the learner waited, so the next row starts after it.
+		expect(steps[1]!.at).toBe(55_000);
+	});
+
 	test("rows carry the running clock, so +Ns is what the learner waited", () => {
 		const steps = traceToSteps(
 			[

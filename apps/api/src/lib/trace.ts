@@ -20,6 +20,21 @@ import { appendFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 export type TraceEvent =
+	| {
+			/** One attachment read into text: what it was and what the read cost. */
+			kind: "material.read";
+			label: string;
+			sourceKind: string;
+			chars: number;
+			ms: number;
+			/** Pages, or slides for a deck, when the reader counted them. */
+			pages?: number;
+			scannedPages?: number;
+			imagesRead?: number;
+			imagesSkipped?: number;
+			/** Pictures the file carries but this read did not open (an Office package counts them). */
+			pictures?: number;
+		}
 	| { kind: "build.start"; transcriptChars: number; words: number; sources: number }
 	/** One pass of the repair loop: what the model was told was wrong last time. */
 	| { kind: "attempt.start"; attempt: number; feedback: string[] }

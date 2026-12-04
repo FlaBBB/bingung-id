@@ -87,7 +87,10 @@ export async function getRun(id: string): Promise<RunDetail> {
 }
 
 /** Creates a run. The reply is the whole run, so the caller can show it without a second request. */
-export async function createRun(input: { sources: { kind: string; label: string; text: string }[]; topicTitles?: string[] }): Promise<RunDetail> {
+export async function createRun(input: {
+	sources: { kind: string; label: string; text?: string; uploadId?: string }[];
+	topicTitles?: string[];
+}): Promise<RunDetail> {
 	const res = await fetch(apiUrl("/runs"), {
 		method: "POST",
 		headers: { "Content-Type": "application/json", Accept: "application/json" },

@@ -187,6 +187,32 @@ export function traceToSteps(events: unknown[], phase: Phase, startedAt = Date.n
 		const eventPhase: Phase =
 			afterDelivery || (stageOf !== undefined && stageOf.startsWith("items")) ? "items" : phase;
 		switch (event.kind) {
+			case "material.read": {
+				// A deferred upload is read at the start of the run; this is the row that says so, with
+				// the numbers the reader actually reported.
+				const parts = [`${num(event.chars)} chars`];
+				const pages = num(event.pages);
+				if (pages > 0) parts.push(`${pages} page${pages === 1 ? "" : "s"}`);
+				const scanned = num(event.scannedPages);
+				if (scanned > 0) parts.push(`${scanned} read by the model`);
+				const pictures = num(event.imagesRead);
+				if (pictures > 0) parts.push(`${pictures} picture(s) read`);
+				const skipped = num(event.imagesSkipped);
+				if (skipped > 0) parts.push(`${skipped} picture(s) not read`);
+				const carried = num(event.pictures);
+				if (carried > 0) parts.push(`${carried} picture(s) in the file`);
+				const ms = num(event.ms);
+				if (ms > 0) parts.push(`${Math.round(ms / 1000)} s`);
+				push({
+					at: at_,
+					phase,
+					kind: "note",
+					name: `read ${text(event.label) ?? "the material"}`,
+					detail: parts.join(" · "),
+					ms,
+				});
+				break;
+			}
 			case "build.start":
 				push({
 					at: at_,
