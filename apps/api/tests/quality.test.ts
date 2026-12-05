@@ -118,6 +118,12 @@ describe("link wording (concept-map notes §3)", () => {
 		]);
 	});
 
+	test("a linking phrase grown past a verb phrase is rejected without a clause marker", () => {
+		expect(problems("menampilkan semua baris dari tabel kiri dan")).toEqual([
+			'proposition link "menampilkan semua baris dari tabel kiri dan" is 7 words long; a linking phrase is the verb, not the claim — keep the relation and make its object a concept',
+		]);
+	});
+
 	test("a link that carries its own object is rejected even without a clause marker", () => {
 		// The SQL deck's five definitions: "INNER JOIN --menampilkan ...--> JOIN" reads as one long
 		// sentence and connects the pair twice. Neither a full sentence nor a clause, yet not a relation.

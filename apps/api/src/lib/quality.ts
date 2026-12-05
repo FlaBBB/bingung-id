@@ -92,8 +92,17 @@ const NEGATED = /(?:^|\s)(?:tidak|bukan|tak)\s/;
 /** A link that names membership: the one relation a family of kinds is joined by. */
 const KIND_LINK = /(?:jenis|bagian|termasuk|merupakan|macam|kategori)/i;
 
-/** A link that is a definition, not a relation: it carries a clause of its own. */
-export const linkCarriesClause = (link: string): boolean => wordCount(link) >= 4 && CLAUSE.test(link);
+/**
+ * A link that is a definition, not a relation.
+ *
+ * Either it carries a clause of its own ("baris yang cocok", "ketika ada kecocokan"), or it has grown
+ * past any verb phrase a lecturer would say: Cañas' own map tops out at five words, and seven is where
+ * the phrase stops being a relation and starts being the claim.
+ */
+export const linkCarriesClause = (link: string): boolean => {
+	const words = wordCount(link);
+	return words >= 7 || (words >= 4 && CLAUSE.test(link));
+};
 
 /** True for the membership phrase that joins a kind to its category. */
 export const isKindLink = (link: string): boolean => KIND_LINK.test(link);
@@ -237,7 +246,9 @@ export function checkQuality(draft: DraftMap, transcript: string | null, bounds?
 			hard.push(`proposition link "${link}" is a full sentence; keep it a phrase and move the claim into concepts`);
 		} else if (linkCarriesClause(link)) {
 			hard.push(
-				`proposition link "${link}" carries a clause; keep the relation in the link and make its object a concept (e.g. "baris yang cocok")`,
+				wordCount(link) >= 7 && !CLAUSE.test(link)
+					? `proposition link "${link}" is ${wordCount(link)} words long; a linking phrase is the verb, not the claim — keep the relation and make its object a concept`
+					: `proposition link "${link}" carries a clause; keep the relation in the link and make its object a concept (e.g. "baris yang cocok")`,
 			);
 		}
 		const squashed = squash(link);
