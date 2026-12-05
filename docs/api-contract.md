@@ -276,7 +276,8 @@ model call: `concepts`, `reconcile` (then `reconcile 2`… for each evidence-loo
 transcription, vision page — `tool.result` carries `summary` and, when there is a payload, `detail` with
 what the tool actually returned), `guard` (deterministic checks that dropped something), `rubric` (what blocked an
 attempt), `rewrite` (terminology corrections applied or rejected) and `build.end`. Prompts are truncated to 2 000
-characters and replies to 4 000, and both are redacted; the trace never leaves the request that produced it and
+characters and replies to 20 000 (a whole relation reply), and both are redacted; `stage.reply.replyChars` is the
+length the model actually sent. The trace never leaves the request that produced it and
 `TRACE=off` stops the file, not the reply. The trace is additive: a client that ignores it behaves as before.
 
 ### The workbench: stored runs (added 2026-12-02)

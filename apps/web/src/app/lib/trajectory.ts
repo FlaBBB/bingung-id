@@ -83,7 +83,10 @@ export type RunRecord = {
 
 const KEY = "bingung.prototype.trajectory.v2";
 const MAX_RUNS = 25;
-/** A stored run keeps the payloads it needs to be re-read, not the whole prompt of every attempt. */
+/**
+ * What the browser history keeps of each payload. The history holds 25 runs in localStorage, so a
+ * row keeps a readable head of its prompt and reply; a run opened from the server shows them whole.
+ */
 const KEPT_CHARS = 4_000;
 
 function load(): RunRecord[] {
@@ -111,10 +114,15 @@ function ensureLoaded() {
 
 function persist(next: RunRecord[]) {
 	try {
-		localStorage.setItem(KEY, JSON.stringify(next.slice(0, MAX_RUNS)));
+		localStorage.setItem(KEY, JSON.stringify(next.slice(0, MAX_RUNS).map(forStorage)));
 	} catch {
 		// A full quota must not break a build.
 	}
+}
+
+/** A run as the browser history stores it: every prompt and reply cut to KEPT_CHARS. */
+export function forStorage(run: RunRecord): RunRecord {
+	return { ...run, steps: run.steps.map((row) => ({ ...row, request: cap(row.request), reply: cap(row.reply) })) };
 }
 
 /** FNV-1a over the map JSON: short, stable, enough to tell two graphs apart. */
@@ -253,10 +261,12 @@ export function traceToSteps(events: unknown[], phase: Phase, startedAt = Date.n
 				const stage = text(event.stage) || "stage";
 				const row = open.get(`stage:${stage}`);
 				const reply = text(event.reply) ?? "";
+				// The stored reply may be a capped copy; `replyChars` is what the model actually sent.
+				const sent = num(event.replyChars) || reply.length;
 				if (row) {
 					row.reply = reply;
 					row.ms = num(event.ms);
-					row.detail = `${num(event.ms)} ms · ${reply.length} chars back${event.empty ? " · empty reply" : ""}`;
+					row.detail = `${num(event.ms)} ms · ${sent} chars back${event.empty ? " · empty reply" : ""}`;
 				}
 				at += num(event.ms);
 				break;
@@ -369,7 +379,7 @@ export function traceToSteps(events: unknown[], phase: Phase, startedAt = Date.n
 		}
 	}
 
-	return steps.map((row) => ({ ...row, request: cap(row.request), reply: cap(row.reply) }));
+	return steps;
 }
 
 const cap = (value: string | undefined) =>

@@ -39,7 +39,8 @@ export type TraceEvent =
 	/** One pass of the repair loop: what the model was told was wrong last time. */
 	| { kind: "attempt.start"; attempt: number; feedback: string[] }
 	| { kind: "stage.start"; stage: string; attempt?: number; prompt: string; promptChars: number }
-	| { kind: "stage.reply"; stage: string; ms: number; reply: string; empty: boolean }
+	/** `replyChars` is the length the model sent; `reply` is the stored copy, capped at REPLY_CHARS. */
+	| { kind: "stage.reply"; stage: string; ms: number; reply: string; replyChars?: number; empty: boolean }
 	| { kind: "stage.error"; stage: string; ms: number; error: string }
 	| { kind: "tool.call"; tool: string; args: Record<string, unknown> }
 	| { kind: "tool.result"; tool: string; ms: number; ok: boolean; summary: string; detail?: string }
@@ -61,7 +62,12 @@ export type Tracer = {
 };
 
 const PROMPT_CHARS = 2000;
-const REPLY_CHARS = 4000;
+/**
+ * Room for the largest reply a stage can send: a relation reply is capped at 5 200 tokens, about
+ * 18 000 characters of JSON. At 4 000 the stored run of an SQL deck showed every relation and
+ * question reply cut mid-array, which hid the very propositions a rejected attempt was judged on.
+ */
+const REPLY_CHARS = 20_000;
 /** A guard that drops a whole draft can name every row; a report does not need all of them. */
 const DROPPED_CHARS = 20;
 
