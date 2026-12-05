@@ -99,8 +99,18 @@ async function traced(
 			onMeta: (meta) => {
 				if (meta.finishReason !== "length") return;
 				// The parser will report a JSON error; without this event that error reads like the
-				// model wrote nonsense instead of running out of room mid-array.
-				tracer?.event({ kind: "guard", name: "reply.truncated", dropped: [`${stage} reply cut at ${meta.budget} tokens`] });
+				// model wrote nonsense instead of running out of room mid-array. A rung that spent the whole
+				// budget thinking is recorded too: the next rung's reply is what the stage shows, and the
+				// minute the empty one cost was otherwise only visible as an unexplained stage duration.
+				tracer?.event({
+					kind: "guard",
+					name: meta.empty ? "reasoning.exhausted" : "reply.truncated",
+					dropped: [
+						meta.empty
+							? `${stage} at effort ${meta.effort ?? "default"} spent all ${meta.budget} tokens before any text`
+							: `${stage} reply cut at ${meta.budget} tokens`,
+					],
+				});
 			},
 		});
 		tracer?.event({
@@ -310,11 +320,17 @@ export function reasoningAllowance(effort: LlmConfig["reasoningEffort"] | undefi
  * cannot be talked out of it by lowering the effort, so the only answer left is to stop offering
  * reasoning. Without it the attempt produced no text at all and the retry started from the same
  * configured effort.
+ *
+ * "None" is sent as `reasoning_effort: "none"`, never by leaving the field out. Leaving it out asks
+ * for the model's default, and DeepSeek V4.1 Flash defaults to reasoning: measured on the SQL
+ * deck's relation prompt, the field-less rung spent all 5 200 tokens thinking and returned nothing,
+ * three attempts in a row, while `"none"` answered the same prompt in 6 s with 0 reasoning tokens.
+ * The Mistral chat models accept `none` as well ("supported values: [high, none]").
  */
 export function effortLadder(configured: LlmConfig["reasoningEffort"] | undefined): (LlmConfig["reasoningEffort"] | undefined)[] {
 	if (configured === undefined || configured === "none") return [configured];
-	const lower: (LlmConfig["reasoningEffort"] | undefined)[] = configured === "low" ? [] : ["low"];
-	return [configured, ...lower, undefined];
+	const lower: LlmConfig["reasoningEffort"][] = configured === "low" ? [] : ["low"];
+	return [configured, ...lower, "none"];
 }
 
 /**
@@ -345,8 +361,11 @@ async function chatJson(
 		/** The whole build. Bounds every rung together. */
 		deadline?: AbortSignal;
 		effort?: LlmConfig["reasoningEffort"];
-		/** Called once per attempt that produced text: a reply cut at the limit must be explainable. */
-		onMeta?: (meta: { finishReason: string | null; budget: number }) => void;
+		/**
+		 * Called once per attempt that produced text, and once per rung that came back empty: a reply
+		 * cut at the limit and a rung that spent its budget thinking must both be explainable.
+		 */
+		onMeta?: (meta: { finishReason: string | null; budget: number; effort: LlmConfig["reasoningEffort"] | undefined; empty: boolean }) => void;
 	} = {},
 ): Promise<string> {
 	// Reasoning tokens come out of the completion budget. At max effort the model
@@ -355,20 +374,21 @@ async function chatJson(
 	// once and then degrades to low instead of failing the build.
 	// JSON drafting calls override the effort (LLM_JSON_EFFORT) precisely because
 	// max effort never reaches the JSON.
-	const configured = reasoningOff ? undefined : reasoningDowngraded ? "low" : (opts.effort ?? cfg.reasoningEffort);
+	const configured = reasoningOff ? "none" : reasoningDowngraded ? "low" : (opts.effort ?? cfg.reasoningEffort);
 	const efforts = effortLadder(configured);
 
 	let lastError = "model returned empty content";
 
 	for (const effort of efforts) {
 		// Reaching the no-reasoning rung means every effort above it failed: stop paying for them.
-		if (effort === undefined && configured !== undefined) reasoningOff = true;
+		if (effort === "none" && configured !== "none") reasoningOff = true;
 		const reasoningBudget = reasoningAllowance(effort);
+		const budget = (opts.maxTokens ?? 2000) + reasoningBudget;
 
 		const body: Record<string, unknown> = {
 			model: cfg.model,
 			messages: [{ role: "user", content: prompt }],
-			max_tokens: (opts.maxTokens ?? 2000) + reasoningBudget,
+			max_tokens: budget,
 			temperature: opts.temperature ?? 0.2,
 			// Wire fields the registry resolved for this deployment (e.g. billing metadata).
 			...cfg.bodyExtras,
@@ -396,19 +416,20 @@ async function chatJson(
 
 		const raw = completionText(json);
 		if (raw) {
-			opts.onMeta?.({ finishReason: finishReason(json), budget: (opts.maxTokens ?? 2000) + reasoningBudget });
+			opts.onMeta?.({ finishReason: finishReason(json), budget, effort, empty: false });
 			return raw;
 		}
 
 		const truncated = finishReason(json) === "length";
-		if (truncated && effort !== undefined && effort !== "low") reasoningDowngraded = true;
+		opts.onMeta?.({ finishReason: finishReason(json), budget, effort, empty: true });
+		if (truncated && effort !== undefined && effort !== "low" && effort !== "none") reasoningDowngraded = true;
 		if (truncated && effort === "low") reasoningOff = true;
 
 		lastError = truncated && reasoningBudget > 0
 			? `model spent the whole ${opts.maxTokens ?? 2000}+${reasoningBudget} token budget on reasoning (effort ${effort})`
 			: truncated
-				? `model returned no text within ${opts.maxTokens ?? 2000} tokens, with reasoning off`
-				: `model returned empty content (effort ${effort ?? "no reasoning"})`;
+				? `model returned no text within ${opts.maxTokens ?? 2000} tokens, ${effort === "none" ? "with reasoning off" : "at the model's default effort"}`
+				: `model returned empty content (effort ${effort ?? "model default"})`;
 	}
 
 	throw new EmptyReplyError(lastError);
