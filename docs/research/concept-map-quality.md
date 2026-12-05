@@ -240,8 +240,8 @@ Thresholds come from the cited source where one exists. Otherwise they are **[pr
 | A1 | Concept label length | 1–3 words; 4 words is a warning; 5 or more fail. Also at most 30 characters. Notation tokens such as `O(N²)` count as 1 word | HARD at 5 or more, SOFT at 4 | Novak 2004 #2; Falke 2017 (mean 3.2 tokens) |
 | A2 | Concept label is not a sentence | No sentence-final punctuation; no finite verb plus object pattern (already in `validateDraft`) | HARD | Novak & Cañas 2008 |
 | A3 | Unique concept labels | Same label twice (case-insensitive) fails; rewordings of one idea (`Big O` / `Big O notation`) are merged by `normaliseDraft` before the check. A **category and its kinds are not duplicates** (`JOIN` / `INNER JOIN`, `exception` / `checked exception`): the concepts prompt requires both sides, so a word-subset test must not run here | HARD (exact duplicates only) | Novak 2004 #8; Galletti 2025 |
-| A4 | Linking phrase length | 1–3 words. A link is a verb phrase, not a second proposition: "menghindari perhitungan ulang" hides an idea that belongs in a node | HARD at 4 or more | Novak 2004 #3; Falke 2017 (relations average 3.2 tokens) |
-| A5 | Linking phrase contains no concept label | No concept label (normalised) appears inside any link | HARD | Novak 2004 #3 |
+| A4 | Linking phrase is the verb, not the claim | The link names the relation; everything after the verb is the target concept. A full sentence (`ini …`, `karena …`) or a clause (`baris yang …`, `ketika …`, 4+ words) is a definition wearing a link's clothes. **Length alone is not a failure**: Cañas' own map uses `is the capacity to do` (5 words), while `menampilkan hanya baris yang cocok di kedua tabel` is rejected for carrying its object. 1–3 words stays the default the prompt asks for | HARD on a sentence or a clause | Novak & Cañas 2008 ("words on the line … specify the relationship"); Cañas, *Constructing your First Concept Map* ("long sentences are not included … spanning through several concepts and linking phrases") |
+| A5 | Linking phrase contains no concept label | No concept label (normalised) appears inside any link. This is the second half of A4: a link that repeats its target ("membuat jumlah tahapan tetap sama" → "jumlah tahapan") has swallowed the node | HARD | Novak 2004 #3 |
 
 #### B. Linking-phrase specificity
 
@@ -286,7 +286,7 @@ The literal and co-variation lists come from the wording review of the recursion
 | C7 | Hierarchy depth | Undirected BFS levels from `root`: at least 3 levels (root + 2) when C ≥ 8 | HARD | Novak & Gowin (hierarchy levels are scored); Novak 2004 #4 |
 | C8 | Cross-links | Cyclomatic number P − C + 1 ≥ 1 when C ≥ 8, i.e. at least one proposition beyond a spanning tree. Whether it is *significant* is left to the judge | HARD | Novak & Cañas 2008; Novak & Gowin (cross-link ×10) |
 | C9 | Density | C ≤ P ≤ 2.2·C. Kit-Build's example has 33 links / 16 nodes ≈ 2.06 | SOFT | Hirashima 2015 (data point); Cañas 2015 ("optimal number") |
-| C10 | No duplicate pair | No two propositions with the same unordered concept pair | HARD | Kit-Build: two links between the same pair make diagnosis ambiguous **[inference]** |
+| C10 | One proposition per pair, one direction | No two propositions on the same unordered pair. A second proposition running the other way (`X --<definition>--> Y` after `Y --jenis dari--> X`) is a definition forced back onto its category: it reads as one long sentence and turns the membership edge into a cycle. The message names the fix — attach the claim to the concept it is about, or park it | HARD | Kit-Build proposition-level exact matching (Pailai 2017); Novak & Cañas 2008 ("words on the line … specify the relationship") **[inference for the definition case]** |
 
 #### D. Size relative to the transcript
 
