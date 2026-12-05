@@ -92,6 +92,12 @@ const NEGATED = /(?:^|\s)(?:tidak|bukan|tak)\s/;
 /** A link that names membership: the one relation a family of kinds is joined by. */
 const KIND_LINK = /(?:jenis|bagian|termasuk|merupakan|macam|kategori)/i;
 
+/** A link that is a definition, not a relation: it carries a clause of its own. */
+export const linkCarriesClause = (link: string): boolean => wordCount(link) >= 4 && CLAUSE.test(link);
+
+/** True for the membership phrase that joins a kind to its category. */
+export const isKindLink = (link: string): boolean => KIND_LINK.test(link);
+
 /** "ada empat", "jenisnya", "terdiri dari", "contohnya": the lecture is naming a family. */
 const ENUMERATION = /(?:ada\s+(?:dua|tiga|empat|lima|enam)|jenisnya|macamnya|terdiri\s+dari|kategorinya)/i;
 
@@ -229,7 +235,7 @@ export function checkQuality(draft: DraftMap, transcript: string | null, bounds?
 		// "menampilkan hanya baris yang cocok di kedua tabel" is a definition wearing a link's clothes.
 		if (SENTENCE.test(link)) {
 			hard.push(`proposition link "${link}" is a full sentence; keep it a phrase and move the claim into concepts`);
-		} else if (wordCount(link) >= 4 && CLAUSE.test(link)) {
+		} else if (linkCarriesClause(link)) {
 			hard.push(
 				`proposition link "${link}" carries a clause; keep the relation in the link and make its object a concept (e.g. "baris yang cocok")`,
 			);
@@ -298,7 +304,7 @@ export function checkQuality(draft: DraftMap, transcript: string | null, bounds?
 	const inDegree = new Map<string, number>();
 	const outDegree = new Map<string, number>();
 	const neighbours = new Map<string, Set<string>>(draft.concepts.map((c) => [c.key, new Set<string>()]));
-	const directed = new Set<string>();
+	const directed = new Map<string, string>();
 	for (const p of draft.propositions) {
 		inDegree.set(p.to, (inDegree.get(p.to) ?? 0) + 1);
 		outDegree.set(p.concept, (outDegree.get(p.concept) ?? 0) + 1);
@@ -306,18 +312,21 @@ export function checkQuality(draft: DraftMap, transcript: string | null, bounds?
 		neighbours.get(p.to)?.add(p.concept);
 		const forward = `${p.concept}|${p.to}`;
 		const backward = `${p.to}|${p.concept}`;
-		// A pair is connected once, in one direction. The second direction is almost always a
-		// definition forced back onto the category ("INNER JOIN --menampilkan ...--> JOIN"), which
-		// reads as one long sentence and turns the membership edge into a cycle. Say that, instead of
-		// "keep the one the lecturer states": both are stated, and only one of them is a proposition.
-		if (directed.has(backward)) {
+		// A kind/definition pair is connected once. When the existing edge is the membership one
+		// ("JOIN --memiliki jenis--> INNER JOIN"), a proposition running back is almost always the
+		// definition forced onto the category ("INNER JOIN --menampilkan ...--> JOIN"), which reads as
+		// one long sentence. Two ordinary relations may legitimately face each other ("GROUP BY
+		// --memfilter grup menggunakan--> HAVING" and "HAVING --diproses setelah--> GROUP BY"), so the
+		// check is tied to the membership link, not to the pair alone.
+		const membership = directed.get(backward);
+		if (membership !== undefined && isKindLink(membership)) {
 			hard.push(
-				`proposition "${nameOf(p.concept)} ${p.link} ${nameOf(p.to)}" runs back along the pair "${nameOf(p.to)}" / "${nameOf(p.concept)}" that already has a proposition the other way; a definition is not a relation back to its category — attach the claim to the concept it is about, or park it`,
+				`proposition "${nameOf(p.concept)} ${p.link} ${nameOf(p.to)}" runs back along the pair "${nameOf(p.to)}" / "${nameOf(p.concept)}", whose other edge is the membership link "${membership}"; a definition is not a relation back to its category — attach the claim to the concept it is about, or park it`,
 			);
 		} else if (directed.has(forward)) {
 			hard.push(`two propositions join the same pair "${nameOf(p.concept)}" / "${nameOf(p.to)}"; keep the one the lecturer states`);
 		}
-		directed.add(forward);
+		directed.set(forward, p.link);
 	}
 	const top = (degrees: Map<string, number>) =>
 		[...degrees.entries()].reduce<[string | null, number]>((best, entry) => (entry[1] > best[1] ? entry : best), [null, 0]);

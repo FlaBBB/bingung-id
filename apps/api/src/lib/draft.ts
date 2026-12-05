@@ -1,5 +1,5 @@
 import { type GroundingMaterial, normaliseDraft, pruneUngrounded, validateDraft } from "@/lib/kit.ts";
-import { qualityProblems, type SizeBounds } from "@/lib/quality.ts";
+import { isKindLink, linkCarriesClause, qualityProblems, type SizeBounds } from "@/lib/quality.ts";
 import { type Tracer, traceDropped } from "@/lib/trace.ts";
 import type { DraftMap } from "@/lib/types.ts";
 
@@ -130,6 +130,64 @@ export async function draftWithRepair(
 		feedback = classifyProblems(problems);
 	}
 
-	if (best) return { ...best, attempts: attemptsUsed };
+	if (best) {
+		// The best buildable draft is still a draft the rubric refused. Deliver the part of it that is
+		// sound: a definition wearing a link's clothes ("INNER JOIN --menampilkan ...--> JOIN") and a
+		// clause link are dropped, never shipped. A learner reads the map as the goal for the rebuild,
+		// so a false proposition there is taught as truth; a dropped one is reported in `dropped` and
+		// in the run's problems. Existing behaviour for everything else is unchanged.
+		const sound = dropUnsound(best.draft);
+		if (sound.draft.propositions.length < 3) {
+			return { draft: null, dropped: [...best.dropped, ...sound.dropped], problems: best.problems, attempts: attemptsUsed };
+		}
+		return {
+			draft: sound.draft,
+			dropped: [...best.dropped, ...sound.dropped],
+			// The map no longer carries these, and the run must still say they happened: a report that
+			// only listed them as present would describe a map the learner never sees.
+			problems:
+				sound.dropped.length > 0
+					? [...best.problems, `${sound.dropped.length} proposition(s) dropped at delivery: their link carried a definition, not a relation`]
+					: best.problems,
+			attempts: attemptsUsed,
+		};
+	}
 	return { draft: null, dropped: lastDropped, problems: lastProblems, attempts: attemptsUsed };
+}
+
+/**
+ * Removes the propositions the rubric will not call relations.
+ *
+ * A definition back onto the category it belongs to (the pair already holds the membership link) and
+ * a link that carries a clause are the two shapes a map must not teach: they read as one long sentence,
+ * and the kit hands the learner a sentence as a connector. The rest of the draft is kept as it was.
+ */
+export function dropUnsound(draft: DraftMap): { draft: DraftMap; dropped: string[] } {
+	const label = new Map(draft.concepts.map((concept) => [concept.key, concept.label]));
+	const directed = new Map<string, string>();
+	const propositions: DraftMap["propositions"] = [];
+	const dropped: string[] = [];
+
+	for (const proposition of draft.propositions) {
+		const membership = directed.get(`${proposition.to}|${proposition.concept}`);
+		const shape = `${label.get(proposition.concept) ?? proposition.concept} --${proposition.link}--> ${label.get(proposition.to) ?? proposition.to}`;
+		if (linkCarriesClause(proposition.link) || (membership !== undefined && isKindLink(membership))) {
+			dropped.push(shape);
+			continue;
+		}
+		propositions.push(proposition);
+		directed.set(`${proposition.concept}|${proposition.to}`, proposition.link);
+	}
+
+	const used = new Set(propositions.flatMap((proposition) => [proposition.concept, proposition.to]));
+	const root = draft.root && used.has(draft.root) ? draft.root : undefined;
+	return {
+		draft: {
+			concepts: draft.concepts.filter((concept) => used.has(concept.key)),
+			propositions,
+			...(root ? { root } : {}),
+			...(draft.focusQuestion ? { focusQuestion: draft.focusQuestion } : {}),
+		},
+		dropped,
+	};
 }

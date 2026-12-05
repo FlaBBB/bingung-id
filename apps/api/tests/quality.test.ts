@@ -129,6 +129,19 @@ describe("link wording (concept-map notes §3)", () => {
 		expect(text).toContain("runs back along the pair");
 	});
 
+	test("two ordinary relations may face each other; only a definition back to its category is rejected", () => {
+		// GROUP BY -> HAVING and HAVING -> GROUP BY are both true ("memfilter grup", "diproses
+		// setelah"). The rule is tied to the membership link, not to the pair alone.
+		const twoWay = draft([
+			"GROUP BY | memfilter grup menggunakan | HAVING",
+			"HAVING | diproses setelah | GROUP BY",
+			"GROUP BY | mengelompokkan | baris",
+			"SELECT | memakai | GROUP BY",
+		], "SELECT");
+		const text = checkQuality(twoWay, null).hard.join("\n");
+		expect(text).not.toContain("runs back along the pair");
+	});
+
 	test("the corrected shape passes: the verb stays in the link, the object becomes a concept", () => {
 		const good = draft([
 			"JOIN | memiliki jenis | INNER JOIN",
