@@ -16,6 +16,7 @@ import { extractUpload, type ExtractKind } from "@/ingest/extract.ts";
 import { IMAGE_ACCEPT, IMAGE_LABELS } from "@/ingest/image.ts";
 import { OFFICE_ACCEPT, officeFormat } from "@/ingest/office.ts";
 import { ingestLimits } from "@/lib/ingest-limits.ts";
+import { clientIp, enterLlmGate, refusedReply } from "@/lib/llm-gate.ts";
 import { readUploadForm } from "@/lib/multipart.ts";
 import { providerStatus } from "@/providers/registry.ts";
 import { authPlugin } from "@/routes/auth-plugin.ts";
@@ -61,11 +62,17 @@ export const ingestRoutes = new Elysia({ name: "ingest" })
 	 * multipart: file=<audio>[, language=id|en|auto]
 	 * → { text, language, durationSec, segments, model, charsPerSecond, notation[], transcriptQuality }
 	 */
-	.post("/api/ingest/transcribe", async ({ request, set }) => {
-		const rawLanguage = (new URL(request.url).searchParams.get("language") ?? "auto").toLowerCase();
-		const reply = await ingestOne(request, "audio", rawLanguage);
-		set.status = reply.status;
-		return reply.body;
+	.post("/api/ingest/transcribe", async ({ request, set, user }) => {
+		const gate = await enterLlmGate(user.id, clientIp(request.headers));
+		if (!gate.ok) return refusedReply(set, gate);
+		try {
+			const rawLanguage = (new URL(request.url).searchParams.get("language") ?? "auto").toLowerCase();
+			const reply = await ingestOne(request, "audio", rawLanguage);
+			set.status = reply.status;
+			return reply.body;
+		} finally {
+			gate.release();
+		}
 	})
 
 	/**
@@ -73,12 +80,19 @@ export const ingestRoutes = new Elysia({ name: "ingest" })
 	 * multipart: file=<pdf>
 	 * → { text, pageCount, scannedPages, emptyPages, pages[{ number, source, chars }] }
 	 *
-	 * The text layer is used wherever it exists; only pages without one cost a vision call.
+	 * The text layer is used wherever it exists; only pages without one cost a vision call. The read
+	 * goes through the spending gate anyway: whether a page costs a call is only known after reading it.
 	 */
-	.post("/api/ingest/pdf", async ({ request, set }) => {
-		const reply = await ingestOne(request, "pdf");
-		set.status = reply.status;
-		return reply.body;
+	.post("/api/ingest/pdf", async ({ request, set, user }) => {
+		const gate = await enterLlmGate(user.id, clientIp(request.headers));
+		if (!gate.ok) return refusedReply(set, gate);
+		try {
+			const reply = await ingestOne(request, "pdf");
+			set.status = reply.status;
+			return reply.body;
+		} finally {
+			gate.release();
+		}
 	})
 
 	/**
@@ -90,10 +104,16 @@ export const ingestRoutes = new Elysia({ name: "ingest" })
 	 * student actually has when they did not download anything. One image is one vision call, so the
 	 * size is capped before the call.
 	 */
-	.post("/api/ingest/image", async ({ request, set }) => {
-		const reply = await ingestOne(request, "image");
-		set.status = reply.status;
-		return reply.body;
+	.post("/api/ingest/image", async ({ request, set, user }) => {
+		const gate = await enterLlmGate(user.id, clientIp(request.headers));
+		if (!gate.ok) return refusedReply(set, gate);
+		try {
+			const reply = await ingestOne(request, "image");
+			set.status = reply.status;
+			return reply.body;
+		} finally {
+			gate.release();
+		}
 	})
 
 	/**
