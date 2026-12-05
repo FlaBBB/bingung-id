@@ -6,6 +6,7 @@ import { mapsRoutes } from "./routes/maps";
 import { materialsRoutes } from "./routes/materials";
 import { progressRoutes } from "./routes/progress";
 import { prototypeRoutes } from "./routes/prototype";
+import { uploadRoutes } from "./routes/uploads";
 import { webRoutes } from "./web";
 
 // One process serves the JSON API under /api and the built Solid app (apps/web/dist) for
@@ -14,6 +15,7 @@ import { webRoutes } from "./web";
 export const app = new Elysia()
 	.use(authRoutes)
 	.use(prototypeRoutes)
+	.use(uploadRoutes)
 	.use(ingestRoutes)
 	.use(materialsRoutes)
 	.use(mapsRoutes)

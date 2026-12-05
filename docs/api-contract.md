@@ -246,6 +246,16 @@ account rather than `403`, so an id never confirms that someone else's row exist
 | `POST /api/ingest/image` | PNG/JPEG/WebP/GIF → text, one vision call. The bytes decide the format; HEIC and AVIF are refused with the way to convert |
 | `POST /api/ingest/office` | `.docx` / `.pptx` → text, **no model call** (the package's own XML is read). Replies `format`, `pageCount` (slides), `pictures` (counted, not read), `truncated`. A picture-only deck is a 422 that says to export it to PDF |
 | `GET /api/ingest/limits` | the size/duration caps and accepted formats this deployment allows (`audio`, `pdf`, `image`, `office`, `providers`) |
+| `POST /api/uploads` | multipart `file` (plus `language` for audio) → `{ id, kind, label, bytes, expiresInMs }`. Stores the bytes and reads nothing: no parse, no model call, and no `text` in the reply. The kind is what the bytes are, so a misnamed export still lands in the right reader. A type this server cannot read is refused here (415) before anything is stored |
+| `DELETE /api/uploads/:id` | drop an attachment the learner took back. `404` for an id owned by another account; files also expire after a day |
+
+**Deferred reading (`uploadId`).** A source in `POST /api/topics`, `POST /api/build`, `POST /api/runs`
+and `POST /api/extract` may be `{ kind, label, uploadId }` instead of `{ kind, label, text }`. The server
+reads that file at the start of the request — the same `ingest/extract.ts` path `/api/ingest/*` uses —
+and reports it in `trace` before any model event, so the run says which pages came from the text layer,
+which a vision model read, and how many pictures it read. A read that fails stops the request with the
+reader's own sentence (422 for an unreadable file, 503 when no vision provider is configured). The
+topic gate and the build share one in-memory extraction per id, so a deck is read once, not twice.
 
 `POST /api/materials` accepts the same source kinds as the drafting routes: `audio`, `pdf`, `text`,
 `image`, `docx`, `pptx` (one list, `lib/sources.ts`; an unknown kind is refused rather than stored).

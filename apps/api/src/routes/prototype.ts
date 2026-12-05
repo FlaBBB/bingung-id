@@ -41,6 +41,7 @@ import {
 	type WorkingSet,
 } from "@/lib/sources.ts";
 import type { ConceptMap, DraftMap, TestItem } from "@/lib/types.ts";
+import { resolveUpload } from "@/lib/uploads.ts";
 import { authPlugin } from "@/routes/auth-plugin.ts";
 
 /**
@@ -70,29 +71,39 @@ const SOURCE_LIMITS = sourceLimitsFromEnv();
 
 type MaterialBody = {
 	transcript?: string;
-	sources?: { kind: string; label?: string; text: string }[];
+	sources?: { kind: string; label?: string; text?: string; uploadId?: string }[];
 };
 
-type Material = { sources: Source[]; working: WorkingSet };
+type Material = {
+	sources: Source[];
+	working: WorkingSet;
+	/** How a stored upload was read, when the material came in as file ids. */
+	traces: TraceEvent[];
+};
 
 /**
  * Reads the material out of either body shape.
  *
  * `sources` is the contract: a learner records the lecture, downloads the slides and pastes
- * notes into one request. `transcript` stays accepted because `/app` and the older client post
- * a single text; it becomes one text source, so the build and the reply cannot tell the two
- * apart except by the count they report.
+ * notes into one request. A source is either text or a stored upload — `{ uploadId }` is read here,
+ * at the start of the request that needs it, not when the file was dropped (see `lib/uploads.ts`).
+ * `transcript` stays accepted because the older client posts a single text; it becomes one text
+ * source, so the build and the reply cannot tell the two apart except by the count they report.
  */
-function materialFor(body: MaterialBody): Material | SourceProblem {
+async function materialFor(body: MaterialBody, userId: string): Promise<Material | SourceProblem> {
 	if (body.sources !== undefined) {
-		const parsed = parseSources({ sources: body.sources }, SOURCE_LIMITS);
+		const resolved = await resolveUploads(body.sources, userId);
+		if (!("sources" in resolved)) return resolved;
+		const parsed = parseSources({ sources: resolved.sources }, SOURCE_LIMITS);
 		if (!("sources" in parsed)) return parsed;
-		return prepared(parsed.sources);
+		const material = prepared(parsed.sources);
+		return "working" in material ? { ...material, traces: resolved.traces } : material;
 	}
 	if (typeof body.transcript === "string") {
 		const legacy = legacySource(body.transcript, SOURCE_LIMITS);
 		if (!Array.isArray(legacy)) return legacy;
-		return prepared(legacy);
+		const material = prepared(legacy);
+		return "working" in material ? { ...material, traces: [] } : material;
 	}
 	return {
 		status: 400,
@@ -101,13 +112,42 @@ function materialFor(body: MaterialBody): Material | SourceProblem {
 	};
 }
 
+/**
+ * Replaces every `uploadId` with the text it holds.
+ *
+ * A read that fails stops the request with the reader's own sentence (a scanned page with no vision
+ * provider, a password-protected PDF): a build on half its material would report a map about the part
+ * that happened to load. The trace events travel back so the run shows the reading, with the page
+ * sources and picture counts the reader reported.
+ */
+async function resolveUploads(
+	raw: NonNullable<MaterialBody["sources"]>,
+	userId: string,
+): Promise<{ sources: { kind: string; label?: string; text?: string }[]; traces: TraceEvent[] } | SourceProblem> {
+	const traces: TraceEvent[] = [];
+	const sources: { kind: string; label?: string; text?: string }[] = [];
+	for (const item of raw) {
+		if (typeof item.uploadId !== "string" || item.uploadId === "") {
+			sources.push(item);
+			continue;
+		}
+		const resolved = await resolveUpload(item.uploadId, userId, process.env);
+		if (!resolved.ok) {
+			return { status: resolved.status, error: resolved.error, ...(resolved.hint ? { hint: resolved.hint } : {}) };
+		}
+		traces.push(...resolved.trace);
+		sources.push({ kind: resolved.source.kind, label: resolved.source.label, text: resolved.source.text });
+	}
+	return { sources, traces };
+}
+
 /** The working set, plus the minimum a map can be drafted from. */
 function prepared(sources: Source[]): Material | SourceProblem {
 	const working = workingSet(sources, SOURCE_LIMITS);
 	if (working.chars < MIN_TRANSCRIPT) {
 		return { status: 400, error: `transcript too short — at least ${MIN_TRANSCRIPT} characters are needed` };
 	}
-	return { sources, working };
+	return { sources, working, traces: [] };
 }
 
 /** What the reply says about the material, so the UI never claims to have mapped more than it did. */
@@ -137,7 +177,16 @@ const materialBody = t.Object({
 	/** Topics the learner kept at the gate; only `/api/extract` reads it. */
 	topicTitles: t.Optional(t.Array(t.String())),
 	sources: t.Optional(
-		t.Array(t.Object({ kind: t.String(), label: t.Optional(t.String()), text: t.String() })),
+		t.Array(
+			t.Object({
+				kind: t.String(),
+				label: t.Optional(t.String()),
+				/** The text, when the client read the file itself or pasted it. */
+				text: t.Optional(t.String()),
+				/** A file stored by `POST /api/uploads`, read at the start of this request. */
+				uploadId: t.Optional(t.String()),
+			}),
+		),
 	),
 });
 
@@ -196,7 +245,9 @@ async function runMap(args: { material: Material; cfg: LlmConfig; focus?: string
 	const focused = args.focus !== undefined && args.focus.length > 0;
 	const started = Date.now();
 	const buildId = `b${Date.now().toString(36)}`;
-	const trace: TraceEvent[] = [];
+	// A deferred upload is read at the start of this request, so its events belong at the front of the
+	// trace the run stores: "read 38 pages, 8 pictures" came before any model call.
+	const trace: TraceEvent[] = [...args.material.traces];
 	const tracer = createTracer(buildId, process.env, trace);
 	tracer.event({
 		kind: "build.start",
@@ -369,7 +420,7 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 	.post(
 		"/api/extract",
 		async ({ body, set, user }) => {
-			const material = materialFor(body);
+			const material = await materialFor(body, user.id);
 			if (!("working" in material)) {
 				set.status = material.status;
 				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
@@ -420,7 +471,7 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 	.post(
 		"/api/topics",
 		async ({ body, set, user }) => {
-			const material = materialFor(body);
+			const material = await materialFor(body, user.id);
 			if (!("working" in material)) {
 				set.status = material.status;
 				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
@@ -448,7 +499,7 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 					provider: binding.provider,
 					promptVersion: TOPIC_PROMPT_VERSION,
 					material: materialReply(material),
-					trace,
+					trace: [...material.traces, ...trace],
 				};
 			} catch (error) {
 				const failure = llmFailure(error);
@@ -471,7 +522,7 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 	.post(
 		"/api/build",
 		async ({ body, set, user }) => {
-			const material = materialFor(body);
+			const material = await materialFor(body, user.id);
 			if (!("working" in material)) {
 				set.status = material.status;
 				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
@@ -555,7 +606,7 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 	.post(
 		"/api/runs",
 		async ({ body, set, user }) => {
-			const material = materialFor(body);
+			const material = await materialFor(body, user.id);
 			if (!("working" in material)) {
 				set.status = material.status;
 				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
@@ -642,7 +693,7 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 	.post(
 		"/api/items",
 		async ({ body, set, user }) => {
-			const material = materialFor(body);
+			const material = await materialFor(body, user.id);
 			if (!("working" in material)) {
 				set.status = material.status;
 				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };

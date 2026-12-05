@@ -4,7 +4,7 @@ import Image from "lucide-solid/icons/image";
 import Mic from "lucide-solid/icons/mic";
 import Presentation from "lucide-solid/icons/presentation";
 import X from "lucide-solid/icons/x";
-import { formatDuration, type MaterialEntry, type MaterialKind } from "@/lib/ingest";
+import { formatBytes, type MaterialEntry, type MaterialKind } from "@/lib/ingest";
 
 /**
  * The material attached to the request: one list, several kinds, several of each kind.
@@ -34,6 +34,9 @@ const ICON: Record<MaterialKind, typeof Mic> = {
 	text: FileText,
 };
 
+/** A file that is stored but not read yet: the run reads it, not the drop handler. */
+const isPending = (entry: MaterialEntry) => entry.uploadId !== undefined && entry.text === "";
+
 export default function MaterialList(props: Props) {
 	const counts = () => {
 		const map: Record<MaterialKind, number> = { audio: 0, pdf: 0, text: 0, image: 0, docx: 0, pptx: 0 };
@@ -57,6 +60,8 @@ export default function MaterialList(props: Props) {
 			.join(" · ");
 	};
 
+	const pending = () => props.entries.filter(isPending).length;
+
 	return (
 		<Show when={props.entries.length > 0}>
 			<div class="border border-border bg-card">
@@ -67,14 +72,20 @@ export default function MaterialList(props: Props) {
 							{summary()}
 						</span>
 					</h2>
-					<span
-						class="font-mono text-[10px] tabular-nums"
-						classList={{
-							"text-destructive": props.total > props.cap,
-							"text-muted-foreground": props.total <= props.cap,
-						}}
-					>
-						{props.total.toLocaleString("en")} / {props.cap.toLocaleString("en")} chars
+					<span class="flex flex-wrap items-baseline gap-2 font-mono text-[10px] tabular-nums">
+						<span
+							classList={{
+								"text-destructive": props.total > props.cap,
+								"text-muted-foreground": props.total <= props.cap,
+							}}
+						>
+							{props.total.toLocaleString("en")} / {props.cap.toLocaleString("en")} chars typed
+						</span>
+						<Show when={pending() > 0}>
+							<span class="text-muted-foreground">
+								{pending()} file{pending() === 1 ? "" : "s"} read at build
+							</span>
+						</Show>
 					</span>
 				</div>
 
@@ -88,8 +99,9 @@ export default function MaterialList(props: Props) {
 									<button
 										type="button"
 										onClick={() => props.onEdit(entry)}
-										class="min-w-0 flex-1 text-left"
-										title="Load this text into the editor to correct it"
+										disabled={isPending(entry)}
+										class="min-w-0 flex-1 text-left disabled:cursor-default"
+										title={isPending(entry) ? "Read when you build" : "Load this text into the editor to correct it"}
 									>
 										<span class="flex flex-wrap items-baseline gap-2">
 											<span class="font-mono text-[10px] text-muted-foreground">s{index() + 1}</span>
@@ -129,33 +141,11 @@ export default function MaterialList(props: Props) {
 
 /** One line saying what produced this text, so a model-read page is never passed off as the source. */
 function provenance(entry: MaterialEntry): string {
+	// A stored file was uploaded, not read: the run's process panel is where "8 pictures read" appears.
+	// Saying it here would mean reading the file twice, which is the delay this path removes.
+	if (isPending(entry)) return `uploaded · ${formatBytes(entry.bytes ?? 0)} · read when you build`;
 	const chars = `${entry.text.length.toLocaleString("en")} chars`;
-	const note = entry.note;
-	if (note.source === "pdf") {
-		const scanned = note.scannedPages ?? 0;
-		const pages = note.pages?.length ?? 0;
-		const parts = [`${pages} page${pages === 1 ? "" : "s"}`, chars];
-		parts.push(scanned > 0 ? `${scanned} read by the model` : "from the text layer");
-		if ((note.imagesRead ?? 0) > 0) parts.push(`${note.imagesRead} picture(s) read`);
-		if ((note.emptyPages ?? 0) > 0) parts.push(`${note.emptyPages} empty`);
-		const skipped = (note.skippedPages ?? 0) + (note.imagesSkipped ?? 0);
-		if (skipped > 0) parts.push(`${skipped} not read (limit)`);
-		return parts.join(" · ");
-	}
-	if (note.source === "audio") {
-		const parts = [note.durationSec ? formatDuration(note.durationSec) : "audio", chars];
-		if (note.language) parts.push(`language ${note.language}`);
-		return parts.join(" · ");
-	}
-	if (note.source === "image") {
-		return `photo · ${chars} · read by the model`;
-	}
-	if (note.source === "docx" || note.source === "pptx") {
-		const what = note.source === "pptx" ? `${note.slides ?? 0} slides` : "word document";
-		const parts = [what, chars, "from the file — no model call"];
-		if ((note.pictures ?? 0) > 0) parts.push(`${note.pictures} picture(s) not read`);
-		return parts.join(" · ");
-	}
-	if (note.source === "text-file") return `file · ${chars}`;
+	if (entry.note.edited) return `${chars} · edited by you`;
+	if (entry.note.source === "text-file") return `file · ${chars}`;
 	return `pasted text · ${chars}`;
 }
