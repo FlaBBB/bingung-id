@@ -127,7 +127,7 @@ account flow); none may bypass grounding or the repair loop.
 
 ## 6. Prompt rules (do not delete)
 
-Current version: `extract-17` (`lib/prompt.ts`). The checks behind every rule are in `lib/quality.ts`; the
+Current version: `extract-18` (`lib/prompt.ts`). The checks behind every rule are in `lib/quality.ts`; the
 evidence and thresholds are in `docs/research/concept-map-quality.md`. Every prompt edit bumps the version —
 past and future maps are only comparable when the rules that produced them are named.
 

@@ -276,6 +276,35 @@ describe("repair loop", () => {
 		expect(seen[1]!.relations).toEqual([]);
 	});
 
+	test("a definition back onto its category is dropped from the delivered map, not shipped", async () => {
+		const lecture =
+			"JOIN memiliki jenis INNER JOIN dan LEFT JOIN. INNER JOIN menampilkan baris. LEFT JOIN menampilkan baris kiri. JOIN adalah teknik menggabungkan tabel.";
+		const unsound: DraftMap = {
+			concepts: [
+				{ key: "c1", label: "JOIN" },
+				{ key: "c2", label: "INNER JOIN" },
+				{ key: "c3", label: "LEFT JOIN" },
+				{ key: "c4", label: "baris" },
+			],
+			propositions: [
+				{ concept: "c1", link: "memiliki jenis", to: "c2", evidence: "JOIN memiliki jenis INNER JOIN" },
+				{ concept: "c1", link: "memiliki jenis", to: "c3", evidence: "JOIN memiliki jenis LEFT JOIN" },
+				{ concept: "c2", link: "menampilkan", to: "c4", evidence: "INNER JOIN menampilkan baris" },
+				{
+					concept: "c2",
+					link: "menampilkan hanya baris yang cocok di",
+					to: "c1",
+					evidence: "INNER JOIN menampilkan baris",
+				},
+			],
+			root: "c1",
+		};
+		const result = await draftWithRepair(lecture, async () => unsound);
+		const delivered = result.draft?.propositions ?? [];
+		expect(delivered.map((proposition) => proposition.link)).not.toContain("menampilkan hanya baris yang cocok di");
+		expect(result.dropped.join(" ")).toContain("menampilkan hanya baris yang cocok di");
+	});
+
 	test("ungrounded relations are dropped before the draft is judged", async () => {
 		const drafter: Drafter = async () => fullDraft(true);
 		const result = await draftWithRepair(transcript, drafter);

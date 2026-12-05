@@ -20,6 +20,7 @@ import { type GroundingMaterial, type Kit, buildKit, draftToMap, normaliseForGro
 import { MIN_TRANSCRIPT } from "@/lib/limits.ts";
 import { type LlmConfig, extractItems, llmDrafter } from "@/lib/llm.ts";
 import { PROMPT_VERSION, TOPIC_PROMPT_VERSION } from "@/lib/prompt.ts";
+import { checkQuality } from "@/lib/quality.ts";
 import { chatBinding, draftingConfigFromEnv } from "@/providers/registry.ts";
 import { ProviderError } from "@/providers/contract.ts";
 import { clientIp, enterLlmGate, refusedReply } from "@/lib/llm-gate.ts";
@@ -250,6 +251,7 @@ async function runMap(args: { material: Material; cfg: LlmConfig; focus?: string
 		words: text.trim().split(/\s+/).filter(Boolean).length,
 		sources: args.material.working.sources.length,
 	});
+	const bounds = focused ? { minConcepts: 5, maxConcepts: 12 } : undefined;
 	const result = await draftWithRepair(
 		text,
 		llmDrafter(
@@ -259,7 +261,7 @@ async function runMap(args: { material: Material; cfg: LlmConfig; focus?: string
 			focused ? { topics: args.focus! } : undefined,
 		),
 		groundingFor(args.material),
-		focused ? { minConcepts: 5, maxConcepts: 12 } : undefined,
+		bounds,
 		tracer,
 	);
 	const draft = result.draft;
@@ -273,13 +275,19 @@ async function runMap(args: { material: Material; cfg: LlmConfig; focus?: string
 		attempts: result.attempts,
 		map: map !== null,
 	});
+	// The run screen reports every problem the delivered map has, SOFT included. The repair loop
+	// deliberately only sends soft warnings back when there are many (a couple of them are not worth
+	// another model call), but hiding them from the run hid the two that mattered most: a link used
+	// four times, and a kind/link pair the spine requires. A report is not a retry decision.
+	const report = draft ? checkQuality(draft, text, bounds) : null;
+
 	return {
 		draft,
 		map,
 		kit: map ? buildKit(map) : null,
 		dropped: result.dropped.length,
 		attempts: result.attempts,
-		problems: result.problems,
+		problems: report ? [...report.hard, ...report.soft] : result.problems,
 		durationMs,
 		buildId,
 		trace,

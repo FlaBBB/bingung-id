@@ -85,7 +85,7 @@ describe("link wording (concept-map notes §3)", () => {
 					`rekursi | ${text} | base case`,
 					"recursive case | menambah | call stack",
 					"memoisasi | mempercepat | Fibonacci rekursif",
-					"base case | menghentikan | rekursi",
+					"base case | menghentikan | pemanggilan",
 				],
 				"rekursi",
 			),
@@ -103,13 +103,64 @@ describe("link wording (concept-map notes §3)", () => {
 		]);
 	});
 
-	test("a phrase may be longer than three words, a full sentence may not", () => {
-		// extract-12 follows the prototype branch here: "membuat jumlah tahapan tetap sama" is a phrase
-		// a lecturer says, while cutting every link to three words forced vaguer claims.
+	test("a verb phrase may be longer than three words, a full sentence may not", () => {
+		// Cañas' own map uses "is the capacity to do" (5 words), so length alone is not the rule: the
+		// link must stay a verb phrase whose object is the target concept.
 		expect(problems("menghindari perhitungan ulang total")).toEqual([]);
 		expect(problems("ini membuat jumlah tahapan tetap sama")).toEqual([
 			'proposition link "ini membuat jumlah tahapan tetap sama" is a full sentence; keep it a phrase and move the claim into concepts',
 		]);
+	});
+
+	test("a clause inside the link is rejected: its object belongs in a concept", () => {
+		expect(problems("menampilkan hanya baris yang cocok di kedua tabel")).toEqual([
+			'proposition link "menampilkan hanya baris yang cocok di kedua tabel" carries a clause; keep the relation in the link and make its object a concept (e.g. "baris yang cocok")',
+		]);
+	});
+
+	test("a linking phrase grown past a verb phrase is rejected without a clause marker", () => {
+		expect(problems("menampilkan semua baris dari tabel kiri dan")).toEqual([
+			'proposition link "menampilkan semua baris dari tabel kiri dan" is 7 words long; a linking phrase is the verb, not the claim — keep the relation and make its object a concept',
+		]);
+	});
+
+	test("a link that carries its own object is rejected even without a clause marker", () => {
+		// The SQL deck's five definitions: "INNER JOIN --menampilkan ...--> JOIN" reads as one long
+		// sentence and connects the pair twice. Neither a full sentence nor a clause, yet not a relation.
+		const bad = draft([
+			"JOIN | memiliki jenis | INNER JOIN",
+			"INNER JOIN | menampilkan semua baris dari tabel kiri | JOIN",
+		], "JOIN");
+		const text = checkQuality(bad, null).hard.join("\n");
+		expect(text).toContain("runs back along the pair");
+	});
+
+	test("two ordinary relations may face each other; only a definition back to its category is rejected", () => {
+		// GROUP BY -> HAVING and HAVING -> GROUP BY are both true ("memfilter grup", "diproses
+		// setelah"). The rule is tied to the membership link, not to the pair alone.
+		const twoWay = draft([
+			"GROUP BY | memfilter grup menggunakan | HAVING",
+			"HAVING | diproses setelah | GROUP BY",
+			"GROUP BY | mengelompokkan | baris",
+			"SELECT | memakai | GROUP BY",
+		], "SELECT");
+		const text = checkQuality(twoWay, null).hard.join("\n");
+		expect(text).not.toContain("runs back along the pair");
+	});
+
+	test("the corrected shape passes: the verb stays in the link, the object becomes a concept", () => {
+		const good = draft([
+			"JOIN | memiliki jenis | INNER JOIN",
+			"JOIN | memiliki jenis | LEFT JOIN",
+			"INNER JOIN | hanya menampilkan | baris yang cocok",
+			"baris yang cocok | terdapat di | kedua tabel",
+			"LEFT JOIN | menampilkan | seluruh baris tabel kiri",
+		], "JOIN");
+		const text = checkQuality(good, null).hard.join("\n");
+		expect(text).not.toContain("runs back along the pair");
+		expect(text).not.toContain("carries a clause");
+		// A category that enumerates its kinds repeats one label on purpose; that is not a warning.
+		expect(text).not.toContain("used");
 	});
 
 	test("a link that repeats a node label is rejected", () => {

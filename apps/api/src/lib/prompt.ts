@@ -32,6 +32,12 @@
  * against an outside source even when the search had found one. The harness now reads the top hits
  * and the prompt shows the page text; when no page can be read, the snippet stands in as before.
  *
+ * extract-18 keeps the object out of the linking phrase. Audited run 57240d38 (SQL deck) delivered
+ * five propositions shaped "INNER JOIN --menampilkan hanya baris yang cocok di kedua tabel--> JOIN":
+ * the link carried the definition and the arrow ran back into the category, so the kit shipped a
+ * sentence as a connector and the pair was connected twice. The link is now the verb alone, its
+ * object becomes a concept, and a definition may not point back at the category it belongs to.
+ *
  * extract-17 reads a long PDF in pages instead of refusing it. A 36-page deck hit the 20-page cap and
  * was reported as a failure with nothing read; the read action now takes a page window and a partial
  * read comes back as content with the rest named, so the model chooses whether to ask for more.
@@ -54,7 +60,7 @@
  * is built.
  */
 
-export const PROMPT_VERSION = "extract-17";
+export const PROMPT_VERSION = "extract-18";
 
 /**
  * What the learner chose to map, when the gate asked.
@@ -164,6 +170,11 @@ Rules:
 - When the lecture lists kinds of something ("ada empat …", "jenisnya …", "contohnya …"), include every kind
   the lecturer names and the category they belong to — the category is usually the root. The map is read as
   "these are kinds of that", so the category and its kinds must both survive.
+- When the lecture defines a kind by what it returns or matches ("menampilkan hanya baris yang cocok di kedua
+  tabel"), include the object of that definition as a concept too ("baris yang cocok", "kedua tabel"). Without
+  it the definition has nowhere to go and the relation stage can only hang it back on the category. Each
+  kind's object is usually different (INNER keeps matching rows, LEFT keeps every left row), so do not give
+  five kinds one shared object.
 ${repair}
 
 ${materialSection(material, renderBuildFocus(focus))}`;
@@ -293,13 +304,25 @@ Rules:
   NAME THE LINK BETWEEN A THING AND ITS EXAMPLE: a notation and the algorithm it is measured on are
   related ("binary search berjalan dalam O(log N)"), not merely siblings under the root. If the lecture
   uses an example to explain a term, say so with a relation between them.
-  At most one proposition per pair of concepts.
+  At most one proposition per pair of concepts, in one direction: a pair never gets a second proposition
+  running back.
 - LINK — read it out loud first. "<concept> <link> <to>" must be a sentence a lecturer would say in class, in
   the transcript's language. If it sounds like a word-for-word translation from English, it is wrong.
-  Length follows clarity: prefer 1-3 words, but a longer phrase is right when a bare verb cannot be
-  understood. "O(1) menjaga jumlah tahapan" says nothing; "O(1) membuat jumlah tahapan tetap sama"
-  is what the lecturer means. The link is a phrase, never a full sentence ("jumlah tahapan menjadi
-  tetap karena data bertambah" is two propositions).
+  THE LINK IS THE VERB, NOT THE CLAIM. Keep the verb in the link; everything after it is the target
+  concept. "INNER JOIN --menampilkan hanya baris yang cocok di kedua tabel--> JOIN" is wrong twice:
+  the link carries its own object, and the arrow runs back into the category the kind belongs to.
+  Write "INNER JOIN --hanya menampilkan--> baris yang cocok" and make "baris yang cocok" a concept.
+  "O(1) --membuat jumlah tahapan tetap sama--> jumlah tahapan" repeats the object in the link and in
+  the node; write "O(1) --membuat--> jumlah tahapan tetap". If the lecture's definition needs a third
+  idea, add it as a concept and split the proposition in two.
+  Length follows the verb: 1-3 words, up to 5 when the verb needs its complement ("tumbuh kuadratik
+  terhadap"), never a clause ("baris yang ...", "ketika ..."). The link is a phrase, never a full
+  sentence ("jumlah tahapan menjadi tetap karena data bertambah" is two propositions).
+  A DEFINITION IS NEVER A PROPOSITION BACK TO THE CATEGORY. "X --jenis dari--> Y" already says X is a
+  kind of Y; do not add "X --<its definition>--> Y" — that reads as one long sentence and the pair is
+  connected twice. Use a concept from the list that the definition is about ("baris yang cocok",
+  "kedua tabel"); if there is none, park the definition instead of pointing it at the category, and never
+  force every kind onto one shared object — a definition that is false for a kind is worse than a parked one.
   Prefer this vocabulary: short, common and reusable is exactly what the kit needs.
       definition or kind: adalah, merupakan, jenis dari, bagian dari
       example: adalah contoh, contohnya   (the example is the subject: "faktorial adalah contoh rekursi")
@@ -320,8 +343,10 @@ Rules:
   complement that makes it a sentence ("tumbuh kuadratik terhadap", "berkurang setengahnya").
   Never a verb whose effect the reader cannot see ("menjaga", "mengatur", "menangani", "berhubungan dengan"):
   say what it makes the other concept do.
-  The link must not contain a concept label, and no link label may be used more than twice. Two examples may
-  share "adalah contoh"; two unrelated relations may not share one label.
+  The link must not contain a concept label and must not carry its own object. A link label may repeat
+  only for the members of one category (every kind of Y joins to Y with the same phrase); any other
+  label is used at most twice. Two examples may share "adalah contoh"; two unrelated relations may not
+  share one label.
 - If the lecture explains a process or a change (growth, a loop, recursion, sorting, searching), state what
   actually changes: "tumbuh kuadratik terhadap", "membagi dua", "tidak bergantung pada". A link that only says
   two things move together ("bertambah seiring") names no relation.

@@ -66,10 +66,17 @@ const VAGUE: Record<string, true> = {
 
 /**
  * A full sentence, not a linking phrase: it starts with a subject pronoun, or joins two clauses
- * with a conjunction, or carries a finite subject-verb pair. "menjaga" and "membuat jumlah tahapan
- * tetap sama" both pass; "big O menunjukkan bahwa jumlah tahapan tetap" does not.
+ * with a conjunction, or carries a finite subject-verb pair. "menjaga" and "menambah satu tahapan"
+ * both pass; "big O menunjukkan bahwa jumlah tahapan tetap" does not.
  */
 const SENTENCE = /^\s*(?:ini|itu|yang|dia|ia|mereka|kita|kalian|saya)\b|\b(?:sehingga|karena|sedangkan|apabila|meskipun|bahwa)\b/;
+
+/**
+ * A clause hidden in the link: the link still carries its own object ("menampilkan hanya baris yang
+ * cocok di kedua tabel") instead of naming the relation. The relative or subordinate marker is what
+ * gives it away — a linking phrase is the verb, and everything after it belongs to the target concept.
+ */
+const CLAUSE = /\b(?:yang|ketika|jika|apabila|sehingga|karena|selama|saat|agar|supaya)\b/i;
 
 /** Labels that state the same relation in different words (B8): pick one, use it everywhere. */
 const SYNONYM_GROUPS: string[][] = [
@@ -84,6 +91,21 @@ const NEGATED = /(?:^|\s)(?:tidak|bukan|tak)\s/;
 
 /** A link that names membership: the one relation a family of kinds is joined by. */
 const KIND_LINK = /(?:jenis|bagian|termasuk|merupakan|macam|kategori)/i;
+
+/**
+ * A link that is a definition, not a relation.
+ *
+ * Either it carries a clause of its own ("baris yang cocok", "ketika ada kecocokan"), or it has grown
+ * past any verb phrase a lecturer would say: Cañas' own map tops out at five words, and seven is where
+ * the phrase stops being a relation and starts being the claim.
+ */
+export const linkCarriesClause = (link: string): boolean => {
+	const words = wordCount(link);
+	return words >= 7 || (words >= 4 && CLAUSE.test(link));
+};
+
+/** True for the membership phrase that joins a kind to its category. */
+export const isKindLink = (link: string): boolean => KIND_LINK.test(link);
 
 /** "ada empat", "jenisnya", "terdiri dari", "contohnya": the lecture is naming a family. */
 const ENUMERATION = /(?:ada\s+(?:dua|tiga|empat|lima|enam)|jenisnya|macamnya|terdiri\s+dari|kategorinya)/i;
@@ -218,11 +240,16 @@ export function checkQuality(draft: DraftMap, transcript: string | null, bounds?
 	const conceptLabels = draft.concepts.map((concept) => squash(concept.label)).filter((text) => text.length >= 3);
 	for (const proposition of draft.propositions) {
 		const link = proposition.link;
-		// A link may be as long as clarity needs ("membuat jumlah tahapan tetap sama"), but it must
-		// stay a phrase: a full sentence puts a second proposition on the line and hides an idea
-		// that belongs in a concept.
+		// A link names the relation, never the claim: the verb stays, its object becomes a concept.
+		// "menampilkan hanya baris yang cocok di kedua tabel" is a definition wearing a link's clothes.
 		if (SENTENCE.test(link)) {
 			hard.push(`proposition link "${link}" is a full sentence; keep it a phrase and move the claim into concepts`);
+		} else if (linkCarriesClause(link)) {
+			hard.push(
+				wordCount(link) >= 7 && !CLAUSE.test(link)
+					? `proposition link "${link}" is ${wordCount(link)} words long; a linking phrase is the verb, not the claim — keep the relation and make its object a concept`
+					: `proposition link "${link}" carries a clause; keep the relation in the link and make its object a concept (e.g. "baris yang cocok")`,
+			);
 		}
 		const squashed = squash(link);
 		const inside = conceptLabels.find((text) => squashed.includes(text));
@@ -280,27 +307,37 @@ export function checkQuality(draft: DraftMap, transcript: string | null, bounds?
 	} else if (tierBShare > LIMITS.softTierBShare) {
 		soft.push(`proposition links somewhat generic: ${tierB.length}/${P} use ${tierBList}`);
 	}
-	const linkUses = new Map<string, number>();
-	for (const p of draft.propositions) linkUses.set(norm(p.link), (linkUses.get(norm(p.link)) ?? 0) + 1);
-	for (const [link, uses] of linkUses) {
-		if (uses > 2) soft.push(`proposition link "${link}" is used ${uses} times (max 2): identical links are interchangeable in the kit`);
-	}
+	// No "used N times" limit: a category that enumerates its kinds repeats one label on purpose
+	// (the spine), and that is the relation the kit should teach. A generic link used for unrelated
+	// relations is caught by the Tier B share above and by the prompt's own vocabulary list.
 
 	// C. Structure
 	const inDegree = new Map<string, number>();
 	const outDegree = new Map<string, number>();
 	const neighbours = new Map<string, Set<string>>(draft.concepts.map((c) => [c.key, new Set<string>()]));
-	const pairs = new Set<string>();
+	const directed = new Map<string, string>();
 	for (const p of draft.propositions) {
 		inDegree.set(p.to, (inDegree.get(p.to) ?? 0) + 1);
 		outDegree.set(p.concept, (outDegree.get(p.concept) ?? 0) + 1);
 		neighbours.get(p.concept)?.add(p.to);
 		neighbours.get(p.to)?.add(p.concept);
-		const pair = [p.concept, p.to].sort().join("|");
-		if (pairs.has(pair)) {
+		const forward = `${p.concept}|${p.to}`;
+		const backward = `${p.to}|${p.concept}`;
+		// A kind/definition pair is connected once. When the existing edge is the membership one
+		// ("JOIN --memiliki jenis--> INNER JOIN"), a proposition running back is almost always the
+		// definition forced onto the category ("INNER JOIN --menampilkan ...--> JOIN"), which reads as
+		// one long sentence. Two ordinary relations may legitimately face each other ("GROUP BY
+		// --memfilter grup menggunakan--> HAVING" and "HAVING --diproses setelah--> GROUP BY"), so the
+		// check is tied to the membership link, not to the pair alone.
+		const membership = directed.get(backward);
+		if (membership !== undefined && isKindLink(membership)) {
+			hard.push(
+				`proposition "${nameOf(p.concept)} ${p.link} ${nameOf(p.to)}" runs back along the pair "${nameOf(p.to)}" / "${nameOf(p.concept)}", whose other edge is the membership link "${membership}"; a definition is not a relation back to its category — attach the claim to the concept it is about, or park it`,
+			);
+		} else if (directed.has(forward)) {
 			hard.push(`two propositions join the same pair "${nameOf(p.concept)}" / "${nameOf(p.to)}"; keep the one the lecturer states`);
 		}
-		pairs.add(pair);
+		directed.set(forward, p.link);
 	}
 	const top = (degrees: Map<string, number>) =>
 		[...degrees.entries()].reduce<[string | null, number]>((best, entry) => (entry[1] > best[1] ? entry : best), [null, 0]);
