@@ -4,7 +4,7 @@ import { isLegacyOffice } from "@/ingest/office.ts";
 import { ingestLimits } from "@/lib/ingest-limits.ts";
 import { readUploadForm, textField } from "@/lib/multipart.ts";
 import { removeUpload, saveUpload, UPLOAD_TTL_MS } from "@/lib/uploads.ts";
-import { authPlugin } from "@/routes/auth-plugin.ts";
+import { localPlugin } from "@/routes/local-plugin.ts";
 
 /**
  * Attachments that are stored now and read later.
@@ -19,8 +19,10 @@ import { authPlugin } from "@/routes/auth-plugin.ts";
  * trust an extension; a file this server cannot read is refused here, before anything is stored.
  */
 export const uploadRoutes = new Elysia({ name: "uploads" })
-	.use(authPlugin)
-	.guard({ auth: true })
+	.use(localPlugin)
+	// A session in production; the fixed local identity on `/app`'s own machine, where the
+	// workbench is the only caller and asking it to sign in would defeat the point.
+	.guard({ localAuth: true })
 	/**
 	 * POST /api/uploads
 	 * multipart: file=<any supported>[, language=id|en|auto]

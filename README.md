@@ -11,17 +11,18 @@ Team: **Paguyuban Lara Ati** — Naufal Ardian, Aqsa Herry Prastyo, Fikri Muhamm
 
 | Layer | Scope | Status |
 |---|---|---|
-| **Prototype** | build workbench at `/app`: stored runs, their outputs (reference map, pre/post question pairs) and the process that produced them | 🟢 see `docs/status.md` |
+| **Prototype** | build workbench at `/app` (**local-only**, no account): stored runs, their outputs (reference map, pre/post question pairs) and the process that produced them | 🟢 see `docs/status.md` |
 | **L1 — Core flow** | text → AI map + items → confidence-rated pre-test → rebuild → feedback → post-test → personal result | 🟡 runs end to end at `/maps` (live drafting needs `LLM_API_KEY` and a signed-in account) |
 | **Accounts + dashboard** | email/password sign-up for `student`/`lecturer`, finished runs stored per account, progress overview at `/dashboard` | 🟢 built and browser-verified; password change and reset (the link goes to the server log — no mailer), no verification email |
 | **L2 — Class** | class + join code → lecturer approves map/items → class topic map | 🟡 class creation, join code and an anonymous aggregate at `/classes`; material upload, map approval and a class session are not built — see `docs/scope-l2.md` |
 | **L3 — Expansion** | practice mode, peer suggestions, cross-session history | ⚪ out of scope |
 
-The prototype at `/app` is a **build workbench**, not a learner walkthrough. Sign in, then start a run or open one
-you built earlier: each run keeps what went in (sources and the working character count), what came out (reference
-map, kit, five pre-test/post-test pairs with the correct option and each distractor's misconception) and the process
-that produced it (every stage, tool call, rewrite and failure), opened in the trajectory panel that belongs to that
-run. The learner flow itself lives on the account side at
+The prototype at `/app` is a **build workbench**, not a learner walkthrough. It is served only by a local process
+(a deployed build answers `404`) and asks for no account: start a run or open any run already stored on that machine —
+every run, not one account's — and each one keeps what went in (sources and the working character count), what came
+out (reference map, kit, five pre-test/post-test pairs with the correct option and each distractor's misconception)
+and the process that produced it (every stage, tool call, rewrite and failure), opened in the trajectory panel that
+belongs to that run. The learner flow itself lives on the account side at
 `/maps` — map, pre-test, board, post-test, result — so the prototype can be read without playing the student.
 
 The learner flow works end to end at `/maps`: the map and kit are generated → five pre-test items with a confidence
@@ -136,14 +137,14 @@ bun run lint && bun run typecheck && bun run test && bun run build   # what CI r
 bun run start        # serve the production build on :3000
 ```
 
-Open http://localhost:5173 (landing), http://localhost:5173/sign-up to make an account, then http://localhost:5173/app
-for the build workbench or http://localhost:5173/dashboard for the account overview. `/app` needs a session: every
-run is stored against it.
+Open http://localhost:5173 (landing) and http://localhost:5173/app for the build workbench — it is local-only and
+needs no account, and it lists every run stored on the machine. http://localhost:5173/sign-up makes an account for
+the product side: http://localhost:5173/dashboard, `/maps` and `/classes`.
 Working on one landing section? `http://localhost:5173/preview.html?only=Demo` renders just that file.
 
 **Accounts and storage need nothing extra in development.** The SQLite file is created on first boot at
 `./.data/bingung.db` (gitignored; override with `DATABASE_PATH`, `:memory:` under `NODE_ENV=test`), and Better Auth
-uses a built-in development secret outside production. Four variables matter in production:
+uses a built-in development secret outside production. These variables matter in production:
 
 | Variable | Purpose |
 |---|---|
@@ -151,11 +152,12 @@ uses a built-in development secret outside production. Four variables matter in 
 | `BETTER_AUTH_SECRET` | signs session cookies; **the server refuses to boot in production without it** (`openssl rand -base64 32`) |
 | `BETTER_AUTH_URL` | public origin the cookie is issued for (empty → `http://localhost:$PORT`) |
 | `WEB_ORIGIN` | extra origins allowed to call `/api/auth/*`, comma separated; localhost is always allowed |
+| `PROTOTYPE` | `on`/`off`; overrides the rule that serves `/app` unless `NODE_ENV=production` |
 
 To reset all accounts and stored runs in development, stop the server and delete `.data/`.
 
 **No API key?** A build answers with a sentence instead of a map; the workbench still lists the runs already stored
-for the account. The old offline demos (OOP inheritance, the Big O course) still exist as fixtures under
+on the machine. The old offline demos (OOP inheritance, the Big O course) still exist as fixtures under
 `apps/web/src/app/fixtures/`, but nothing routes to them any more — they belonged to the learner flow that moved to
 `/maps`.
 

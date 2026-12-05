@@ -16,9 +16,6 @@ export default function Footer() {
               <a href="/sign-up" class={LINK_INLINE}>
                 Create an account
               </a>
-              <a href="/app" class={LINK_INLINE}>
-                Open the demo
-              </a>
             </p>
           </div>
           <div class="text-sm text-muted md:text-right">

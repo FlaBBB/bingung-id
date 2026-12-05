@@ -287,6 +287,12 @@ length the model actually sent. The trace never leaves the request that produced
 
 ### The workbench: stored runs (added 2026-12-02)
 
+**Local-only, no session.** `/app` is a test harness, not a product surface: the server that serves it is a local
+process (`NODE_ENV !== "production"`, or `PROTOTYPE=on`), and a deployed build answers `404` for the page and for
+these routes. Because there is no second person on the machine, the routes need no account and are not
+account-scoped: the list is every stored run and `/:id` opens any of them. A signed-in local call is still stored
+against its account; a signed-out one is stored against the fixed `local-workbench` row.
+
 A run's **failure report** is derived from its trace when it is stored: every `tool.result` with `ok: false`
 (a page that could not be read, a search that failed) and every `stage.error` (a model call that threw),
 with the URL or query that failed and the reason. `POST /api/runs` writes `failureCount` and the list beside
@@ -295,9 +301,9 @@ build, not an exception that vanished.
 
 | Route | Purpose |
 |---|---|
-| `POST /api/runs` | material → the same build `/api/build` performs, **stored**: the map, the kit, the question pairs, the problems, the material and the process trace. Metered like `/api/build` (one drafting attempt per call). A failed build stores a row with `status: "error"` and the reason, so a failure is findable too. A build that finished with failed tool calls or a model stage that threw keeps those in the same row: see the failure report below. The reply is the whole run. |
-| `GET /api/runs` | the caller's runs, newest first: id, time, status, model, prompt version, attempts, durations, counts, **failure count**, source labels. No outputs, no trace, no material text. |
-| `GET /api/runs/:id` | one run with its outputs, material text, **failure report** (`failureDetail`) and trace. 404 for an id the caller does not own — ownership is part of the lookup, not a check afterwards. |
+| `POST /api/runs` | material → the same build `/api/build` performs, **stored**: the map, the kit, the question pairs, the problems, the material and the process trace. No session, but metered like every other paid route (`lib/llm-gate.ts`): a workbench build charges the local identity's daily budget, so the bill is bounded even when the workbench is opened on a server with `PROTOTYPE=on`. A failed build stores a row with `status: "error"` and the reason, so a failure is findable too. A build that finished with failed tool calls or a model stage that threw keeps those in the same row: see the failure report below. The reply is the whole run. |
+| `GET /api/runs` | every run on the machine, newest first: id, time, status, model, prompt version, attempts, durations, counts, **failure count**, source labels. No outputs, no trace, no material text. |
+| `GET /api/runs/:id` | one run with its outputs, material text, **failure report** (`failureDetail`) and trace. 404 for an id that is not stored. |
 
 Ingest and the LLM routes are the metered ones; see the daily cap in `docs/status.md`.
 

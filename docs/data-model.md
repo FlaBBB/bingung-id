@@ -103,8 +103,11 @@ same events the trajectory panel reads) and the failure report (`failures`, JSON
 derived from the trace when the run is stored). The denormalised columns — `concept_count`,
 `proposition_count`, `item_count`, `failure_count`, `attempts`, the two durations, `status`,
 `model`, `prompt_version` — exist so the list screen never parses a 40-100 kB document. Rows belong to
-`user` and cascade with it; `GET /api/runs/:id` looks up by `(user_id, id)`, so another account's
-run is a 404 rather than a permission check.
+`user` and cascade with it, but the ownership is provenance, not access control: `/app` is local-only
+and its reads are not scoped, so `GET /api/runs` lists every row and `GET /api/runs/:id` looks up by
+`id` alone. A build made without a session is stored against the fixed `local-workbench` user row
+(created on first use) so the foreign key holds; a signed-in local build is stored against its
+account.
 
 ### `class` and `class_member` — the lecturer slice
 

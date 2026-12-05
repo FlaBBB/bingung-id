@@ -5,11 +5,12 @@ import type { ConceptMap, TestItem } from "@/lib/types.ts";
 import { app } from "@/index.ts";
 
 /**
- * The workbench's storage contract: a run survives the tab, and only its owner can read it.
+ * The workbench's storage contract: a run survives the tab, and every run on the machine is readable.
  *
- * The DDL/schema round trip is covered by `db.test.ts`; here the point is the JSON boundary (the
- * material, outputs and trace are documents stored as text) and the two HTTP reads the list screen
- * depends on.
+ * `/app` is local-only (see `lib/prototype-mode.ts`), so there is no other account to hide a row
+ * from: the list is the machine's history and a run opens by id. The DDL/schema round trip is
+ * covered by `db.test.ts`; here the point is the JSON boundary (the material, outputs and trace are
+ * documents stored as text) and the two HTTP reads the list screen depends on.
  */
 
 let counter = 0;
@@ -126,8 +127,8 @@ describe("stored runs", () => {
 		await new Promise((resolve) => setTimeout(resolve, 5));
 		const second = await stored(userId);
 
-		const rows = await listRuns(userId, 40, db);
-		expect(rows.map((row) => row.id)).toEqual([second.id, first.id]);
+		const rows = await listRuns(40, db);
+		expect(rows.map((row) => row.id).indexOf(second.id)).toBeLessThan(rows.map((row) => row.id).indexOf(first.id));
 
 		const summary = runSummary(rows[0]!) as unknown as Record<string, unknown>;
 		expect(summary.outputs).toBeUndefined();
@@ -139,12 +140,10 @@ describe("stored runs", () => {
 		});
 	});
 
-	test("another account's run is not readable", async () => {
+	test("a run opens by id whichever account built it", async () => {
 		const owner = await signUp();
-		const other = await signUp();
 		const row = await stored(owner.userId);
-		expect(await getRun(owner.userId, row.id, db)).not.toBeNull();
-		expect(await getRun(other.userId, row.id, db)).toBeNull();
+		expect((await getRun(row.id, db))?.id).toBe(row.id);
 	});
 });
 
@@ -194,38 +193,42 @@ describe("the failure report", () => {
 });
 
 describe("the run routes", () => {
-	test("the list needs a session", async () => {
+	test("the list answers without a session", async () => {
 		const response = await app.handle(new Request("http://localhost:3000/api/runs"));
-		expect(response.status).toBe(401);
-	});
-
-	test("an empty list is an empty array, not an error", async () => {
-		const { cookie } = await signUp();
-		const response = await app.handle(
-			new Request("http://localhost:3000/api/runs", { headers: { cookie } }),
-		);
 		expect(response.status).toBe(200);
 		const body = (await response.json()) as { runs?: unknown[] };
-		expect(body.runs).toEqual([]);
+		expect(Array.isArray(body.runs)).toBe(true);
 	});
 
 	test("a stored run is listed and can be opened, and an unknown id is a 404", async () => {
-		const { cookie, userId } = await signUp();
+		const { userId } = await signUp();
 		const row = await stored(userId);
 
-		const list = await app.handle(new Request("http://localhost:3000/api/runs", { headers: { cookie } }));
+		const list = await app.handle(new Request("http://localhost:3000/api/runs"));
 		const listed = (await list.json()) as { runs: { id: string; concepts: number; material: { text?: string } }[] };
-		expect(listed.runs.map((run) => run.id)).toEqual([row.id]);
-		expect(listed.runs[0]!.concepts).toBe(2);
-		expect(listed.runs[0]!.material.text).toBeUndefined();
+		const summary = listed.runs.find((run) => run.id === row.id);
+		expect(summary?.concepts).toBe(2);
+		expect(summary?.material.text).toBeUndefined();
 
-		const detail = await app.handle(new Request(`http://localhost:3000/api/runs/${row.id}`, { headers: { cookie } }));
+		const detail = await app.handle(new Request(`http://localhost:3000/api/runs/${row.id}`));
 		expect(detail.status).toBe(200);
 		const body = (await detail.json()) as { outputs?: { map?: { nodes: unknown[] } }; trace?: unknown[] };
 		expect(body.outputs?.map?.nodes).toHaveLength(3);
 		expect(body.trace).toHaveLength(TRACE.length);
 
-		const missing = await app.handle(new Request("http://localhost:3000/api/runs/does-not-exist", { headers: { cookie } }));
+		const missing = await app.handle(new Request("http://localhost:3000/api/runs/does-not-exist"));
 		expect(missing.status).toBe(404);
+	});
+
+	test("a run built by another account is listed too", async () => {
+		const owner = await signUp();
+		const viewer = await signUp();
+		const row = await stored(owner.userId);
+
+		const asViewer = await app.handle(
+			new Request("http://localhost:3000/api/runs", { headers: { cookie: viewer.cookie } }),
+		);
+		const listed = (await asViewer.json()) as { runs: { id: string }[] };
+		expect(listed.runs.map((run) => run.id)).toContain(row.id);
 	});
 });

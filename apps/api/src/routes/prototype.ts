@@ -43,6 +43,7 @@ import {
 import type { ConceptMap, DraftMap, TestItem } from "@/lib/types.ts";
 import { resolveUpload } from "@/lib/uploads.ts";
 import { authPlugin } from "@/routes/auth-plugin.ts";
+import { localPlugin } from "@/routes/local-plugin.ts";
 
 /**
  * Prototype API (transcript → map/kit/items → scoring), mounted by apps/api/src/index.ts.
@@ -391,6 +392,7 @@ async function llmStatus(probe: boolean) {
 
 export const prototypeRoutes = new Elysia({ name: "prototype" })
 	.use(authPlugin)
+	.use(localPlugin)
 	// Liveness probe for the container healthcheck; the web app reads `limits` from it.
 	// It stays cheap (no model call unless `?llm=probe`) and never fails on a missing model.
 	.get("/api/health", async ({ query }) => ({
@@ -509,7 +511,7 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 				gate.release();
 			}
 		},
-		{ auth: true, body: materialBody },
+		{ localAuth: true, body: materialBody },
 	)
 
 
@@ -608,6 +610,9 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 	 *
 	 * The workbench's one write. It is `/api/build` plus a row: same material parsing, same build,
 	 * same question pairs, and the trace and outputs are kept so the run can be opened again.
+	 *
+	 * No session is required and no daily budget is charged: this route exists only on a local
+	 * process (404 on a deploy), where the key and the database are the developer's own.
 	 */
 	.post(
 		"/api/runs",
@@ -670,24 +675,28 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 				gate.release();
 			}
 		},
-		{ auth: true, body: materialBody },
+		{ workbench: true, body: materialBody },
 	)
 
-	/** GET /api/runs — the workbench list: newest first, no outputs and no material text. */
-	.get("/api/runs", async ({ user }) => ({ runs: (await listRuns(user.id)).map(runSummary) }), { auth: true })
+	/**
+	 * GET /api/runs — the workbench list: newest first, no outputs and no material text.
+	 * Every run on this machine, not only the caller's: the workbench is local-only, so the
+	 * account a row was stored under is provenance, not an access rule.
+	 */
+	.get("/api/runs", async () => ({ runs: (await listRuns()).map(runSummary) }), { workbench: true })
 
-	/** GET /api/runs/:id — one run with its outputs and trace, owned by the caller. */
+	/** GET /api/runs/:id — one run with its outputs and trace, whoever built it. */
 	.get(
 		"/api/runs/:id",
-		async ({ params, set, user }) => {
-			const row = await getRun(user.id, params.id);
+		async ({ params, set }) => {
+			const row = await getRun(params.id);
 			if (!row) {
 				set.status = 404;
 				return { error: "That run does not exist." };
 			}
 			return runDetail(row);
 		},
-		{ auth: true, params: t.Object({ id: t.String({ minLength: 1, maxLength: 80 }) }) },
+		{ workbench: true, params: t.Object({ id: t.String({ minLength: 1, maxLength: 80 }) }) },
 	)
 
 	/**

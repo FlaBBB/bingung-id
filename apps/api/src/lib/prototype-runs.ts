@@ -9,7 +9,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { and, desc, eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { db, type Db } from "@/lib/db/index.ts";
 import { isRecord } from "@/lib/guards.ts";
 import { prototypeRun, type PrototypeRunRow } from "@/lib/db/schema.ts";
@@ -148,22 +148,21 @@ export async function saveRun(input: SaveRunInput, database: Db = db): Promise<P
 	return row;
 }
 
-/** Newest first: the workbench lists what was tried last at the top. */
-export async function listRuns(userId: string, limit = 40, database: Db = db): Promise<PrototypeRunRow[]> {
-	return database
-		.select()
-		.from(prototypeRun)
-		.where(eq(prototypeRun.userId, userId))
-		.orderBy(desc(prototypeRun.createdAt))
-		.limit(limit);
+/**
+ * Newest first, across every account.
+ *
+ * The workbench is local-only (see `lib/prototype-mode.ts`), so scoping this list to a session would
+ * hide exactly what it is for: on the machine where builds happen, the question is "what did the last
+ * runs do", not "which account made this row". The `user_id` column stays — the foreign key keeps a
+ * run attributable, and a signed-in local build is still stored against its account.
+ */
+export async function listRuns(limit = 40, database: Db = db): Promise<PrototypeRunRow[]> {
+	return database.select().from(prototypeRun).orderBy(desc(prototypeRun.createdAt)).limit(limit);
 }
 
-export async function getRun(userId: string, id: string, database: Db = db): Promise<PrototypeRunRow | null> {
-	const [row] = await database
-		.select()
-		.from(prototypeRun)
-		.where(and(eq(prototypeRun.userId, userId), eq(prototypeRun.id, id)))
-		.limit(1);
+/** One run by id, with no owner filter, for the same reason the list has none. */
+export async function getRun(id: string, database: Db = db): Promise<PrototypeRunRow | null> {
+	const [row] = await database.select().from(prototypeRun).where(eq(prototypeRun.id, id)).limit(1);
 	return row ?? null;
 }
 

@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import { join, normalize, sep } from "node:path";
 import { Elysia } from "elysia";
+import { prototypeEnabled } from "@/lib/prototype-mode.ts";
 
 // apps/api/src (dev) and apps/api/dist (bundled server) both sit two levels below apps/.
 const DIST = normalize(process.env.WEB_DIST ?? join(import.meta.dir, "../../web/dist"));
@@ -45,6 +46,12 @@ export const webRoutes = new Elysia({ name: "web" }).get("/*", async ({ path, re
   if (path === "/api" || path.startsWith("/api/")) {
     set.status = 404;
     return { error: "not_found" };
+  }
+  // `/app` is a local workbench (see lib/prototype-mode.ts). A deployed build must not serve it,
+  // and must not fall through to the SPA: the answer is a plain 404, not the landing page.
+  if ((path === "/app" || path.startsWith("/app/")) && !prototypeEnabled()) {
+    set.status = 404;
+    return new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
   }
   let decoded: string;
   try {

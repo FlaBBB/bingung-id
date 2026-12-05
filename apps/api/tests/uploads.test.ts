@@ -70,9 +70,19 @@ describe("POST /api/uploads", () => {
 		expect("chars" in body).toBe(false);
 	});
 
-	test("an anonymous caller cannot store a file", async () => {
-		const response = await upload("", fixture("text-layer.pdf"), "lecture.pdf", "application/pdf");
-		expect(response.status).toBe(401);
+	test("an anonymous caller is the local workbench, but only on a local process", async () => {
+		// `/app` needs no sign-in where it runs (lib/prototype-mode.ts): the workbench itself is the
+		// caller. A deployed build keeps the old answer, because there is no workbench to serve.
+		const local = await upload("", fixture("text-layer.pdf"), "lecture.pdf", "application/pdf");
+		expect(local.status).toBe(200);
+
+		process.env.PROTOTYPE = "off";
+		try {
+			const refused = await upload("", fixture("text-layer.pdf"), "lecture.pdf", "application/pdf");
+			expect(refused.status).toBe(401);
+		} finally {
+			delete process.env.PROTOTYPE;
+		}
 	});
 
 	test("a file this server cannot read is refused before it is stored", async () => {
