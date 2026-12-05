@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { graphHash, traceToSteps } from "@/lib/trajectory";
+import { forStorage, graphHash, traceToSteps } from "@/lib/trajectory";
 
 /**
  * The server's trace is a log; the panel shows a pipeline. This file pins the reading, because a
@@ -198,7 +198,7 @@ describe("trace to steps", () => {
 		expect(steps).toEqual([]);
 	});
 
-	test("a very long reply is kept readable instead of stored whole", () => {
+	test("a long reply is shown whole, and only the browser history keeps a capped copy", () => {
 		const steps = traceToSteps(
 			[
 				{ kind: "stage.start", stage: "relations", prompt: "p".repeat(9_000), promptChars: 9_000 },
@@ -207,8 +207,22 @@ describe("trace to steps", () => {
 			"build",
 			0,
 		);
-		expect(steps[0]!.request!.length).toBeLessThan(9_000);
-		expect(steps[0]!.request!.endsWith("…")).toBe(true);
+		expect(steps[0]!.reply).toHaveLength(9_000);
+		const stored = forStorage({ id: "r", startedAt: 0, status: "ok", sources: [], steps });
+		expect(stored.steps[0]!.request!.length).toBeLessThan(9_000);
+		expect(stored.steps[0]!.reply!.endsWith("…")).toBe(true);
+	});
+
+	test("the row says how long the model's reply was, not how much of it the trace kept", () => {
+		const steps = traceToSteps(
+			[
+				{ kind: "stage.start", stage: "relations", prompt: "p", promptChars: 1 },
+				{ kind: "stage.reply", stage: "relations", ms: 3_313, reply: "r".repeat(4_000), replyChars: 11_250, empty: false },
+			],
+			"build",
+			0,
+		);
+		expect(steps[0]!.detail).toBe("3313 ms · 11250 chars back");
 	});
 });
 

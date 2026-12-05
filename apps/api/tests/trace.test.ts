@@ -28,8 +28,12 @@ describe("process trace", () => {
 		expect(traceReply(`token ${"A".repeat(44)} here`)).toBe("token <redacted> here");
 	});
 
-	test("an enormous reply is capped instead of shipped whole", () => {
-		expect(traceReply("lorem ipsum ".repeat(1_000))).toHaveLength(4_000);
+	test("a full relation reply is kept whole, an enormous one is capped", () => {
+		// A 5 200-token relation reply is about 18 000 characters; the stored run must show all of it.
+		const relations = `{"propositions":[${'{"concept":"c1","link":"jenis dari","to":"c2","evidence":"INNER JOIN hanya mengembalikan baris yang memiliki pasangan"},'.repeat(150)}]}`;
+		expect(relations.length).toBeGreaterThan(17_000);
+		expect(traceReply(relations)).toBe(relations);
+		expect(traceReply("lorem ipsum ".repeat(5_000))).toHaveLength(20_000);
 	});
 
 	test("a key that slipped into a prompt is redacted", () => {

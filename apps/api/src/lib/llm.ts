@@ -118,6 +118,7 @@ async function traced(
 			stage,
 			ms: Date.now() - started,
 			reply: traceReply(reply),
+			replyChars: reply.length,
 			empty: reply.trim() === "",
 		});
 		return reply;
