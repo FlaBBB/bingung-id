@@ -100,7 +100,7 @@ them, and `RECONCILE_LOOP=off` restores the single search-then-read call that re
 | Weak map: vacuous/generic links, hub concept, disconnected parts, no root, flat hierarchy, no cross-link, label not in the transcript | `qualityProblems` → repair prompt | attempt 2, 3, then best draft | nothing |
 | Model returns invalid JSON | parse error → repair prompt | attempt 2, 3 | nothing |
 | Model reply cut at the token limit | `finishReason` recorded as `reply.truncated`; the relation budget scales with the proposition target (1200 + 220 × max, cap 5 200) | the same call retries at a lower effort, then with no reasoning at all | nothing |
-| Reasoning eats the whole drafting budget | reasoning allowance capped per effort (4k at `low`) and the ladder ends with `reasoning_effort` omitted; once reached, the process stays there | next call starts without reasoning | nothing |
+| Reasoning eats the whole drafting budget | reasoning allowance capped per effort (4k at `low`) and the ladder ends with `reasoning_effort: "none"` (never omitted: an omitted field is the model's default, which reasons); the empty rung is traced as `reasoning.exhausted`; once reached, the process stays there | next call starts without reasoning | nothing |
 | A page or a search cannot be read | public-address guard, 8 s/page, "not a readable page"; the failure is recorded | the snippet stands in for the page; the run's failure report names it | nothing in the map; the run screen lists it |
 | A PDF is longer than one read | the page window: 20 pages per read, 40 per build, 2 documents per build; the window is read and the rest is named | the next window (`"pages": "21-36"`), another result, or finish | nothing — a partial read is a result, not a failure |
 | Model returns nothing buildable in three passes | — | `draft: null` | "No usable map after 3 attempts — the model failed, not your transcript. Press Build again." |
@@ -160,8 +160,9 @@ past and future maps are only comparable when the rules that produced them are n
 - Repair block: list the exact problems from the previous attempt; never restate generic advice.
 - Temperature 0 for extraction and relations.
 - Reasoning: JSON drafting uses `LLM_JSON_EFFORT` (default `low`) with a **capped allowance** (0 / 4 000 /
-  14 000 by effort) and an effort ladder that ends with `reasoning_effort` omitted. A relation reply that is
-  cut at the limit is recorded as `reply.truncated`, and the term budget scales with the proposition target.
+  14 000 by effort) and an effort ladder that ends with `reasoning_effort: "none"`. A relation reply that is
+  cut at the limit is recorded as `reply.truncated`, a rung that returned no text as `reasoning.exhausted`, and
+  the term budget scales with the proposition target.
 
 ## 7. Acceptance criteria
 

@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
-import { coerceJson, contentToText, effortLadder, parseConcepts, parsePropositions, reasoningAllowance } from "@/lib/llm.ts";
+import { afterEach, describe, expect, test } from "bun:test";
+import { coerceJson, contentToText, effortLadder, extractItems, parseConcepts, parsePropositions, reasoningAllowance } from "@/lib/llm.ts";
+import { createTracer, type TraceEvent } from "@/lib/trace.ts";
 
 /**
  * The model envelope is the most brittle part of the pipeline: content can be a
@@ -67,11 +68,48 @@ describe("the reasoning ladder", () => {
 
 	test("the ladder ends without reasoning, because lowering the effort is not enough", () => {
 		// Measured: a low-effort relation prompt spent its whole budget reasoning and returned no text.
-		expect(effortLadder("low")).toEqual(["low", undefined]);
-		expect(effortLadder("medium")).toEqual(["medium", "low", undefined]);
-		expect(effortLadder("max")).toEqual(["max", "low", undefined]);
+		expect(effortLadder("low")).toEqual(["low", "none"]);
+		expect(effortLadder("medium")).toEqual(["medium", "low", "none"]);
+		expect(effortLadder("max")).toEqual(["max", "low", "none"]);
 		expect(effortLadder(undefined)).toEqual([undefined]);
 		expect(effortLadder("none")).toEqual(["none"]);
+	});
+});
+
+describe("the no-reasoning rung on the wire", () => {
+	const realFetch = globalThis.fetch;
+	afterEach(() => {
+		globalThis.fetch = realFetch;
+	});
+
+	test("asks for reasoning_effort none instead of the model's default, and traces the empty rung", async () => {
+		const bodies: Record<string, unknown>[] = [];
+		globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+			const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+			bodies.push(body);
+			// A reasoning model at `low` that thinks through the whole budget: no text, cut at the limit.
+			const reply =
+				body.reasoning_effort === "low"
+					? { choices: [{ message: { content: "" }, finish_reason: "length" }] }
+					: { choices: [{ message: { content: "not json" }, finish_reason: "stop" }] };
+			return new Response(JSON.stringify(reply), { status: 200, headers: { "content-type": "application/json" } });
+		}) as unknown as typeof fetch;
+
+		const trace: TraceEvent[] = [];
+		await expect(
+			extractItems(
+				"materi",
+				["rekursi"],
+				{ baseUrl: "http://llm.test/v1", apiKey: "k", model: "m", jsonEffort: "low" },
+				{ callTimeoutMs: 5_000, tracer: createTracer("t", { TRACE: "off" }, trace) },
+			),
+		).rejects.toThrow(/item batch/);
+
+		// Leaving the field out asks for the model's default, which for DeepSeek V4.1 Flash is reasoning.
+		expect(bodies.every((body) => typeof body.reasoning_effort === "string")).toBe(true);
+		expect(bodies[0]?.reasoning_effort).toBe("low");
+		expect(bodies[1]?.reasoning_effort).toBe("none");
+		expect(trace.some((event) => event.kind === "guard" && event.name === "reasoning.exhausted")).toBe(true);
 	});
 });
 
