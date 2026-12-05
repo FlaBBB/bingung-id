@@ -266,33 +266,13 @@ export function validateDraft(draft: DraftMap): string[] {
 		problems.push(`${orphans.length} concept(s) appear in no proposition: ${orphans.map((o) => o.label).join(", ")}`);
 	}
 
-	// A concept labelled "Big O" next to "Big O notation" is the same idea twice;
-	// coreference failure is the most common concept-level error in automatic
-	// map extraction (Galletti et al., LDK 2025).
-	/** The words of a label, so "Big O" and "Big O notation" are the same words and nothing else is. */
-	const words = (label: string) =>
-		new Set(
-			label
-				.toLowerCase()
-				.split(/[^\p{L}\p{N}]+/u)
-				.filter((word) => word.length >= 2),
-		);
-	const labelWords = draft.concepts.map((concept) => words(concept.label));
-	const isSubset = (a: Set<string>, b: Set<string>) => [...a].every((word) => b.has(word));
-	const nearDuplicates: string[] = [];
-	for (let i = 0; i < labelWords.length; i += 1) {
-		for (let j = i + 1; j < labelWords.length; j += 1) {
-			const a = labelWords[i]!;
-			const b = labelWords[j]!;
-			if (a.size === 0 || b.size === 0 || a.size === b.size) continue;
-			if (isSubset(a, b) || isSubset(b, a)) {
-				nearDuplicates.push(`${draft.concepts[i]!.label} / ${draft.concepts[j]!.label}`);
-			}
-		}
-	}
-	if (nearDuplicates.length > 0) {
-		problems.push(`near-duplicate concept label(s): ${nearDuplicates.join(", ")}`);
-	}
+	// No "near-duplicate label" check here. A category and its kinds share words by design —
+	// "JOIN" / "INNER JOIN", "exception" / "checked exception" — and the concepts prompt requires
+	// both ("the category and its kinds must both survive"). A subset test on label words therefore
+	// rejected exactly the taxonomy the map is built from, and because a basic problem discards the
+	// whole attempt, it turned a correct draft into no map at all (run d8a16666, 2026-12-04).
+	// True coreference ("Big O" vs "Big O notation") is repaired in normaliseDraft before this runs,
+	// which is where the duplicate-label check below still catches what survives.
 
 	const seen = new Set<string>();
 	const duplicates: string[] = [];

@@ -152,16 +152,47 @@ describe("repair loop", () => {
 	});
 
 	test("three unbuildable passes return no map at all, never an extractive sketch", async () => {
+		// Two different verdicts, alternating: each pass is told something new, so the loop is not cut short.
+		const variants: DraftMap[] = [
+			tooSmall,
+			{
+				concepts: [
+					{ key: "c1", label: "inheritance" },
+					{ key: "c2", label: "reuse kode" },
+					{ key: "c3", label: "subclass" },
+				],
+				propositions: [
+					{ concept: "c1", link: "bertujuan untuk", to: "c2", evidence: "Tujuan inheritance adalah reuse kode" },
+					{
+						concept: "c3",
+						link: "mewarisi dari",
+						to: "c1",
+						evidence: "Inheritance membuat subclass mewarisi atribut dan method dari superclass",
+					},
+				],
+			},
+		];
+		let calls = 0;
+		const drafter: Drafter = async () => variants[calls++ % variants.length]!;
+		const result = await draftWithRepair(transcript, drafter);
+		expect(calls).toBe(3);
+		expect(result.attempts).toBe(3);
+		expect(result.draft).toBeNull();
+		expect(result.problems.length).toBeGreaterThan(0);
+	});
+
+	test("a repeated verdict ends the loop instead of paying for a third call", async () => {
 		let calls = 0;
 		const drafter: Drafter = async () => {
 			calls += 1;
 			return tooSmall;
 		};
 		const result = await draftWithRepair(transcript, drafter);
-		expect(calls).toBe(3);
-		expect(result.attempts).toBe(3);
+		// The second pass is told exactly what the first was told; another call is a stochastic retry,
+		// not a repair (run d8a16666 spent a third call and made its draft worse).
+		expect(calls).toBe(2);
+		expect(result.attempts).toBe(2);
 		expect(result.draft).toBeNull();
-		expect(result.problems.length).toBeGreaterThan(0);
 	});
 
 	test("a buildable draft that misses the quality rubric is kept, with its problems", async () => {
@@ -171,7 +202,9 @@ describe("repair loop", () => {
 			return buildableButWeak;
 		};
 		const result = await draftWithRepair(transcript, drafter);
-		expect(result.attempts).toBe(3);
+		// Two passes: the rubric has nothing new to say on a third, and the weak draft is still kept —
+		// a slightly flawed lecture map beats no map.
+		expect(result.attempts).toBe(2);
 		expect(result.draft?.concepts.map((concept) => concept.label)).toContain("reuse kode");
 		expect(result.problems.some((problem) => problem.includes("berkaitan dengan"))).toBe(true);
 		// the vague link went back to the relation stage as repair feedback
