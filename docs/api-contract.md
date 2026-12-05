@@ -18,16 +18,21 @@ never produces a score. All scoring is deterministic code in `apps/api/src/lib/`
 | POST | `/api/diagnose` | goal map vs learner map | `{ goalMap, learnerMap }` | `{ items[], correct, missing, excessive, score, totalGoalPropositions, totalLearnerPropositions, basis, disclaimer }` |
 | POST | `/api/report` | "report a wrong map" | `{ kind, detail?, context? }` | `{ id }` — one JSONL line in `REPORT_PATH` |
 
-`/api/extract` and `/api/items` spend a paid model call, so both require a session and both
-are metered per account:
+`/api/extract`, `/api/topics`, `/api/build`, `/api/runs`, `/api/items` and the paid ingest routes
+(`/api/ingest/pdf`, `/image`, `/transcribe`) can spend a model call, so all of them require a session and
+go through one spending gate (`lib/llm-gate.ts`):
 
 - `401 { error }` without a session. The message names the way out: the offline demo on the
   same screen needs no account.
 - `503 { error }` when `LLM_API_KEY` is unset. No budget is consumed — the key is checked
   before the counter.
-- `429 { error }` when the account has used its `LLM_DAILY_LIMIT` (default 20) drafts for
-  the UTC day. The counter increments *before* the upstream call, so a call that times out
-  is still billed; the message names the limit and the 00:00 UTC reset.
+- `429 { error }` with a `Retry-After` header (seconds) when a cap is reached: a draft of this
+  account already in flight (`LLM_USER_CONCURRENCY`, 2) or the server busy (`LLM_GLOBAL_CONCURRENCY`, 4),
+  more than `LLM_PER_MINUTE_LIMIT` (4) in a minute, the client address over `LLM_IP_DAILY_LIMIT` (40) or the
+  server over `LLM_GLOBAL_DAILY_LIMIT` (100) for the UTC day, or the account over its `LLM_DAILY_LIMIT`
+  (default 20). The account counter increments *before* the upstream call, so a call that times out is still
+  billed; the message names the limit and the 00:00 UTC reset. On the routes that accept an `uploadId` the
+  gate runs **before** the upload is read, because reading it is itself a vision or speech call.
 
 `sessionId` is the stored copy of what the route just issued (`lesson_session`, keyed by
 `(user_id, fingerprint)`). It is additive — a caller that ignores it behaves as before.
