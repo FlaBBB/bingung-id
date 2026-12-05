@@ -1,4 +1,4 @@
-import { For, Match, Show, Switch, createSignal, onCleanup } from "solid-js";
+import { For, Show, createSignal, onCleanup } from "solid-js";
 import Camera from "lucide-solid/icons/camera";
 import FileText from "lucide-solid/icons/file-text";
 import Upload from "lucide-solid/icons/upload";
@@ -9,14 +9,12 @@ import {
 	IngestError,
 	type IngestLimits,
 	type IngestNote,
-	type MaterialKind,
+	type MaterialEntry,
 	recordingSupported,
 	type Recorder,
 	startRecording,
-	uploadAudio,
-	uploadImage,
-	uploadOffice,
-	uploadPdf,
+	type UploadedFile,
+	uploadFile,
 } from "@/lib/ingest";
 
 /**
@@ -37,7 +35,7 @@ type Props = {
 	limits: IngestLimits;
 	busy: boolean;
 	/** One result is one attachment: the parent appends it to the request's material. */
-	onAdded: (entry: { kind: MaterialKind; label: string; text: string; note: IngestNote }) => void;
+	onAdded: (entry: Omit<MaterialEntry, "id">) => void;
 	/** How many attachments are already queued, so the cap is honest before an upload starts. */
 	count: () => number;
 	maxSources: number;
@@ -94,17 +92,23 @@ export default function SourceInputs(props: Props) {
 		return true;
 	}
 
-	function add(kind: MaterialKind, label: string, result: { text: string; note: IngestNote }) {
-		setNote(result.note);
-		props.onAdded({ kind, label, text: result.text, note: result.note });
+	/**
+	 * One stored file is one attachment.
+	 *
+	 * Nothing was read on the way in, so the entry carries the id the run will resolve and the size
+	 * the list shows beside "read when you build".
+	 */
+	function add(file: UploadedFile) {
+		const note: IngestNote = { source: file.kind, detail: file.label };
+		setNote(note);
+		props.onAdded({ kind: file.kind, label: file.label, text: "", note, uploadId: file.uploadId, bytes: file.bytes });
 	}
 
 	/* ------------------------------- Documents ------------------------------- */
 
 	/**
-	 * Several documents at once are read one after another, not in parallel: each scanned page or
-	 * picture may spend a model call, and a learner attaching six decks should not fire six at the
-	 * provider. A PDF goes through the page reader; Word and PowerPoint are read from their package.
+	 * Several documents at once are stored one after another, not read: the upload is bytes plus
+	 * metadata, so the list fills at network speed and the reading happens when the build starts.
 	 */
 	async function onDocuments(files: File[]) {
 		setError(null);
@@ -129,8 +133,7 @@ export default function SourceInputs(props: Props) {
 					continue;
 				}
 				try {
-					if (isPdf) add("pdf", file.name, await uploadPdf(file));
-					else add(lower.endsWith(".pptx") ? "pptx" : "docx", file.name, await uploadOffice(file));
+					add(await uploadFile(file));
 				} catch (e) {
 					const hint = e instanceof IngestError && e.hint ? ` ${e.hint}` : "";
 					failures.push(`"${file.name}": ${e instanceof Error ? e.message : "could not be read"}${hint}`);
@@ -166,7 +169,7 @@ export default function SourceInputs(props: Props) {
 					continue;
 				}
 				try {
-					add("image", file.name, await uploadImage(file));
+					add(await uploadFile(file));
 				} catch (e) {
 					// The server names an iPhone HEIC and suggests JPEG; keep that sentence whole.
 					const hint = e instanceof IngestError && e.hint ? ` ${e.hint}` : "";
@@ -236,7 +239,11 @@ export default function SourceInputs(props: Props) {
 			return;
 		}
 		try {
-			add("audio", filename, await uploadAudio(blob, filename, language()));
+			add(
+				await uploadFile(new File([blob], filename, { type: blob.type || "application/octet-stream" }), {
+					language: language(),
+				}),
+			);
 		} catch (e) {
 			fail(e);
 		} finally {
@@ -308,7 +315,7 @@ export default function SourceInputs(props: Props) {
 									disabled={working()}
 									class="h-9 border border-border px-3 text-sm hover:bg-accent disabled:opacity-50"
 								>
-									{audioBusy() ? "Transcribing…" : "Upload audio"}
+									{audioBusy() ? "Uploading…" : "Upload audio"}
 								</button>
 								<input
 									ref={audioInput}
@@ -366,7 +373,7 @@ export default function SourceInputs(props: Props) {
 					</div>
 
 					<p class="mt-3 text-[11px] leading-relaxed text-muted-foreground">
-						A phone recording is fine: M4A, AMR, 3GP, MP3, WAV. Mis-heard terms are listed below so you can fix them.
+						A phone recording is fine: M4A, AMR, 3GP, MP3, WAV. It is uploaded now and transcribed when you build.
 					</p>
 				</div>
 
@@ -387,7 +394,7 @@ export default function SourceInputs(props: Props) {
 							class="flex h-9 items-center gap-2 bg-primary px-3 text-sm font-medium text-primary-foreground disabled:opacity-50"
 						>
 							<Upload size={14} stroke-width={2} />
-							{readingDocuments() ? "Reading…" : "Upload files"}
+							{readingDocuments() ? "Uploading…" : "Upload files"}
 						</button>
 						<input
 							ref={documentInput}
@@ -407,9 +414,9 @@ export default function SourceInputs(props: Props) {
 						to {formatBytes(limits().maxOfficeBytes)}.
 					</p>
 					<p class="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-						Text layers are read exactly; a scanned page, or a picture inside a slide, is read by the model and
-						labelled below. A text-layer PDF, a .docx and a .pptx cost no model call (up to{" "}
-						{limits().maxPdfImages} pictures per file are read separately).
+						Stored now, read when you build: a text layer costs nothing, a scanned page or a picture inside a
+						slide is read by the model (up to {limits().maxPdfImages} pictures per file), and a .docx/.pptx is
+						read from its own XML. The run reports which was which.
 					</p>
 				</div>
 
@@ -430,7 +437,7 @@ export default function SourceInputs(props: Props) {
 							class="flex h-9 items-center gap-2 border border-border px-3 text-sm hover:bg-accent disabled:opacity-50"
 						>
 							<Camera size={14} stroke-width={2} />
-							{readingImages() ? "Reading picture…" : "Upload photo"}
+							{readingImages() ? "Uploading…" : "Upload photo"}
 						</button>
 						<input
 							ref={imageInput}
@@ -446,8 +453,8 @@ export default function SourceInputs(props: Props) {
 					</div>
 
 					<p class="mt-3 text-[11px] leading-relaxed text-muted-foreground">
-						A whiteboard photo, a handwritten note, or a screenshot of a slide. One picture is one model call, up
-						to {formatBytes(limits().maxImageBytes)}; an iPhone HEIC photo cannot be read — share it as JPEG.
+						A whiteboard photo, a handwritten note, or a screenshot of a slide. Stored now and read when you build,
+						up to {formatBytes(limits().maxImageBytes)}; an iPhone HEIC photo cannot be read — share it as JPEG.
 					</p>
 				</div>
 			</div>
@@ -459,81 +466,14 @@ export default function SourceInputs(props: Props) {
 						<div class="flex items-start gap-2">
 							<FileText size={14} stroke-width={2} class="mt-0.5 shrink-0 text-muted-foreground" />
 							<div class="min-w-0 flex-1 text-[11px] leading-relaxed">
-								<Switch>
-									<Match when={current().source === "pdf"}>
-										<span class="font-medium text-foreground">Read from {current().detail}</span>
-										<span class="text-muted-foreground">
-											{" "}
-											· {(current().pages?.length ?? 0)} pages
-											{(current().scannedPages ?? 0) > 0
-												? `, ${current().scannedPages} read by the model (no text layer)`
-												: ", all from the text layer"}
-											{(current().imagesRead ?? 0) > 0 ? `, ${current().imagesRead} picture(s) read` : ""}
-											{(current().emptyPages ?? 0) > 0 ? `, ${current().emptyPages} empty` : ""}
-											{(current().skippedPages ?? 0) + (current().imagesSkipped ?? 0) > 0
-												? `, ${(current().skippedPages ?? 0) + (current().imagesSkipped ?? 0)} not read (limit)`
-												: ""}
-										</span>
-									</Match>
-									<Match when={current().source === "docx" || current().source === "pptx"}>
-										<span class="font-medium text-foreground">Read from {current().detail}</span>
-										<span class="text-muted-foreground">
-											{" "}
-											· {current().source === "pptx" ? `${current().slides ?? 0} slides` : "Word document"}, from
-											the file itself — no model call
-											{(current().pictures ?? 0) > 0 ? ` · ${current().pictures} picture(s) not read` : ""}
-										</span>
-									</Match>
-									<Match when={current().source === "image"}>
-										<span class="font-medium text-foreground">Read from {current().detail}</span>
-										<span class="text-muted-foreground">
-											{" "}
-											· one picture read by the model — check a term it may have mis-read
-										</span>
-									</Match>
-									<Match when={current().source === "audio"}>
-										<span class="font-medium text-foreground">Transcribed from {current().detail}</span>
-										<span class="text-muted-foreground">
-											{" "}
-											· {current().durationSec ? formatDuration(current().durationSec!) : "?"} audio
-											{current().language ? ` · language ${current().language}` : ""}
-											{current().model ? ` · ${current().model}` : ""}
-										</span>
-									</Match>
-									<Match when={true}>
-										<span class="font-medium text-foreground">{current().detail}</span>
-									</Match>
-								</Switch>
-
-								<Show when={current().source === "image"}>
-									<p class="mt-1 text-muted-foreground">
-										This text is not the lecturer's own — a model read a picture of it. Check a term it may have
-										mis-read.
-									</p>
-								</Show>
-								<Show when={current().source === "docx" || current().source === "pptx"}>
-									<p class="mt-1 text-muted-foreground">
-										This is the file's own text, so it is as exact as the file. Pictures inside it are not read.
-									</p>
-								</Show>
-
-								<Show when={(current().notation?.length ?? 0) > 0}>
-									<p class="mt-2 text-muted-foreground">
-										Notation found — check these were heard correctly before building:
-									</p>
-									<div class="mt-1 flex flex-wrap gap-1">
-										<For each={current().notation}>
-											{(term) => (
-												<code class="border border-border bg-background px-1 py-0.5 font-mono text-[10px]">
-													{term}
-												</code>
-											)}
-										</For>
-									</div>
-								</Show>
-
-								<p class="mt-2 text-muted-foreground">
-									It is attached to this request; click it in the list to correct a term, then build the map.
+								<span class="font-medium text-foreground">{current().detail}</span>
+								<span class="text-muted-foreground">
+									{" "}
+									· uploaded — read when you build, so the wait lands where the run can show it
+								</span>
+								<p class="mt-1 text-muted-foreground">
+									The run's process panel says what was read: the text layer, a model reading a page or a picture,
+									or the file's own XML.
 								</p>
 							</div>
 						</div>

@@ -18,16 +18,21 @@ never produces a score. All scoring is deterministic code in `apps/api/src/lib/`
 | POST | `/api/diagnose` | goal map vs learner map | `{ goalMap, learnerMap }` | `{ items[], correct, missing, excessive, score, totalGoalPropositions, totalLearnerPropositions, basis, disclaimer }` |
 | POST | `/api/report` | "report a wrong map" | `{ kind, detail?, context? }` | `{ id }` — one JSONL line in `REPORT_PATH` |
 
-`/api/extract` and `/api/items` spend a paid model call, so both require a session and both
-are metered per account:
+`/api/extract`, `/api/topics`, `/api/build`, `/api/runs`, `/api/items` and the paid ingest routes
+(`/api/ingest/pdf`, `/image`, `/transcribe`) can spend a model call, so all of them require a session and
+go through one spending gate (`lib/llm-gate.ts`):
 
 - `401 { error }` without a session. The message names the way out: the offline demo on the
   same screen needs no account.
 - `503 { error }` when `LLM_API_KEY` is unset. No budget is consumed — the key is checked
   before the counter.
-- `429 { error }` when the account has used its `LLM_DAILY_LIMIT` (default 20) drafts for
-  the UTC day. The counter increments *before* the upstream call, so a call that times out
-  is still billed; the message names the limit and the 00:00 UTC reset.
+- `429 { error }` with a `Retry-After` header (seconds) when a cap is reached: a draft of this
+  account already in flight (`LLM_USER_CONCURRENCY`, 2) or the server busy (`LLM_GLOBAL_CONCURRENCY`, 4),
+  more than `LLM_PER_MINUTE_LIMIT` (4) in a minute, the client address over `LLM_IP_DAILY_LIMIT` (40) or the
+  server over `LLM_GLOBAL_DAILY_LIMIT` (100) for the UTC day, or the account over its `LLM_DAILY_LIMIT`
+  (default 20). The account counter increments *before* the upstream call, so a call that times out is still
+  billed; the message names the limit and the 00:00 UTC reset. On the routes that accept an `uploadId` the
+  gate runs **before** the upload is read, because reading it is itself a vision or speech call.
 
 `sessionId` is the stored copy of what the route just issued (`lesson_session`, keyed by
 `(user_id, fingerprint)`). It is additive — a caller that ignores it behaves as before.
@@ -246,6 +251,16 @@ account rather than `403`, so an id never confirms that someone else's row exist
 | `POST /api/ingest/image` | PNG/JPEG/WebP/GIF → text, one vision call. The bytes decide the format; HEIC and AVIF are refused with the way to convert |
 | `POST /api/ingest/office` | `.docx` / `.pptx` → text, **no model call** (the package's own XML is read). Replies `format`, `pageCount` (slides), `pictures` (counted, not read), `truncated`. A picture-only deck is a 422 that says to export it to PDF |
 | `GET /api/ingest/limits` | the size/duration caps and accepted formats this deployment allows (`audio`, `pdf`, `image`, `office`, `providers`) |
+| `POST /api/uploads` | multipart `file` (plus `language` for audio) → `{ id, kind, label, bytes, expiresInMs }`. Stores the bytes and reads nothing: no parse, no model call, and no `text` in the reply. The kind is what the bytes are, so a misnamed export still lands in the right reader. A type this server cannot read is refused here (415) before anything is stored |
+| `DELETE /api/uploads/:id` | drop an attachment the learner took back. `404` for an id owned by another account; files also expire after a day |
+
+**Deferred reading (`uploadId`).** A source in `POST /api/topics`, `POST /api/build`, `POST /api/runs`
+and `POST /api/extract` may be `{ kind, label, uploadId }` instead of `{ kind, label, text }`. The server
+reads that file at the start of the request — the same `ingest/extract.ts` path `/api/ingest/*` uses —
+and reports it in `trace` before any model event, so the run says which pages came from the text layer,
+which a vision model read, and how many pictures it read. A read that fails stops the request with the
+reader's own sentence (422 for an unreadable file, 503 when no vision provider is configured). The
+topic gate and the build share one in-memory extraction per id, so a deck is read once, not twice.
 
 `POST /api/materials` accepts the same source kinds as the drafting routes: `audio`, `pdf`, `text`,
 `image`, `docx`, `pptx` (one list, `lib/sources.ts`; an unknown kind is refused rather than stored).
@@ -266,7 +281,8 @@ model call: `concepts`, `reconcile` (then `reconcile 2`… for each evidence-loo
 transcription, vision page — `tool.result` carries `summary` and, when there is a payload, `detail` with
 what the tool actually returned), `guard` (deterministic checks that dropped something), `rubric` (what blocked an
 attempt), `rewrite` (terminology corrections applied or rejected) and `build.end`. Prompts are truncated to 2 000
-characters and replies to 4 000, and both are redacted; the trace never leaves the request that produced it and
+characters and replies to 20 000 (a whole relation reply), and both are redacted; `stage.reply.replyChars` is the
+length the model actually sent. The trace never leaves the request that produced it and
 `TRACE=off` stops the file, not the reply. The trace is additive: a client that ignores it behaves as before.
 
 ### The workbench: stored runs (added 2026-12-02)

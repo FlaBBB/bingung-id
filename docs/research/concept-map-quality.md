@@ -239,7 +239,7 @@ Thresholds come from the cited source where one exists. Otherwise they are **[pr
 |---|---|---|---|---|
 | A1 | Concept label length | 1–3 words; 4 words is a warning; 5 or more fail. Also at most 30 characters. Notation tokens such as `O(N²)` count as 1 word | HARD at 5 or more, SOFT at 4 | Novak 2004 #2; Falke 2017 (mean 3.2 tokens) |
 | A2 | Concept label is not a sentence | No sentence-final punctuation; no finite verb plus object pattern (already in `validateDraft`) | HARD | Novak & Cañas 2008 |
-| A3 | Unique concept labels | No exact or near duplicates, case/diacritic-insensitive (already in `validateDraft`) | HARD | Novak 2004 #8; Galletti 2025 |
+| A3 | Unique concept labels | Same label twice (case-insensitive) fails; rewordings of one idea (`Big O` / `Big O notation`) are merged by `normaliseDraft` before the check. A **category and its kinds are not duplicates** (`JOIN` / `INNER JOIN`, `exception` / `checked exception`): the concepts prompt requires both sides, so a word-subset test must not run here | HARD (exact duplicates only) | Novak 2004 #8; Galletti 2025 |
 | A4 | Linking phrase length | 1–3 words. A link is a verb phrase, not a second proposition: "menghindari perhitungan ulang" hides an idea that belongs in a node | HARD at 4 or more | Novak 2004 #3; Falke 2017 (relations average 3.2 tokens) |
 | A5 | Linking phrase contains no concept label | No concept label (normalised) appears inside any link | HARD | Novak 2004 #3 |
 

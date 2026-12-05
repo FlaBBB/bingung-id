@@ -83,7 +83,10 @@ export type RunRecord = {
 
 const KEY = "bingung.prototype.trajectory.v2";
 const MAX_RUNS = 25;
-/** A stored run keeps the payloads it needs to be re-read, not the whole prompt of every attempt. */
+/**
+ * What the browser history keeps of each payload. The history holds 25 runs in localStorage, so a
+ * row keeps a readable head of its prompt and reply; a run opened from the server shows them whole.
+ */
 const KEPT_CHARS = 4_000;
 
 function load(): RunRecord[] {
@@ -111,10 +114,15 @@ function ensureLoaded() {
 
 function persist(next: RunRecord[]) {
 	try {
-		localStorage.setItem(KEY, JSON.stringify(next.slice(0, MAX_RUNS)));
+		localStorage.setItem(KEY, JSON.stringify(next.slice(0, MAX_RUNS).map(forStorage)));
 	} catch {
 		// A full quota must not break a build.
 	}
+}
+
+/** A run as the browser history stores it: every prompt and reply cut to KEPT_CHARS. */
+export function forStorage(run: RunRecord): RunRecord {
+	return { ...run, steps: run.steps.map((row) => ({ ...row, request: cap(row.request), reply: cap(row.reply) })) };
 }
 
 /** FNV-1a over the map JSON: short, stable, enough to tell two graphs apart. */
@@ -187,6 +195,32 @@ export function traceToSteps(events: unknown[], phase: Phase, startedAt = Date.n
 		const eventPhase: Phase =
 			afterDelivery || (stageOf !== undefined && stageOf.startsWith("items")) ? "items" : phase;
 		switch (event.kind) {
+			case "material.read": {
+				// A deferred upload is read at the start of the run; this is the row that says so, with
+				// the numbers the reader actually reported.
+				const parts = [`${num(event.chars)} chars`];
+				const pages = num(event.pages);
+				if (pages > 0) parts.push(`${pages} page${pages === 1 ? "" : "s"}`);
+				const scanned = num(event.scannedPages);
+				if (scanned > 0) parts.push(`${scanned} read by the model`);
+				const pictures = num(event.imagesRead);
+				if (pictures > 0) parts.push(`${pictures} picture(s) read`);
+				const skipped = num(event.imagesSkipped);
+				if (skipped > 0) parts.push(`${skipped} picture(s) not read`);
+				const carried = num(event.pictures);
+				if (carried > 0) parts.push(`${carried} picture(s) in the file`);
+				const ms = num(event.ms);
+				if (ms > 0) parts.push(`${Math.round(ms / 1000)} s`);
+				push({
+					at: at_,
+					phase,
+					kind: "note",
+					name: `read ${text(event.label) ?? "the material"}`,
+					detail: parts.join(" · "),
+					ms,
+				});
+				break;
+			}
 			case "build.start":
 				push({
 					at: at_,
@@ -227,10 +261,12 @@ export function traceToSteps(events: unknown[], phase: Phase, startedAt = Date.n
 				const stage = text(event.stage) || "stage";
 				const row = open.get(`stage:${stage}`);
 				const reply = text(event.reply) ?? "";
+				// The stored reply may be a capped copy; `replyChars` is what the model actually sent.
+				const sent = num(event.replyChars) || reply.length;
 				if (row) {
 					row.reply = reply;
 					row.ms = num(event.ms);
-					row.detail = `${num(event.ms)} ms · ${reply.length} chars back${event.empty ? " · empty reply" : ""}`;
+					row.detail = `${num(event.ms)} ms · ${sent} chars back${event.empty ? " · empty reply" : ""}`;
 				}
 				at += num(event.ms);
 				break;
@@ -343,7 +379,7 @@ export function traceToSteps(events: unknown[], phase: Phase, startedAt = Date.n
 		}
 	}
 
-	return steps.map((row) => ({ ...row, request: cap(row.request), reply: cap(row.reply) }));
+	return steps;
 }
 
 const cap = (value: string | undefined) =>

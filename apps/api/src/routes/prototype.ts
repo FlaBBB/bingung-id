@@ -22,7 +22,7 @@ import { type LlmConfig, extractItems, llmDrafter } from "@/lib/llm.ts";
 import { PROMPT_VERSION, TOPIC_PROMPT_VERSION } from "@/lib/prompt.ts";
 import { chatBinding, draftingConfigFromEnv } from "@/providers/registry.ts";
 import { ProviderError } from "@/providers/contract.ts";
-import { consumeLlmQuota, quotaMessage } from "@/lib/quota.ts";
+import { clientIp, enterLlmGate, refusedReply } from "@/lib/llm-gate.ts";
 import {
 	findSession,
 	issueSession,
@@ -41,6 +41,7 @@ import {
 	type WorkingSet,
 } from "@/lib/sources.ts";
 import type { ConceptMap, DraftMap, TestItem } from "@/lib/types.ts";
+import { resolveUpload } from "@/lib/uploads.ts";
 import { authPlugin } from "@/routes/auth-plugin.ts";
 
 /**
@@ -70,29 +71,39 @@ const SOURCE_LIMITS = sourceLimitsFromEnv();
 
 type MaterialBody = {
 	transcript?: string;
-	sources?: { kind: string; label?: string; text: string }[];
+	sources?: { kind: string; label?: string; text?: string; uploadId?: string }[];
 };
 
-type Material = { sources: Source[]; working: WorkingSet };
+type Material = {
+	sources: Source[];
+	working: WorkingSet;
+	/** How a stored upload was read, when the material came in as file ids. */
+	traces: TraceEvent[];
+};
 
 /**
  * Reads the material out of either body shape.
  *
  * `sources` is the contract: a learner records the lecture, downloads the slides and pastes
- * notes into one request. `transcript` stays accepted because `/app` and the older client post
- * a single text; it becomes one text source, so the build and the reply cannot tell the two
- * apart except by the count they report.
+ * notes into one request. A source is either text or a stored upload — `{ uploadId }` is read here,
+ * at the start of the request that needs it, not when the file was dropped (see `lib/uploads.ts`).
+ * `transcript` stays accepted because the older client posts a single text; it becomes one text
+ * source, so the build and the reply cannot tell the two apart except by the count they report.
  */
-function materialFor(body: MaterialBody): Material | SourceProblem {
+async function materialFor(body: MaterialBody, userId: string): Promise<Material | SourceProblem> {
 	if (body.sources !== undefined) {
-		const parsed = parseSources({ sources: body.sources }, SOURCE_LIMITS);
+		const resolved = await resolveUploads(body.sources, userId);
+		if (!("sources" in resolved)) return resolved;
+		const parsed = parseSources({ sources: resolved.sources }, SOURCE_LIMITS);
 		if (!("sources" in parsed)) return parsed;
-		return prepared(parsed.sources);
+		const material = prepared(parsed.sources);
+		return "working" in material ? { ...material, traces: resolved.traces } : material;
 	}
 	if (typeof body.transcript === "string") {
 		const legacy = legacySource(body.transcript, SOURCE_LIMITS);
 		if (!Array.isArray(legacy)) return legacy;
-		return prepared(legacy);
+		const material = prepared(legacy);
+		return "working" in material ? { ...material, traces: [] } : material;
 	}
 	return {
 		status: 400,
@@ -101,13 +112,42 @@ function materialFor(body: MaterialBody): Material | SourceProblem {
 	};
 }
 
+/**
+ * Replaces every `uploadId` with the text it holds.
+ *
+ * A read that fails stops the request with the reader's own sentence (a scanned page with no vision
+ * provider, a password-protected PDF): a build on half its material would report a map about the part
+ * that happened to load. The trace events travel back so the run shows the reading, with the page
+ * sources and picture counts the reader reported.
+ */
+async function resolveUploads(
+	raw: NonNullable<MaterialBody["sources"]>,
+	userId: string,
+): Promise<{ sources: { kind: string; label?: string; text?: string }[]; traces: TraceEvent[] } | SourceProblem> {
+	const traces: TraceEvent[] = [];
+	const sources: { kind: string; label?: string; text?: string }[] = [];
+	for (const item of raw) {
+		if (typeof item.uploadId !== "string" || item.uploadId === "") {
+			sources.push(item);
+			continue;
+		}
+		const resolved = await resolveUpload(item.uploadId, userId, process.env);
+		if (!resolved.ok) {
+			return { status: resolved.status, error: resolved.error, ...(resolved.hint ? { hint: resolved.hint } : {}) };
+		}
+		traces.push(...resolved.trace);
+		sources.push({ kind: resolved.source.kind, label: resolved.source.label, text: resolved.source.text });
+	}
+	return { sources, traces };
+}
+
 /** The working set, plus the minimum a map can be drafted from. */
 function prepared(sources: Source[]): Material | SourceProblem {
 	const working = workingSet(sources, SOURCE_LIMITS);
 	if (working.chars < MIN_TRANSCRIPT) {
 		return { status: 400, error: `transcript too short — at least ${MIN_TRANSCRIPT} characters are needed` };
 	}
-	return { sources, working };
+	return { sources, working, traces: [] };
 }
 
 /** What the reply says about the material, so the UI never claims to have mapped more than it did. */
@@ -137,7 +177,16 @@ const materialBody = t.Object({
 	/** Topics the learner kept at the gate; only `/api/extract` reads it. */
 	topicTitles: t.Optional(t.Array(t.String())),
 	sources: t.Optional(
-		t.Array(t.Object({ kind: t.String(), label: t.Optional(t.String()), text: t.String() })),
+		t.Array(
+			t.Object({
+				kind: t.String(),
+				label: t.Optional(t.String()),
+				/** The text, when the client read the file itself or pasted it. */
+				text: t.Optional(t.String()),
+				/** A file stored by `POST /api/uploads`, read at the start of this request. */
+				uploadId: t.Optional(t.String()),
+			}),
+		),
 	),
 });
 
@@ -150,12 +199,6 @@ const materialBody = t.Object({
 async function optionalUserId(request: Request): Promise<string | null> {
 	const resolved = await auth.api.getSession({ headers: request.headers });
 	return resolved?.user.id ?? null;
-}
-
-/** The daily cap, checked after the key so a keyless server never spends budget. */
-async function quotaGate(userId: string): Promise<{ status: number; error: string } | null> {
-	const quota = await consumeLlmQuota(userId);
-	return quota.ok ? null : { status: 429, error: quotaMessage(quota) };
 }
 
 function llmFailure(error: unknown): { status: number; message: string } {
@@ -196,7 +239,9 @@ async function runMap(args: { material: Material; cfg: LlmConfig; focus?: string
 	const focused = args.focus !== undefined && args.focus.length > 0;
 	const started = Date.now();
 	const buildId = `b${Date.now().toString(36)}`;
-	const trace: TraceEvent[] = [];
+	// A deferred upload is read at the start of this request, so its events belong at the front of the
+	// trace the run stores: "read 38 pages, 8 pictures" came before any model call.
+	const trace: TraceEvent[] = [...args.material.traces];
 	const tracer = createTracer(buildId, process.env, trace);
 	tracer.event({
 		kind: "build.start",
@@ -368,21 +413,23 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 	 */
 	.post(
 		"/api/extract",
-		async ({ body, set, user }) => {
-			const material = materialFor(body);
-			if (!("working" in material)) {
-				set.status = material.status;
-				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
-			}
+		async ({ body, request, set, user }) => {
 			const cfg = draftingConfigFromEnv();
 			if (!cfg) {
 				set.status = 503;
 				return { error: AI_UNAVAILABLE };
 			}
-			const gate = await quotaGate(user.id);
-			if (gate) {
-				set.status = gate.status;
-				return { error: gate.error };
+			// Before the material: reading an uploaded PDF or recording is itself a paid model call.
+			const gate = await enterLlmGate(user.id, clientIp(request.headers));
+			if (!gate.ok) return refusedReply(set, gate);
+			const material = await materialFor(body, user.id).catch((error: unknown) => {
+				gate.release();
+				throw error;
+			});
+			if (!("working" in material)) {
+				gate.release();
+				set.status = material.status;
+				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
 			}
 
 			try {
@@ -403,6 +450,8 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 				const failure = llmFailure(error);
 				set.status = failure.status;
 				return { error: failure.message };
+			} finally {
+				gate.release();
 			}
 		},
 		{ auth: true, body: materialBody },
@@ -419,22 +468,24 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 	 */
 	.post(
 		"/api/topics",
-		async ({ body, set, user }) => {
-			const material = materialFor(body);
-			if (!("working" in material)) {
-				set.status = material.status;
-				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
-			}
+		async ({ body, request, set, user }) => {
 			const binding = chatBinding();
 			if (binding instanceof ProviderError) {
 				console.error(`[topics] chat is not configured: ${binding.detail ?? binding.message}`);
 				set.status = 503;
 				return { error: AI_UNAVAILABLE };
 			}
-			const gate = await quotaGate(user.id);
-			if (gate) {
-				set.status = gate.status;
-				return { error: gate.error };
+			// Before the material: reading an uploaded PDF or recording is itself a paid model call.
+			const gate = await enterLlmGate(user.id, clientIp(request.headers));
+			if (!gate.ok) return refusedReply(set, gate);
+			const material = await materialFor(body, user.id).catch((error: unknown) => {
+				gate.release();
+				throw error;
+			});
+			if (!("working" in material)) {
+				gate.release();
+				set.status = material.status;
+				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
 			}
 			try {
 				// The gate is a model call too, so its stage lands in the same trajectory the build
@@ -448,12 +499,14 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 					provider: binding.provider,
 					promptVersion: TOPIC_PROMPT_VERSION,
 					material: materialReply(material),
-					trace,
+					trace: [...material.traces, ...trace],
 				};
 			} catch (error) {
 				const failure = llmFailure(error);
 				set.status = failure.status;
 				return { error: failure.message };
+			} finally {
+				gate.release();
 			}
 		},
 		{ auth: true, body: materialBody },
@@ -470,21 +523,23 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 	 */
 	.post(
 		"/api/build",
-		async ({ body, set, user }) => {
-			const material = materialFor(body);
-			if (!("working" in material)) {
-				set.status = material.status;
-				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
-			}
+		async ({ body, request, set, user }) => {
 			const cfg = draftingConfigFromEnv();
 			if (!cfg) {
 				set.status = 503;
 				return { error: AI_UNAVAILABLE };
 			}
-			const gate = await quotaGate(user.id);
-			if (gate) {
-				set.status = gate.status;
-				return { error: gate.error };
+			// Before the material: reading an uploaded PDF or recording is itself a paid model call.
+			const gate = await enterLlmGate(user.id, clientIp(request.headers));
+			if (!gate.ok) return refusedReply(set, gate);
+			const material = await materialFor(body, user.id).catch((error: unknown) => {
+				gate.release();
+				throw error;
+			});
+			if (!("working" in material)) {
+				gate.release();
+				set.status = material.status;
+				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
 			}
 			try {
 				const started = Date.now();
@@ -540,6 +595,8 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 				const failure = llmFailure(error);
 				set.status = failure.status;
 				return { error: failure.message };
+			} finally {
+				gate.release();
 			}
 		},
 		{ auth: true, body: materialBody },
@@ -554,21 +611,23 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 	 */
 	.post(
 		"/api/runs",
-		async ({ body, set, user }) => {
-			const material = materialFor(body);
-			if (!("working" in material)) {
-				set.status = material.status;
-				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
-			}
+		async ({ body, request, set, user }) => {
 			const cfg = draftingConfigFromEnv();
 			if (!cfg) {
 				set.status = 503;
 				return { error: AI_UNAVAILABLE };
 			}
-			const gate = await quotaGate(user.id);
-			if (gate) {
-				set.status = gate.status;
-				return { error: gate.error };
+			// Before the material: reading an uploaded PDF or recording is itself a paid model call.
+			const gate = await enterLlmGate(user.id, clientIp(request.headers));
+			if (!gate.ok) return refusedReply(set, gate);
+			const material = await materialFor(body, user.id).catch((error: unknown) => {
+				gate.release();
+				throw error;
+			});
+			if (!("working" in material)) {
+				gate.release();
+				set.status = material.status;
+				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
 			}
 
 			const stored = storedMaterial(material);
@@ -607,6 +666,8 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 				});
 				set.status = failure.status;
 				return { error: failure.message };
+			} finally {
+				gate.release();
 			}
 		},
 		{ auth: true, body: materialBody },
@@ -641,8 +702,8 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 	 */
 	.post(
 		"/api/items",
-		async ({ body, set, user }) => {
-			const material = materialFor(body);
+		async ({ body, request, set, user }) => {
+			const material = await materialFor(body, user.id);
 			if (!("working" in material)) {
 				set.status = material.status;
 				return { error: material.error, ...(material.hint ? { hint: material.hint } : {}) };
@@ -654,11 +715,9 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 				set.status = 503;
 				return { error: AI_UNAVAILABLE };
 			}
-			const gate = await quotaGate(user.id);
-			if (gate) {
-				set.status = gate.status;
-				return { error: gate.error };
-			}
+			// Material first here: this body carries text only, never an upload to read.
+			const gate = await enterLlmGate(user.id, clientIp(request.headers));
+			if (!gate.ok) return refusedReply(set, gate);
 
 			try {
 				const result = await extractItems(text, body.concepts ?? [], cfg, {
@@ -683,6 +742,8 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 				const failure = llmFailure(error);
 				set.status = failure.status;
 				return { error: failure.message };
+			} finally {
+				gate.release();
 			}
 		},
 		{
@@ -692,7 +753,8 @@ export const prototypeRoutes = new Elysia({ name: "prototype" })
 				sources: t.Optional(
 					t.Array(t.Object({ kind: t.String(), label: t.Optional(t.String()), text: t.String() })),
 				),
-				concepts: t.Optional(t.Array(t.String())),
+				// Bounded: every label goes into the prompt.
+				concepts: t.Optional(t.Array(t.String({ maxLength: 200 }), { maxItems: 60 })),
 			}),
 		},
 	)
